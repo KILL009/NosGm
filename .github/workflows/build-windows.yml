@@ -121,7 +121,8 @@ jobs:
             /v:minimal `
             /p:RestorePackagesConfig=true `
             /p:NosGmLegacyBuild=true `
-            /p:Configuration="$env:CONFIGURATION"
+            /p:Configuration="$env:CONFIGURATION" `
+            /p:Platform="$env:PLATFORM"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Restore NuGet packages
@@ -137,6 +138,29 @@ jobs:
           if (($output -join [Environment]::NewLine) -match 'NETSDK1045|Error reading msbuild project information') {
             throw "NuGet failed to evaluate the SDK project graph."
           }
+
+      - name: Final authoritative restore with build configuration
+        shell: pwsh
+        run: |
+          # NuGet.exe can re-evaluate projects with its own defaults. Restore
+          # once more using exactly the same solution platform as the build,
+          # and force fresh SDK asset generation after that discovery pass.
+          msbuild "$env:SOLUTION" `
+            /t:Restore `
+            /m `
+            /nologo `
+            /nr:false `
+            /v:minimal `
+            /p:RestorePackagesConfig=true `
+            /p:RestoreForce=true `
+            /p:NosGmLegacyBuild=true `
+            /p:Configuration="$env:CONFIGURATION" `
+            /p:Platform="$env:PLATFORM"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify restored SDK framework and runtime assets
+        shell: pwsh
+        run: ./scripts/verify-legacy-restore-assets.ps1 -Solution "$env:SOLUTION" -Configuration "$env:CONFIGURATION" -Platform "$env:PLATFORM"
 
       - name: Validate World x64 runtime settings
         shell: pwsh
