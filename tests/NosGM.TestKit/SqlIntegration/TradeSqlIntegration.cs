@@ -1089,6 +1089,24 @@ END");
         Equal(FamilyAuthority.Familydeputy,dao.LoadByCharacterId(ids[0]).Authority,"old head demoted");
         Check(!dao.TransferHeadAndWarehouse(familyId,ids[0],0,ids[2]),"old head cannot replay");
         Equal(235L,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance")),"family items conserved");
+        var familyDao = new FamilyDAO();
+        Equal(DeleteResult.Error,familyDao.DismissEmptyWarehouse(familyId,ids[1],0),"nonempty warehouse prevents dismissal");
+        var stored = items.LoadById(stash.Id);
+        Check(dao.WithdrawWarehouse(familyId,ids[2],0,stash.Id,stored.PersistedVersion,5,3)==null,"deposit-only member cannot withdraw");
+        Check(dao.WithdrawWarehouse(familyId,ids[3],0,stash.Id,stored.PersistedVersion,5,3)==null,"nonmember cannot withdraw");
+        Check(dao.WithdrawWarehouse(familyId,ids[1],0,stash.Id,stored.PersistedVersion,5,0)==null,"occupied withdrawal slot rejected");
+        var partial = dao.WithdrawWarehouse(familyId,ids[1],0,stash.Id,stored.PersistedVersion,5,3);
+        Check(partial!=null && partial.Count==2,"partial withdrawal");
+        Check(dao.WithdrawWarehouse(familyId,ids[1],0,stash.Id,stored.PersistedVersion,5,4)==null,"stale withdrawal rejected");
+        stored=items.LoadById(stash.Id);
+        Equal((short)5,stored.Amount,"remaining warehouse quantity");
+        var full=dao.WithdrawWarehouse(familyId,ids[1],0,stash.Id,stored.PersistedVersion,5,4);
+        Check(full!=null && full.Count==1,"full withdrawal preserves identity");
+        Equal(ids[1],items.LoadById(stash.Id).CharacterId,"withdrawal owner");
+        Equal(235L,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance")),"withdrawal conserves items");
+        Equal(DeleteResult.Deleted,familyDao.DismissEmptyWarehouse(familyId,ids[1],0),"empty family dismissal commits");
+        Check(familyDao.LoadById(familyId)==null,"family removed");
+
     }
 
     private static void CheckpointPerformance()
@@ -1120,10 +1138,117 @@ END");
             var ordered=times.OrderBy(x=>x).ToArray();
             Console.WriteLine("[SQL performance] checkpoint rows={0} samples={1} p50_ms={2:F2} max_ms={3:F2}",
                 size,ordered.Length,(ordered[3]+ordered[4])/2,ordered[ordered.Length-1]);
+            double previous = size==3 ? 28.93 : size==40 ? 186.68 : 550.87;
+            double median = (ordered[3]+ordered[4])/2;
+            Console.WriteLine("[SQL performance] comparison rows={0} previous_p50_ms={1:F2} current_p50_ms={2:F2} reduction_percent={3:F2}",
+                size,previous,median,100*(previous-median)/previous);
             Equal(size,items.LoadByCharacterId(ids[0]).Count(),"timed checkpoint exact inventory count");
         }
         Wallet(0,1024,2000);
         // This is a small single-runner latency baseline, not a 250-player load test.
+    }
+
+
+    private static void WalletRevisionAba()
+    {
+        var dao = new CharacterDAO();
+        var items = new ItemInstanceDAO();
+        var stale = dao.LoadById(ids[0]);
+        Check(stale.PersistedWalletRevision.HasValue,"wallet revision loaded");
+        var stalePlan = First();
+        stalePlan.FirstWalletRevisionBefore = stale.PersistedWalletRevision;
+        Execute("UPDATE dbo.[Character] SET Gold=Gold+10 WHERE CharacterId="+ids[0]);
+        Execute("UPDATE dbo.[Character] SET Gold=Gold-10 WHERE CharacterId="+ids[0]);
+        var current = dao.LoadById(ids[0]);
+        Equal(stale.PersistedWalletRevision.Value+2,current.PersistedWalletRevision.Value,"wallet ABA increments twice");
+        Equal(SaveResult.Error,dao.SaveEconomyAsync(stale,items.LoadByCharacterId(ids[0]).ToList(),
+            new ItemInstanceDTO[0]).GetAwaiter().GetResult(),"identical stale wallet checkpoint rejected");
+        stale.Gold += 100;
+        Equal(SaveResult.Error,dao.InsertOrUpdateAsync(stale).GetAwaiter().GetResult(),"stale wallet mutation rejected");
+        Equal(TradeCommitResult.Conflict,Commit(stalePlan),"stale wallet trade rejected");
+        InitialState();
+        current.Gold += 100;
+        Equal(SaveResult.Updated,dao.SaveEconomyAsync(current,items.LoadByCharacterId(ids[0]).ToList(),
+            new ItemInstanceDTO[0]).GetAwaiter().GetResult(),"current wallet revision accepted");
+        Equal(stale.PersistedWalletRevision.Value+3,current.PersistedWalletRevision.Value,"committed revision refreshed");
+        Wallet(0,1100,2000);
+        Execute(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"WalletRevision.sql")));
+        Equal(current.PersistedWalletRevision,dao.LoadById(ids[0]).PersistedWalletRevision,"migration reapplication preserves revision");
+    }
+
+    private static void DifferentialCheckpoint()
+    {
+        var dao = new CharacterDAO();
+        var items = new ItemInstanceDAO();
+        var owner = dao.LoadById(ids[0]);
+        var batch = items.LoadByCharacterId(ids[0]).OrderBy(i=>i.Id).ToList();
+        var before = batch.ToDictionary(i=>i.Id,i=>i.PersistedVersion);
+        var walletRevision = owner.PersistedWalletRevision;
+        Equal(SaveResult.Updated,dao.SaveEconomyAsync(owner,batch,new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
+            "unchanged checkpoint succeeds");
+        foreach (var row in batch) Equal(before[row.Id],row.PersistedVersion,"unchanged item not rewritten");
+        Equal(walletRevision,owner.PersistedWalletRevision,"unchanged wallet not advanced");
+        batch[0].Amount++;
+        owner.Gold++;
+        Equal(SaveResult.Updated,dao.SaveEconomyAsync(owner,batch,new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
+            "differential checkpoint succeeds");
+        Check(before[batch[0].Id]!=batch[0].PersistedVersion,"changed row advanced");
+        foreach(var row in batch.Skip(1)) Equal(before[row.Id],row.PersistedVersion,"unrelated row unchanged");
+        Equal(walletRevision.Value+1,owner.PersistedWalletRevision.Value,"wallet revision advanced once");
+    }
+
+    private static void ConcurrentCheckpointPerformance()
+    {
+        var dao = new CharacterDAO();
+        var items = new ItemInstanceDAO();
+        const int size=40, iterations=8;
+        var batches = new List<ItemInstanceDTO>[4];
+        for(int c=0;c<4;c++)
+        {
+            batches[c]=items.LoadByCharacterId(ids[c]).ToList();
+            while(batches[c].Count<size)
+            {
+                var row=Row(300+c*100+batches[c].Count,c,(short)batches[c].Count,1);
+                Check(items.InsertOrUpdate(row,ids[c])!=null,"synthetic concurrent row");
+                batches[c].Add(row);
+            }
+            var owner=dao.LoadById(ids[c]);
+            Equal(SaveResult.Updated,dao.SaveEconomyAsync(owner,batches[c],new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
+                "concurrent benchmark warmup");
+        }
+        long initialTotal=Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance"));
+        var gate=new ManualResetEventSlim(false);
+        var ready=new CountdownEvent(4);
+        var workers=Enumerable.Range(0,4).Select(c=>Task.Factory.StartNew(()=>{
+            var local=new CharacterDAO();
+            var owner=local.LoadById(ids[c]);
+            var batch=batches[c];
+            var times=new List<double>();
+            ready.Signal();
+            Check(gate.Wait(30000),"concurrent benchmark start");
+            for(int run=0;run<iterations;run++)
+            {
+                owner.Gold++;
+                batch[0].Amount++;
+                var watch=Stopwatch.StartNew();
+                Equal(SaveResult.Updated,local.SaveEconomyAsync(owner,batch,new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
+                    "concurrent checkpoint committed");
+                times.Add(watch.Elapsed.TotalMilliseconds);
+            }
+            return times;
+        },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default)).ToArray();
+        Check(ready.Wait(30000),"four workers ready");
+        var elapsed=Stopwatch.StartNew();
+        gate.Set();
+        Check(Task.WaitAll(workers,90000),"concurrent benchmark bounded completion");
+        elapsed.Stop();
+        var values=workers.SelectMany(t=>t.Result).OrderBy(t=>t).ToArray();
+        Console.WriteLine("[SQL performance] concurrent workers=4 rows_per_worker=40 samples={0} p50_ms={1:F2} p95_ms={2:F2} max_ms={3:F2} commits_per_sec={4:F2}",
+            values.Length,(values[15]+values[16])/2,values[(int)Math.Ceiling(values.Length*0.95)-1],values.Last(),
+            values.Length/elapsed.Elapsed.TotalSeconds);
+        for(int c=0;c<4;c++) { Wallet(c,1000+iterations,2000); Equal(size,items.LoadByCharacterId(ids[c]).Count(),"concurrent inventory count"); }
+        Equal(initialTotal+4*iterations,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance")),"concurrent quantity exact");
+        gate.Dispose(); ready.Dispose();
     }
 
     private static void RunAdvanced(string token)
@@ -1147,7 +1272,10 @@ END");
             new KeyValuePair<string,Action>("SQL rowversion ABA and migration idempotence", SqlRowVersionAba),
             new KeyValuePair<string,Action>("distributed session generation across processes", () => DistributedSessionFence(token)),
             new KeyValuePair<string,Action>("atomic family warehouse and leadership rollback", AtomicFamilyWarehouse),
-            new KeyValuePair<string,Action>("checkpoint performance synthetic baseline", CheckpointPerformance)
+            new KeyValuePair<string,Action>("checkpoint performance synthetic baseline", CheckpointPerformance),
+            new KeyValuePair<string,Action>("monotonic wallet ABA and stale economic plans", WalletRevisionAba),
+            new KeyValuePair<string,Action>("differential checkpoint preserves unchanged versions", DifferentialCheckpoint),
+            new KeyValuePair<string,Action>("concurrent checkpoint performance and conservation", ConcurrentCheckpointPerformance)
         };
         foreach (var scenario in cases)
         {
