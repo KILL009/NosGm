@@ -228,6 +228,8 @@ namespace NosGm.Extension.Extension.Packet
                 OperationId = sourceInfo.OperationId,
                 FirstCharacterId = source.CharacterId,
                 SecondCharacterId = target.CharacterId,
+                FirstSessionEpoch = source.EconomySessionEpoch,
+                SecondSessionEpoch = target.EconomySessionEpoch,
                 FirstGoldBefore = source.Gold,
                 FirstGoldAfter = sourceGoldAfter,
                 FirstGoldBankBefore = source.GoldBank,
