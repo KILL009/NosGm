@@ -55,6 +55,9 @@ namespace NosGm.PathFinder.Benchmark
             if (!expectPath && result != null && result.Count > 0)
                 throw new InvalidOperationException($"[{name}] ERROR: El destino debía ser inaccesible pero se encontró ruta.");
 
+            if (expectPath)
+                PathValidation.Validate(grid, start, end, result, name);
+
             return (sw.ElapsedMilliseconds, totalAllocated, result?.Count ?? 0);
         }
 
@@ -69,7 +72,9 @@ namespace NosGm.PathFinder.Benchmark
                 tasks[i] = Task.Run(() => {
                     long bBefore = GC.GetAllocatedBytesForCurrentThread();
                     var path = AStarPathFinder.FindPath(start, end, grid);
-                    return (GC.GetAllocatedBytesForCurrentThread() - bBefore, path?.Count ?? 0);
+                    long allocated = GC.GetAllocatedBytesForCurrentThread() - bBefore;
+                    PathValidation.Validate(grid, start, end, path, name);
+                    return (allocated, path.Count);
                 });
 
             var results = await Task.WhenAll(tasks);
@@ -205,6 +210,7 @@ namespace NosGm.PathFinder.Benchmark
                 long memBefore = GC.GetAllocatedBytesForCurrentThread();
                 var sw     = Stopwatch.StartNew();
                 int totalCells = 0;
+                var movingRoutes = new List<(GridPos End, List<GridPos> Route)>(20);
 
                 for (int i = 0; i < 20; i++)
                 {
@@ -213,10 +219,13 @@ namespace NosGm.PathFinder.Benchmark
                     if (path == null || path.Count == 0)
                         throw new InvalidOperationException($"[Objetivo en movimiento] La ruta {i + 1} quedó vacía.");
                     totalCells += path.Count;
+                    movingRoutes.Add((end, path));
                 }
 
                 sw.Stop();
                 long totalAllocated = GC.GetAllocatedBytesForCurrentThread() - memBefore;
+                foreach (var route in movingRoutes)
+                    PathValidation.Validate(grid, start, route.End, route.Route, "Objetivo en movimiento");
                 Console.WriteLine($"  [Objetivo en movimiento — 20 recalculos]");
                 Console.WriteLine($"    Tiempo total : {sw.ElapsedMilliseconds} ms");
                 Console.WriteLine($"    Tiempo/iter  : {(double)sw.ElapsedMilliseconds / 20:F1} ms");

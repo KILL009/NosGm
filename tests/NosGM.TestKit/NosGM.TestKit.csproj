@@ -23,6 +23,14 @@
     <Compile Include="../../Data/NosGm.Packets/Packets/ClientPackets/WalkPacket.cs" Link="Production/WalkPacket.cs" />
     <Compile Include="../../Data/NosGm.Program/NosGm.Master.Server/WorldChannelList.cs" Link="Production/WorldChannelList.cs" />
     <Compile Include="../../Data/NosGm.Core/Language.cs" Link="Production/Language.cs" />
+    <Compile Include="../../Data/NosGm.PathFinder/AStarPathFinder.cs" Link="Production/PathFinder/AStarPathFinder.cs" />
+    <Compile Include="../../Data/NosGm.PathFinder/BestFirstSearch.cs" Link="Production/PathFinder/BestFirstSearch.cs" />
+    <Compile Include="../../Data/NosGm.PathFinder/BinaryHeap.cs" Link="Production/PathFinder/BinaryHeap.cs" />
+    <Compile Include="../../Data/NosGm.PathFinder/BrushFireMap.cs" Link="Production/PathFinder/BrushFireMap.cs" />
+    <Compile Include="../../Data/NosGm.PathFinder/GridPos.cs" Link="Production/PathFinder/GridPos.cs" />
+    <Compile Include="../../Data/NosGm.PathFinder/Heuristic.cs" Link="Production/PathFinder/Heuristic.cs" />
+    <Compile Include="../../Data/NosGm.PathFinder/PathNode.cs" Link="Production/PathFinder/PathNode.cs" />
+    <Compile Include="../../Data/NosGm.PathFinder.Benchmark/PathValidation.cs" Link="Benchmark/PathValidation.cs" />
     <None Include="../fixtures/world-channel-lists.json" Link="Scenarios/world-channel-lists.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../fixtures/client-region-map.json" Link="Scenarios/client-region-map.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Scenarios/world-packet-replay.json" CopyToOutputDirectory="PreserveNewest" />

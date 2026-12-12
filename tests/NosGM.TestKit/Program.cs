@@ -20,6 +20,7 @@ Console.WriteLine("[PASS] Both isolated runs match the reviewed transcript.");
 PacketReplay.Run();
 WorldPacketReplay.Run();
 WorldChannelScenarios.Run();
+MovementScenarios.Run();
 return 0;
 
 static async Task<string[]> RunSessionLifecycleAsync()
