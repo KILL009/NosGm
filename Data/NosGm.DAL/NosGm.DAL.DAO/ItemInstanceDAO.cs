@@ -30,6 +30,7 @@ namespace NosGm.DAL.DAO
                     {
                         return DeleteResult.NotFound;
                     }
+                    if (entity.Type == InventoryType.FamilyWareHouse) return DeleteResult.Error;
                     context.Set<ItemInstance>().Remove(entity);
                     context.SaveChanges();
                     return DeleteResult.Deleted;
@@ -236,7 +237,7 @@ namespace NosGm.DAL.DAO
 
         protected static ItemInstanceDTO InsertOrUpdate(NosGmContext context, ItemInstanceDTO dto)
         {
-            if (dto == null || dto.Id == Guid.Empty) return null;
+            if (dto == null || dto.Id == Guid.Empty || dto.Type == InventoryType.FamilyWareHouse) return null;
             try
             {
                 using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
@@ -253,6 +254,7 @@ namespace NosGm.DAL.DAO
                     }
                     else
                     {
+                        if (entity.Type == InventoryType.FamilyWareHouse) return null;
                         string actual = ItemInstanceMapper.CaptureVersion(entity);
                         if (!string.Equals(dto.PersistedVersion, actual, StringComparison.Ordinal) &&
                             (ItemInstanceMapper.HasBaseline(dto) || !string.Equals(ItemInstanceMapper.CaptureVersion(dto), ItemInstanceMapper.CaptureContentVersion(entity), StringComparison.Ordinal)))
@@ -337,7 +339,8 @@ namespace NosGm.DAL.DAO
             foreach (var dto in items)
             {
                 var row = rows[dto.Id];
-                if (dto.CharacterId <= 0 || dto.Amount <= 0 || dto.ItemVNum <= 0 || dto.Slot < 0)
+                if (dto.CharacterId <= 0 || dto.Amount <= 0 || dto.ItemVNum <= 0 || dto.Slot < 0 ||
+                    dto.Type == InventoryType.FamilyWareHouse || (row != null && row.Type == InventoryType.FamilyWareHouse))
                     return false;
                 if (ownerId.HasValue && (dto.CharacterId != ownerId.Value ||
                     dto.Type == InventoryType.Bazaar || dto.Type == InventoryType.FamilyWareHouse))
