@@ -63,8 +63,22 @@ namespace Plugins.BasicImplementations.Event.Characters
                 #region Character Save
 
                 CharacterDTO characterDTO = character.DeepCopy();
+                long? previousGold = characterDTO.PersistedGold;
+                long? previousBank = characterDTO.PersistedGoldBank;
 
-                await DAOFactory.CharacterDAO.InsertOrUpdateAsync(characterDTO).ConfigureAwait(false);
+                var saveResult = await DAOFactory.CharacterDAO.InsertOrUpdateAsync(characterDTO).ConfigureAwait(false);
+                if (saveResult != NosGm.Data.Enums.SaveResult.Updated &&
+                    saveResult != NosGm.Data.Enums.SaveResult.Inserted)
+                {
+                    Logger.Warn("Character save rejected; skipping dependent inventory writes for " + character.CharacterId);
+                    return;
+                }
+
+                // Do not overwrite live gold: gameplay may have changed it while
+                // the detached DTO was being saved. Only advance the baseline
+                // if another committed operation has not already advanced it.
+                if (character.PersistedGold == previousGold && character.PersistedGoldBank == previousBank)
+                    character.MarkWalletPersisted(characterDTO.Gold, characterDTO.GoldBank);
 
                 #endregion
 
