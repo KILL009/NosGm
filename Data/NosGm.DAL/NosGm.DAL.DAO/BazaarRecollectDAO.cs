@@ -172,6 +172,13 @@ namespace NosGm.DAL.DAO
                         seller.Gold = goldAfter;
                         context.SaveChanges();
                         InsertOperation(context, request);
+                        if (request.RemainingAmount > 0)
+                        foreach (var after in afterById.Values)
+                        {
+                            var persisted = context.ItemInstance.First(item => item.Id == after.Id);
+                            context.Entry(persisted).Reload();
+                            after.PersistedVersion = ItemInstanceMapper.CaptureVersion(persisted);
+                        }
                         transaction.Commit();
                         return BazaarRecollectResult.Success;
                     }
