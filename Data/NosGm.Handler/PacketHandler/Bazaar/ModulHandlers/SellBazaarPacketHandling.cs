@@ -224,6 +224,7 @@ namespace NosGm.Handler.Bazaar
                 SellerAccountId = Session.Account.AccountId,
                 SellerCharacterId = Session.Character.CharacterId,
                 SellerSessionEpoch = Session.Character.EconomySessionEpoch,
+                SellerWalletRevisionBefore = Session.Character.PersistedWalletRevision,
                 GoldBefore = Session.Character.Gold,
                 GoldAfter = Session.Character.Gold,
                 MaximumGold = ServerManager.Instance.Configuration.MaxGold,
@@ -269,6 +270,7 @@ namespace NosGm.Handler.Bazaar
                 plan.SourceAfter == null ? new ItemInstanceDTO[0] : new[] { plan.SourceAfter });
             Session.Character.Gold = plan.GoldAfter;
             Session.Character.PersistedGold = Session.Character.Gold;
+            Session.Character.PersistedWalletRevision = plan.SellerWalletRevisionAfter;
             Session.SendPacket(Session.Character.GenerateGold());
         }
 
