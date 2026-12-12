@@ -740,7 +740,9 @@ END");
         InitialState();
         Equal(0, Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.BazaarListingOperation")), "no rejected listing ledger");
         Equal(0, Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.BazaarItem")), "no rejected listing");
+        var originalSerial = Serial(1);
         Equal(BazaarListingResult.Success, SerializedListing(Listing(33,1,100,10,1000,33)), "legitimate durable listing");
+        Equal(originalSerial, Serial(1), "remote stack retains durable serial");
         Equal(BazaarListingResult.AlreadyCommitted, SerializedListing(Listing(33,1,100,10,1000,33)), "remote retry idempotent");
         Equal(BazaarListingResult.StateChanged, SerializedListing(Listing(34,1,100,10,500,34)), "distinct remote operation with stale source");
         Wallet(0,500,2000);
@@ -760,7 +762,6 @@ END");
     {
         ReadIds();
         bool first = mode == "channel-a";
-        var request = first ? Competing(40,1,60,40) : Competing(41,2,70,41);
         File.WriteAllText(ChannelMarker(mode + "-ready"), "ready");
         var timer = Stopwatch.StartNew();
         while (!File.Exists(ChannelMarker("go")))
