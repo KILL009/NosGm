@@ -230,6 +230,8 @@ namespace NosGm.Extension.Extension.Packet
                 SecondCharacterId = target.CharacterId,
                 FirstSessionEpoch = source.EconomySessionEpoch,
                 SecondSessionEpoch = target.EconomySessionEpoch,
+                FirstWalletRevisionBefore = source.PersistedWalletRevision,
+                SecondWalletRevisionBefore = target.PersistedWalletRevision,
                 FirstGoldBefore = source.Gold,
                 FirstGoldAfter = sourceGoldAfter,
                 FirstGoldBankBefore = source.GoldBank,
@@ -435,6 +437,8 @@ namespace NosGm.Extension.Extension.Packet
             targetSession.Character.TrackCommittedInventory(plan.AffectedIds, plan.Commit.AfterItems);
             sourceSession.Character.MarkWalletPersisted(plan.Commit.FirstGoldAfter, plan.Commit.FirstGoldBankAfter);
             targetSession.Character.MarkWalletPersisted(plan.Commit.SecondGoldAfter, plan.Commit.SecondGoldBankAfter);
+            sourceSession.Character.PersistedWalletRevision = plan.Commit.FirstWalletRevisionAfter;
+            targetSession.Character.PersistedWalletRevision = plan.Commit.SecondWalletRevisionAfter;
 
             SendInventoryChanges(sourceSession, plan.SourceBefore, plan.SourceAfter, plan.AffectedIds);
             SendInventoryChanges(targetSession, plan.TargetBefore, plan.TargetAfter, plan.AffectedIds);
