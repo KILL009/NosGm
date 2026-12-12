@@ -89,6 +89,9 @@ namespace NosGm.DAL.EF
 
         public long GoldBank { get; set; }
 
+        // Database trigger advances this revision only on wallet changes.
+        public long EconomyWalletRevision { get; set; }
+
         public bool GroupRequestBlocked { get; set; }
 
         public HairColorType HairColor { get; set; }
