@@ -74,8 +74,8 @@ namespace Plugins.BasicImplementations.Event.Characters
                 {
                     var characterDTO = character.DeepCopy();
                     var result = await DAOFactory.CharacterDAO.InsertOrUpdateAsync(characterDTO).ConfigureAwait(false);
-                    if (result != NosGm.Data.Enums.SaveResult.Updated &&
-                        result != NosGm.Data.Enums.SaveResult.Inserted) return;
+                    if (result != global::NosGm.Data.Enums.SaveResult.Updated &&
+                        result != global::NosGm.Data.Enums.SaveResult.Inserted) return;
                     character.MarkWalletPersisted(characterDTO.Gold, characterDTO.GoldBank);
                 }
 
