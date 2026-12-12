@@ -188,9 +188,8 @@ namespace Game.Configuration
             {
                 // Calculation-only BCards are data consumed by DamageHelper/stat loaders. They are not
                 // missing executable handlers and must not flood the logs as false positives.
-                if (BCardExecutionClassifier.IsPassiveCalculationOnly(cardType, evnt.BCard.SubType))
+                if (BCardDispatch.SkipMissingPassive(cardType, evnt.BCard.SubType))
                 {
-                    BCardPipelineMonitor.RecordPassiveSkipped();
                     return;
                 }
 
@@ -230,14 +229,8 @@ namespace Game.Configuration
                 return;
             }
 
-            try
+            BCardDispatch.Execute(action, evnt, exception =>
             {
-                action(evnt);
-                BCardPipelineMonitor.RecordExecuted();
-            }
-            catch (Exception exception)
-            {
-                BCardPipelineMonitor.RecordHandlerFailure();
                 Logger.Error(
                     $"[BCARD_HANDLER_FAILED] Type={(byte)cardType} Name={cardType} " +
                     $"SubType={evnt.BCard.SubType} Phase={evnt.ExecutionPhase} " +
@@ -247,7 +240,7 @@ namespace Game.Configuration
                     $"ThirdData={evnt.BCard.ThirdData} CastId={FormatCastId(evnt.CastContext)} " +
                     $"Caster={DescribeEntity(evnt.Caster)} Target={DescribeEntity(evnt.Target)}",
                     exception);
-            }
+            });
         }
 
         public static void HandleNrun(ClientSession player, NRunPacket packet)

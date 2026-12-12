@@ -154,6 +154,26 @@ buff scheduling or PvP/monster AI. Existing arithmetic and wall-clock
 semantics are retained; no balance changes are intended. Full combat
 and virtual-time integration scenarios remain a separate follow-up.
 
+## Phase 5B: Combat v2 component scenarios
+
+TestKit exercises the production elemental advantage matrix, staged integer
+truncation, resistance and fairy damage arithmetic, explicit probability
+rolls (without changing the live RNG), MP discounts and debit semantics,
+and the MPReduced handler's one-MP floor and retained periodic bonus.
+The production buff-expiration callback is scheduled through the existing
+Rx timer in World; the isolated test supplies a manual scheduler, checks
+cancellation, removal-before-followup and guarded expiration, and uses
+synthetic buff state. BCard classification is moved unchanged into its own
+source file. The real dispatch helper invokes test callbacks and records
+success, failure and missing-passive counters. Actual registry lookup,
+missing-handler deduplication and logging remain in PluginFacility.
+
+No game balance or security policy is intentionally changed. The existing
+RNG draw order and probability comparisons are retained. This is component
+coverage, not an end-to-end battle: live entity eligibility, MP shield/HP
+conversion, all real BCard handler lifecycles, Rx cancellation in a live
+server, buff stacking, network output and PvP/PvE remain integration work.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test

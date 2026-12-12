@@ -2046,12 +2046,13 @@ namespace NosGm.GameObject.Battle
                 }
                 MapInstance?.Broadcast($"bf_e {(short)UserType} {MapEntityId} {indicator.Card.CardId} 100");
 
-                BuffObservables[indicator.Card.CardId] = Observable.Timer(TimeSpan.FromMilliseconds((indicator.Card.Duration == 0 || indicator.Card.CardId == 62 ? buffTime : indicator.Card.Duration) * 100)).Subscribe(o =>
-                {
-                    if (indicator.Card.CardId != 0 && amuletMaxDurability == 0)
+                BuffObservables[indicator.Card.CardId] = BuffExpiration.Schedule(
+                    indicator.Card.Duration == 0 || indicator.Card.CardId == 62 ? buffTime : indicator.Card.Duration,
+                    (delay, expire) => Observable.Timer(delay).Subscribe(o => expire()),
+                    () => BuffExpiration.Execute(indicator.Card.CardId, amuletMaxDurability,
+                        () => RemoveBuff(indicator.Card.CardId), () =>
                     {
-                        RemoveBuff(indicator.Card.CardId);
-                        if (indicator.Card.TimeoutBuff != 0 && ServerManager.RandomNumber() < indicator.Card.TimeoutBuffChance)
+                        if (indicator.Card.TimeoutBuff != 0 && CombatRules.RollBelow(ServerManager.RandomNumber(), indicator.Card.TimeoutBuffChance))
                         {
                             #region Do not add timeout buff if...  
                             if (indicator.Card.TimeoutBuff == 664) // Mega titan wings
@@ -2066,8 +2067,7 @@ namespace NosGm.GameObject.Battle
 
                             AddBuff(new Buff(indicator.Card.TimeoutBuff, indicator.Level), sender);
                         }
-                    }
-                });
+                    }));
             }
         }
 
@@ -2626,8 +2626,8 @@ namespace NosGm.GameObject.Battle
         {
             if (CellonOptions != null)
             {
-                amount = (short)(amount * ((100 - CellonOptions.Where(s => s.Type == CellonOptionType.MPUsage)
-                                                                .Sum(s => s.Value)) / 100D));
+                amount = CombatRules.DiscountMp(amount, CellonOptions.Where(s => s.Type == CellonOptionType.MPUsage)
+                    .Sum(s => s.Value));
             }
 
             if (GetBuff(CardType.HealingBurningAndCasting,
@@ -2658,11 +2658,7 @@ namespace NosGm.GameObject.Battle
                 }
             }
 
-            Mp -= amount;
-            if (Mp < 0)
-            {
-                Mp = 0;
-            }
+            CombatRules.DebitMp(() => Mp, value => Mp = value, amount);
 
             Character?.Session.SendPacket(Character.GenerateStat());
         }

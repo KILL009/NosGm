@@ -53,7 +53,7 @@ namespace Game.Configuration
                 return;
             }
 
-            int Chance = firstData == 0 ? ThirdData : firstData;
+            int Chance = CombatRules.BuffChance(firstData, ThirdData);
             List<short> CardsToProtect = new List<short>();
             if (buff.Card.BuffType == BuffType.Bad && target.GetBuff(BCardType.CardType.DebuffResistance, (byte)AdditionalTypes.DebuffResistance.NeverBadEffectChance) is int[] NeverBadEffectChance)
             {
@@ -237,7 +237,7 @@ namespace Game.Configuration
                 }
             }
 
-            if (ServerManager.RandomNumber() < (antiDebuffBonus >= 100 ? 97 : antiDebuffBonus) && buff?.Card?.BuffType == BuffType.Bad)
+            if (CombatRules.RollBelow(ServerManager.RandomNumber(), CombatRules.AntiDebuffChance(antiDebuffBonus)) && buff?.Card?.BuffType == BuffType.Bad)
             {
                 return;
             }
@@ -245,7 +245,7 @@ namespace Game.Configuration
             switch (SubType)
             {
                 case (byte)AdditionalTypes.Buff.ChanceCausing:
-                    if (ServerManager.RandomNumber() < Chance)
+                    if (CombatRules.RollBelow(ServerManager.RandomNumber(), Chance))
                     {
                         if (SkillVNum != null && (buff.Card.CardId == 570 || buff.Card.CardId == 56))
                         {
@@ -265,7 +265,7 @@ namespace Game.Configuration
                     break;
 
                 case (byte)AdditionalTypes.Buff.ChanceRemoving:
-                    if (ServerManager.RandomNumber() < Chance)
+                    if (CombatRules.RollBelow(ServerManager.RandomNumber(), Chance))
                     {
                         target.RemoveBuff(cardId);
                     }
