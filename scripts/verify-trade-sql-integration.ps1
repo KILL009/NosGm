@@ -56,7 +56,7 @@ public static class NosGMPrivateStorageProbe {
         public uint ByteOffsetForSectorAlignment;
         public uint ByteOffsetForPartitionAlignment;
     }
-    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
     private static extern SafeFileHandle CreateFileW(string path, uint access,
         uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError=true)]
@@ -64,7 +64,7 @@ public static class NosGMPrivateStorageProbe {
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle,
         int infoClass, out StorageInfo info, uint size);
     public static StorageInfo Query(string path) {
-        using (var h = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+        using (var h = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
             if (h.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
             StorageInfo result;
             if (!GetFileInformationByHandleEx(h, 16, out result,
@@ -76,6 +76,9 @@ public static class NosGMPrivateStorageProbe {
 }
 '@
 }
+function Test-SupportedSectorSizes([uint32[]]$Sizes) {
+    return ($Sizes.Count -eq 4 -and @($Sizes | Where-Object { $_ -ne 512 -and $_ -ne 4096 }).Count -eq 0)
+}
 function Get-StorageCompatibility([string]$Path) {
     $info = [NosGMPrivateStorageProbe]::Query($Path)
     $line = "[Storage] $Path logical=$($info.LogicalBytesPerSector) atomic=$($info.PhysicalBytesPerSectorForAtomicity) performance=$($info.PhysicalBytesPerSectorForPerformance) effective=$($info.FileSystemEffectivePhysicalBytesPerSectorForAtomicity)"
@@ -83,7 +86,7 @@ function Get-StorageCompatibility([string]$Path) {
     Add-Content -LiteralPath $diagnostics -Value $line
     $sizes = @($info.LogicalBytesPerSector, $info.PhysicalBytesPerSectorForAtomicity,
         $info.PhysicalBytesPerSectorForPerformance, $info.FileSystemEffectivePhysicalBytesPerSectorForAtomicity)
-    return (@($sizes | Where-Object { $_ -ne 512 -and $_ -ne 4096 }).Count -eq 0)
+    return (Test-SupportedSectorSizes $sizes)
 }
 function Assert-CompatibleStorage([string]$Path) {
     if (-not (Get-StorageCompatibility $Path)) {
@@ -194,7 +197,7 @@ function Test-SqlReady {
                 if (-not $reader.Read()) { throw "SQL default data and log paths unavailable." }
                 for ($i = 0; $i -lt 2; $i++) {
                     if ($reader.IsDBNull($i)) { throw "SQL default database path unavailable." }
-                    Assert-CompatibleStorage $reader.GetString($i)
+                    Assert-CompatibleStorage ($reader.GetString($i))
                 }
             } finally { $reader.Dispose() }
             Write-Host "[PASS] Private SQL system files and default data/log storage validated"
@@ -458,6 +461,14 @@ finally {
         throw "Refusing storage changes outside the private hosted runner."
     }
     Initialize-StorageProbe
+    if (-not (Test-SupportedSectorSizes @(512,512,512,512)) -or
+        -not (Test-SupportedSectorSizes @(512,4096,4096,4096)) -or
+        -not (Test-SupportedSectorSizes @(4096,4096,4096,4096)) -or
+        (Test-SupportedSectorSizes @(4096,8192,8192,4096)) -or
+        (Test-SupportedSectorSizes @(512,4096,4096,0))) {
+        throw "SQL sector compatibility classifier self-test failed."
+    }
+    Write-Host "[PASS] SQL sector compatibility classification (512/4096 accepted; 8192/unknown rejected)"
     if (-not (Test-Path -LiteralPath $instanceParent -PathType Container)) {
         New-Item -ItemType Directory -Force -Path $instanceParent | Out-Null
     }
@@ -477,13 +488,28 @@ finally {
         $script:privateStorageTarget = Join-Path $privateStorageRoot "instance"
     } else {
         $newVhd = Get-Command New-VHD -ErrorAction SilentlyContinue
+        $imageCreated = $false
         if ($null -ne $newVhd) {
-            # Specify both logical and physical geometry for the VHDX.
-            $script:privateDiskCreated = $true
-            New-VHD -Path $privateDiskPath -Dynamic -SizeBytes 4GB -LogicalSectorSizeBytes 512 -PhysicalSectorSizeBytes 4096 | Out-Null
-        } else {
+            try {
+                # Specify both logical and physical geometry for the VHDX.
+                $script:privateDiskCreated = $true
+                New-VHD -Path $privateDiskPath -Dynamic -SizeBytes 4GB -LogicalSectorSizeBytes 512 -PhysicalSectorSizeBytes 4096 -ErrorAction Stop | Out-Null
+                $imageCreated = Test-Path -LiteralPath $privateDiskPath -PathType Leaf
+            } catch {
+                Write-Warning "Hyper-V VHDX creation unavailable: $($_.Exception.Message)"
+                # New-VHD never mounts a disk. Remove only the newly attempted
+                # private image, never an image obtained from external input.
+                if (Test-Path -LiteralPath $privateDiskPath -PathType Leaf) {
+                    if ((Get-DiskImage -ImagePath $privateDiskPath -ErrorAction Stop).Attached) {
+                        throw "Refusing fallback while private VHDX remains attached."
+                    }
+                    Remove-Item -LiteralPath $privateDiskPath -Force
+                }
+            }
+        }
+        if (-not $imageCreated) {
             # Classic VHD is available through Windows' built-in diskpart,
-            # even when the optional Hyper-V PowerShell module is absent.
+            # even when the optional Hyper-V service or module is absent.
             # Only create the image; no diskpart select/format commands.
             $script:privateDiskPath = Join-Path $privateStorageRoot "LocalDB.vhd"
             $diskpartScript = Join-Path $privateStorageRoot "create-vhd.txt"
@@ -500,7 +526,7 @@ finally {
         if (-not $image.Attached -or $disks.Count -ne 1) { throw "Private image did not resolve to exactly one mounted disk." }
         $disk = $disks[0]
         if ($previousDisks -contains $disk.Number -or $disk.IsBoot -or $disk.IsSystem -or
-            $disk.PartitionStyle -ne "RAW" -or $disk.Size -ne 4GB -or
+            $disk.PartitionStyle -ne "RAW" -or $disk.Size -lt 3GB -or $disk.Size -gt 4GB -or
             ($disk.LogicalSectorSize -ne 512 -and $disk.LogicalSectorSize -ne 4096) -or
             ($disk.PhysicalSectorSize -ne 512 -and $disk.PhysicalSectorSize -ne 4096)) {
             throw "Refusing to initialize disk: private image identity or sector geometry invalid."
