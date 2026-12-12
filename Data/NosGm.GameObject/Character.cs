@@ -147,6 +147,7 @@ namespace NosGm.GameObject
             EconomySessionEpoch = input.EconomySessionEpoch;
             PersistedGold = input.PersistedGold;
             PersistedGoldBank = input.PersistedGoldBank;
+            PersistedWalletRevision = input.PersistedWalletRevision;
             GroupRequestBlocked = input.GroupRequestBlocked;
             HairColor = input.HairColor;
             HairStyle = input.HairStyle;
@@ -7907,6 +7908,7 @@ namespace NosGm.GameObject
                 if (result != global::NosGm.Data.Enums.SaveResult.Updated) return false;
 
                 MarkWalletPersisted(character.Gold, character.GoldBank);
+                PersistedWalletRevision = character.PersistedWalletRevision;
                 for (int i = 0; i < originals.Count; i++)
                 {
                     if (originals[i].Id != snapshots[i].Id) continue;
