@@ -104,10 +104,7 @@ namespace NosGm.DAL.DAO
             try
             {
                 IList<ItemInstanceDTO> results = new List<ItemInstanceDTO>();
-                using (var context = DataAccessHelper.CreateContext())
-                {
-                    foreach (var dto in dtos) results.Add(InsertOrUpdate(context, dto));
-                }
+                foreach (var dto in dtos) results.Add(InsertOrUpdate(dto, 0));
 
                 return results;
             }
@@ -379,6 +376,31 @@ namespace NosGm.DAL.DAO
                     (!accountId.HasValue || row.Type != InventoryType.Warehouse ||
                     !context.Character.Any(c => c.CharacterId == row.CharacterId && c.AccountId == accountId.Value))))
                     return false;
+            }
+            if (ownerId.HasValue && accountId.HasValue)
+            {
+                var affected = items.Concat(deletions).Select(item => item.Id).ToList();
+                var accountOwners = context.Character.Where(c => c.AccountId == accountId.Value)
+                    .Select(c => c.CharacterId).ToList();
+                var warehouseSlots = new HashSet<short>(context.ItemInstance
+                    .Where(item => accountOwners.Contains(item.CharacterId) &&
+                        item.Type == InventoryType.Warehouse && !affected.Contains(item.Id))
+                    .Select(item => item.Slot).ToList());
+                foreach (var dto in items.Where(item => item.Type == InventoryType.Warehouse))
+                    if (!warehouseSlots.Add(dto.Slot)) return false;
+
+                // Check ordinary player inventory destinations against rows
+                // not present in this batch. Never infer deletion from absence.
+                var slots = new HashSet<string>(context.ItemInstance
+                    .Where(item => item.CharacterId == ownerId.Value &&
+                        (item.Type == InventoryType.Main || item.Type == InventoryType.Etc ||
+                         item.Type == InventoryType.Equipment || item.Type == InventoryType.Raid) &&
+                        !affected.Contains(item.Id))
+                    .Select(item => new { item.Type, item.Slot }).ToList()
+                    .Select(item => (int)item.Type + ":" + item.Slot));
+                foreach (var dto in items.Where(item => item.Type == InventoryType.Main ||
+                    item.Type == InventoryType.Etc || item.Type == InventoryType.Equipment || item.Type == InventoryType.Raid))
+                    if (!slots.Add((int)dto.Type + ":" + dto.Slot)) return false;
             }
             foreach (var dto in deletions) context.ItemInstance.Remove(rows[dto.Id]);
             foreach (var dto in items)
