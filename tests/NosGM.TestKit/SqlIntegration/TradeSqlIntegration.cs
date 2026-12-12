@@ -827,6 +827,93 @@ END");
         }
     }
 
+
+    private static int Quantity(int key)
+    {
+        return Convert.ToInt32(Scalar("SELECT Amount FROM dbo.ItemInstance WHERE Id=@id",new SqlParameter("@id",Id(key))));
+    }
+
+    private static void AtomicCheckpointRegression()
+    {
+        var characters = new CharacterDAO();
+        var itemDao = new ItemInstanceDAO();
+        var owner = characters.LoadById(ids[0]);
+        var stale = itemDao.LoadById(Id(1));
+        var deleted = itemDao.LoadById(Id(4));
+        Check(owner != null && stale != null && deleted != null, "checkpoint snapshots loaded");
+        Check(!string.IsNullOrEmpty(stale.PersistedVersion), "loaded durable token");
+        var changed = itemDao.LoadById(Id(1));
+        changed.Amount += 10;
+        owner.Gold += 125;
+        Equal(SaveResult.Updated, characters.SaveEconomyAsync(owner,new[] {changed},new[] {deleted}).GetAwaiter().GetResult(),
+            "atomic legitimate reward and removal");
+        Wallet(0,1125,2000);
+        Equal(110,Quantity(1),"checkpoint new stack");
+        Equal(0,Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.ItemInstance WHERE Id=@id",new SqlParameter("@id",Id(4)))),"explicit deletion");
+        Check(changed.PersistedVersion != stale.PersistedVersion,"new durable token");
+
+        var fresh = characters.LoadById(ids[0]);
+        fresh.Gold += 50;
+        var unrelated = itemDao.LoadById(Id(3));
+        unrelated.Amount++;
+        Equal(SaveResult.Error, characters.SaveEconomyAsync(fresh,new[] {unrelated,stale},new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
+            "stale row rejects entire checkpoint");
+        Wallet(0,1125,2000);
+        Equal(110,Quantity(1),"no stale overwrite");
+        Equal(5,Quantity(3),"no partial unrelated write");
+        Equal(SaveResult.Error, itemDao.InsertOrUpdateFromListAsync(new[] {deleted}).GetAwaiter().GetResult(),
+            "deleted loaded identity cannot resurrect");
+        Equal(SaveResult.Error, characters.SaveEconomyAsync(fresh,new ItemInstanceDTO[0],new[] {stale}).GetAwaiter().GetResult(),
+            "stale deletion rejects entire checkpoint");
+        Wallet(0,1125,2000);
+        Equal(110,Quantity(1),"stale deletion did not remove changed row");
+
+        var current = itemDao.LoadById(Id(1));
+        current.Amount--;
+        Execute("CREATE TRIGGER dbo.TestKitCheckpointFault ON dbo.[Character] AFTER UPDATE AS BEGIN SET NOCOUNT ON; THROW 51003, 'TestKit checkpoint failure', 1; END");
+        try
+        {
+            Equal(SaveResult.Error, characters.SaveEconomyAsync(fresh,new[] {current},new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
+                "real SQL fault rolls back checkpoint");
+            Wallet(0,1125,2000);
+            Equal(110,Quantity(1),"SQL fault did not partially write item");
+        }
+        finally { Execute("DROP TRIGGER dbo.TestKitCheckpointFault"); }
+
+        Equal(SaveResult.Updated,characters.SaveEconomyAsync(fresh,new[] {current},new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
+            "valid retry after SQL fault");
+        Wallet(0,1175,2000);
+        Equal(109,Quantity(1),"valid retry persisted item");
+    }
+
+    private static void SharedWarehouseCheckpoint()
+    {
+        // Only synthetic rows in the isolated fixture: A and B share an
+        // account, C remains a different account.
+        Execute("UPDATE dbo.[Character] SET AccountId=(SELECT AccountId FROM dbo.[Character] WHERE Name=N'TestKitA') WHERE Name=N'TestKitB'");
+        Execute("UPDATE dbo.ItemInstance SET Type=10 WHERE Id='"+Id(2).ToString("D")+"' OR Id='"+Id(5).ToString("D")+"'");
+        var characters = new CharacterDAO();
+        var items = new ItemInstanceDAO();
+        var owner = characters.LoadById(ids[0]);
+        var warehouse = items.LoadById(Id(2));
+        var stale = items.LoadById(Id(2));
+        warehouse.CharacterId = ids[0];
+        Equal(SaveResult.Updated,characters.SaveEconomyAsync(owner,new[] {warehouse},new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
+            "same account warehouse transfer");
+        Equal(ids[0],items.LoadById(Id(2)).CharacterId,"warehouse ownership moved exactly once");
+        var other = characters.LoadById(ids[1]);
+        Equal(SaveResult.Error,characters.SaveEconomyAsync(other,new[] {stale},new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
+            "old same account warehouse copy cannot restore ownership");
+        var foreign = items.LoadById(Id(5));
+        foreign.CharacterId = ids[0];
+        owner.Gold += 50;
+        Equal(SaveResult.Error,characters.SaveEconomyAsync(owner,new[] {foreign},new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
+            "foreign account warehouse rejected");
+        Equal(ids[2],items.LoadById(Id(5)).CharacterId,"foreign warehouse preserved");
+        Wallet(0,1000,2000);
+        Equal(235L,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance")),"warehouse total conserved");
+    }
+
     private static void RunAdvanced(string token)
     {
         var failures = new List<string>();
@@ -842,7 +929,9 @@ END");
             new KeyValuePair<string,Action>("compatibility fresh legitimate changes before trade", CompatibilityPendingChanges),
             new KeyValuePair<string,Action>("compatibility stale periodic inventory save", PeriodicStaleInventorySave),
             new KeyValuePair<string,Action>("compatibility serialized bazaar service", BazaarCompatibility),
-            new KeyValuePair<string,Action>("compatibility independent channel processes", () => CrossProcessTrade(token))
+            new KeyValuePair<string,Action>("compatibility independent channel processes", () => CrossProcessTrade(token)),
+            new KeyValuePair<string,Action>("atomic wallet inventory checkpoint and rollback", AtomicCheckpointRegression),
+            new KeyValuePair<string,Action>("shared warehouse ownership and stale checkpoint", SharedWarehouseCheckpoint)
         };
         foreach (var scenario in cases)
         {
