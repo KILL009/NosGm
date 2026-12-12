@@ -89,8 +89,15 @@ namespace NosGm.Handler.Bazaar
                     return;
                 }
 
+                // Plan fields are already captured. Checkpoint pending changes
+                // before SQL consumes the before-state.
+                if (!Session.Character.TrySaveEconomicCheckpoint())
+                {
+                    SendFailure(BazaarPurchaseResult.StateChanged);
+                    return;
+                }
                 BazaarPurchaseResult result = BazaarPurchaseService.Instance.Commit(plan.Commit);
-                if (result != BazaarPurchaseResult.Success && result != BazaarPurchaseResult.AlreadyCommitted)
+                if (result != BazaarPurchaseResult.Success)
                 {
                     SendFailure(result);
                     return;
@@ -324,6 +331,7 @@ namespace NosGm.Handler.Bazaar
                 }
             }
 
+            Session.Character.TrackCommittedInventory(plan.BuyerBefore.Select(item => item.Id), plan.Commit.BuyerItemsAfter);
             Session.Character.Gold = plan.Commit.BuyerGoldAfter;
             Session.Character.GoldBank = plan.Commit.BuyerGoldBankAfter;
             Session.Character.MarkWalletPersisted(plan.Commit.BuyerGoldAfter, plan.Commit.BuyerGoldBankAfter);
