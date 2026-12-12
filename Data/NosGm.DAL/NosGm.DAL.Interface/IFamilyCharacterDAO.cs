@@ -23,6 +23,9 @@ namespace NosGm.DAL.Interface
         IList<ItemInstanceDTO> DepositWarehouse(long familyId, long actorId, long sessionEpoch,
             Guid sourceId, string beforeVersion, short amount, short destinationSlot);
 
+        IList<ItemInstanceDTO> WithdrawWarehouse(long familyId, long actorId, long sessionEpoch,
+            Guid sourceId, string beforeVersion, short amount, short destinationSlot);
+
         bool TransferHeadAndWarehouse(long familyId, long actorId, long sessionEpoch, long targetId);
 
         #endregion
