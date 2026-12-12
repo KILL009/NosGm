@@ -130,6 +130,12 @@ namespace NosGm.Mapper.Mappers
             return ToItemInstanceDTO(entity, snapshot) ? snapshot.PersistedVersion : null;
         }
 
+        public static string CaptureContentVersion(ItemInstance entity)
+        {
+            var snapshot = new ItemInstanceDTO();
+            return ToItemInstanceDTO(entity, snapshot) ? CaptureVersion(snapshot) : null;
+        }
+
         public static bool HasBaseline(ItemInstanceDTO value)
         {
             return value != null && !string.IsNullOrEmpty(value.PersistedVersion) &&
@@ -219,7 +225,10 @@ namespace NosGm.Mapper.Mappers
             output.NewWings = input.NewWings;
             output.ChangedWings = input.ChangedWings;
             output.FairyLevel = input.FairyLevel;
-            output.PersistedVersion = CaptureVersion(output);
+            // Keep the ID-bound token and append the database-generated
+            // version. Equal content after an intervening write is not ABA-safe.
+            output.PersistedVersion = CaptureVersion(output) + ":" +
+                Convert.ToBase64String(input.EconomyRowVersion ?? new byte[0]);
             return true;
         }
 
