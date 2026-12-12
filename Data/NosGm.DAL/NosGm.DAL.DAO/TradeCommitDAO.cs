@@ -89,7 +89,9 @@ namespace NosGm.DAL.DAO
                             foreach (var before in beforeById.Values)
                             {
                                 var entity = context.ItemInstance.FirstOrDefault(item => item.Id == before.Id);
-                                if (!SameState(entity, before))
+                                long epoch = before.CharacterId == request.FirstCharacterId
+                                    ? request.FirstSessionEpoch : request.SecondSessionEpoch;
+                                if ((epoch > 0 && !ItemInstanceMapper.HasBaseline(before)) || !SameState(entity, before))
                                     return TradeCommitResult.Conflict;
                             }
                             foreach (var after in afterById.Values)
