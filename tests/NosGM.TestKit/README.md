@@ -324,6 +324,46 @@ integration coverage before release. The PR remains draft until these
 compatibility gates and CI have been evaluated. No real database or data
 migration is used for testing.
 
+### Phase 6C compatibility gate (PR #292 follow-up)
+
+The SQL runner preserves the original seven advanced scenarios and adds
+four independent fixtures with the original bazaar listing migration and
+production DAO/service binaries:
+
+- A pending reward/stack increase is rejected as an unverified trade
+  snapshot, then the actual character/item DAOs persist the legitimate
+  changes on a fresh single-writer fixture and the same trade succeeds.
+  This proves a controlled checkpoint sequence, **not** automatic
+  reconciliation of pending World inventory changes.
+- A deterministic periodic-save interleaving takes detached character
+  and inventory snapshots, commits an item-only trade, then invokes the
+  real character save and inventory bulk upsert. The exact durable
+  state must survive. This is a strict regression gate for stale
+  inventory replay; it may fail until the runtime save protocol is fixed.
+- JSON-round-tripped listing plans exercise the same BazaarListingService
+  used by the remote handler. Stale gold, missing source, changed stack
+  quantity and distinct stale operations must be rejected. A legitimate
+  durable listing preserves its original serial and is idempotent.
+  The production live-state DAO now checks the durable row and wallet
+  under its transaction and no longer materializes a missing item.
+  This is a service/DTO test, not an end-to-end HTTP/cache/World test.
+- Two separate private worker processes race distinct operation IDs
+  using a start gate and the real TradeCommitDAO. Exactly one commits;
+  the ledger, wallets and all items must match the winner. These workers
+  emulate independent channels sharing SQL; they are not full World hosts.
+
+Do not merge based only on successful synthetic DAO tests. Remaining
+release blockers: a versioned authoritative checkpoint protocol for
+unpersisted gains/spends/items, atomic periodic inventory and wallet
+save including deletions and account warehouse ownership, and end-to-end
+remote bazaar/World/channel tests. In particular the stricter listing
+DAO rejects unpersisted sources until a safe checkpoint is available.
+Do not bypass durable checks or reload a stale session as a fresh
+baseline. The complete fix requires coordination of other inventory
+writers (gift, shops, warehouse, item creation/deletion and bazaar).
+No real SQL server or production data is used. New scenario failures
+are aggregated and fail the existing Windows workflow.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
