@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "character-no-family",
+      "direction": "server",
+      "packet": "c_info SyntheticHero - -1 -1 - 101 0 0 1 13 2 -6 0 0 0 0 0 0 0 -1",
+      "wireHex": "419CA096919990DFAC86918B979A8B969CB79A8D90DFD2DFD2CEDFD2CEDFD2DFCECFCEDFCFDFCFDFCEDFCECCDFCDDFD2C9DFCFDFCFDFCFDFCFDFCFDFCFDFCFDFD2CEFF"
+    },
+    {
+      "id": "character-family",
+      "direction": "server",
+      "packet": "c_info SyntheticHero - -1 42.0 SyntheticFamily 101 0 0 1 13 2 -6 0 0 0 1 0 0 0 -1",
+      "wireHex": "519CA096919990DFAC86918B979A8B969CB79A8D90DFD2DFD2CEDFCBCDD1CFDFAC86918B979A8B969CB99E92969386DFCECFCEDFCFDFCFDFCEDFCECCDFCDDFD2C9DFCFDFCFDFCFDFCEDFCFDFCFDFCFDFD2CEFF"
+    },
+    {
+      "id": "player-stats",
+      "direction": "server",
+      "packet": "st 1 101 20 0 100 100 156 10 156 10 0",
+      "wireHex": "258C8BDFCEDFCECFCEDFCDCFDFCFDFCECFCFDFCECFCFDFCECAC9DFCECFDFCECAC9DFCECFDFCFFF"
+    },
+    {
+      "id": "npc-mate-stats",
+      "direction": "server",
+      "packet": "st 2 202 20 0 50 100 78 10 156 10 0 339.1",
+      "wireHex": "298C8BDFCDDFCDCFCDDFCDCFDFCFDFCACFDFCECFCFDFC8C7DFCECFDFCECAC9DFCECFDFCFDFCCCCC6D1CEFF"
+    },
+    {
+      "id": "monster-stats",
+      "direction": "server",
+      "packet": "st 3 303 1 0 100 100 156 10 156 10 0",
+      "wireHex": "248C8BDFCCDFCCCFCCDFCEDFCFDFCECFCFDFCECFCFDFCECAC9DFCECFDFCECAC9DFCECFDFCFFF"
+    },
+    {
+      "id": "monster-stats-buffs",
+      "direction": "server",
+      "packet": "st 3 303 1 0 50 50 78 5 156 10 0 339.1 340.2",
+      "wireHex": "2C8C8BDFCCDFCCCFCCDFCEDFCFDFCACFDFCACFDFC8C7DFCADFCECAC9DFCECFDFCFDFCCCCC6D1CEDFCCCBCFD1CDFF"
+    },
+    {
+      "id": "friends-empty",
+      "direction": "server",
+      "packet": "finit",
+      "wireHex": "05999691968BFF"
+    },
+    {
+      "id": "friends-populated",
+      "direction": "server",
+      "packet": "finit 201|0|1|SyntheticFriend 202|5|0|SyntheticSpouse",
+      "wireHex": "35999691968BDFCDCFCE83CF83CE83AC86918B979A8B969CB98D969A919BDFCDCFCD83CA83CF83AC86918B979A8B969CAC8F908A8C9AFF"
+    },
+    {
+      "id": "friends-multi-chunk",
+      "direction": "server",
+      "packet": "finit 301|0|0|SyntheticFriend1 302|0|1|SyntheticFriend2 303|0|0|SyntheticFriend3 304|0|1|SyntheticFriend4 305|0|0|SyntheticFriend5 306|0|1|SyntheticFriend6 307|0|0|SyntheticFriend7 308|0|1|SyntheticFriend8",
+      "wireHex": "7E999691968BDFCCCFCE83CF83CF83AC86918B979A8B969CB98D969A919BCEDFCCCFCD83CF83CE83AC86918B979A8B969CB98D969A919BCDDFCCCFCC83CF83CF83AC86918B979A8B969CB98D969A919BCCDFCCCFCB83CF83CE83AC86918B979A8B969CB98D969A919BCBDFCCCFCA83CF83CF83AC86918B979A8B969CB98D964F9A919BCADFCCCFC983CF83CE83AC86918B979A8B969CB98D969A919BC9DFCCCFC883CF83CF83AC86918B979A8B969CB98D969A919BC8DFCCCFC783CF83CE83AC86918B979A8B969CB98D969A919BC7FF"
+    },
+    {
+      "id": "ncif-player",
+      "direction": "client",
+      "packet": "7 ncif 1 101",
+      "wireHex": ""
+    },
+    {
+      "id": "ncif-npc-mate",
+      "direction": "client",
+      "packet": "8 ncif 2 202",
+      "wireHex": ""
+    },
+    {
+      "id": "ncif-monster",
+      "direction": "client",
+      "packet": "9 ncif 3 303",
+      "wireHex": ""
+    },
+    {
+      "id": "walk-origin",
+      "direction": "client",
+      "packet": "10 walk 0 0 0 10",
+      "wireHex": ""
+    },
+    {
+      "id": "walk-coordinates",
+      "direction": "client",
+      "packet": "11 walk 42 17 0 12",
+      "wireHex": ""
+    },
+    {
+      "id": "walk-short-boundary",
+      "direction": "client",
+      "packet": "12 walk 32767 32767 0 10",
+      "wireHex": ""
+    }
+  ]
+}

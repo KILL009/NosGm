@@ -18,6 +18,7 @@ foreach (var line in first)
     Console.WriteLine(line);
 Console.WriteLine("[PASS] Both isolated runs match the reviewed transcript.");
 PacketReplay.Run();
+WorldPacketReplay.Run();
 return 0;
 
 static async Task<string[]> RunSessionLifecycleAsync()
