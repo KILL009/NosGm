@@ -144,6 +144,8 @@ namespace NosGm.GameObject
             Gender = input.Gender;
             Gold = input.Gold;
             GoldBank = input.GoldBank;
+            PersistedGold = input.PersistedGold;
+            PersistedGoldBank = input.PersistedGoldBank;
             GroupRequestBlocked = input.GroupRequestBlocked;
             HairColor = input.HairColor;
             HairStyle = input.HairStyle;
