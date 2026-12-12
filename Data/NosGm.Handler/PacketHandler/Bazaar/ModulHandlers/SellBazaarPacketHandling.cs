@@ -261,6 +261,7 @@ namespace NosGm.Handler.Bazaar
             Session.Character.Inventory[bazaarItem.Id] = bazaarItem;
 
             Session.Character.Gold = plan.GoldAfter;
+            Session.Character.PersistedGold = Session.Character.Gold;
             Session.SendPacket(Session.Character.GenerateGold());
         }
 
