@@ -320,6 +320,7 @@ namespace NosGm.Handler.Bazaar
             }
 
             Session.Character.Gold = plan.Commit.GoldAfter;
+            Session.Character.PersistedGold = Session.Character.Gold;
             Session.SendPacket(Session.Character.GenerateGold());
             Session.SendPacket(Session.Character.GenerateSay(
                 string.Format(Language.Instance.GetMessageFromKey("REMOVE_FROM_BAZAAR"),
