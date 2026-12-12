@@ -265,6 +265,12 @@ if (-not $SkipBuild) {
         $authenticationProject `
         --configuration Release `
         --output $authenticationOutput `
+        --disable-build-servers `
+        -m:1 `
+        -nodeReuse:false `
+        -p:BuildInParallel=false `
+        -p:NosGmLegacyBuild=false `
+        -p:UseSharedCompilation=false `
         --nologo
     if ($LASTEXITCODE -ne 0) {
         throw "Authentication runtime publish failed."
@@ -273,6 +279,12 @@ if (-not $SkipBuild) {
     & $dotnetExecutable build `
         $selfTestProject `
         --configuration Release `
+        --disable-build-servers `
+        -m:1 `
+        -nodeReuse:false `
+        -p:BuildInParallel=false `
+        -p:NosGmLegacyBuild=false `
+        -p:UseSharedCompilation=false `
         --nologo
     if ($LASTEXITCODE -ne 0) {
         throw "Authentication runtime self-test build failed."

@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
-    [switch]$InventoryOnly
+    [switch]$InventoryOnly,
+    [ValidateSet('All', 'Tools', 'Bridges', 'Runtime')]
+    [string]$BuildPhase = 'All'
 )
 
 $ErrorActionPreference = "Stop"
@@ -40,10 +42,29 @@ function Invoke-DotNet {
         [string[]]$Arguments
     )
 
-    Write-Host ("[dotnet] " + ($Arguments -join " ")) -ForegroundColor Cyan
-    & $script:dotnetHost @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "dotnet failed with exit code $LASTEXITCODE."
+    # A shared multi-target dependency can be reached through distinct
+    # project-reference property sets. Normalize the modern graph and
+    # serialize MSBuild so those evaluations never write the same obj DLL
+    # concurrently. Preserve both target builds and all NuGet checks.
+    if ($Arguments[0] -in @("build", "restore")) {
+        if ($Arguments -notcontains "-m:1") { $Arguments += "-m:1" }
+        if ($Arguments -notcontains "--disable-build-servers") { $Arguments += "--disable-build-servers" }
+        if ($Arguments -notcontains "-nodeReuse:false") { $Arguments += "-nodeReuse:false" }
+        $Arguments += @("-p:BuildInParallel=false", "-p:NosGmLegacyBuild=false")
+    }
+
+    $command = $Arguments -join " "
+    Write-Host ("[dotnet] " + $command) -ForegroundColor Cyan
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        & $script:dotnetHost @Arguments
+        if ($LASTEXITCODE -ne 0) {
+            throw "dotnet failed with exit code $LASTEXITCODE while executing: $command"
+        }
+    }
+    finally {
+        $timer.Stop()
+        Write-Host ("[TIMING] {0:N1}s {1}" -f $timer.Elapsed.TotalSeconds, $command)
     }
 }
 
@@ -102,7 +123,8 @@ $explicitNet10Projects = @(
     "Tools\NosGM.TimeSpaceParser\NosGM.TimeSpaceParser.csproj",
     "tests\NosGm.Cluster.Contracts.SelfTest\NosGm.Cluster.Contracts.SelfTest.csproj",
     "Data\NosGm.Program\NosGm.Authentication.Server\NosGm.Authentication.Server.csproj",
-    "tests\NosGm.Authentication.Runtime.SelfTest\NosGm.Authentication.Runtime.SelfTest.csproj"
+    "tests\NosGm.Authentication.Runtime.SelfTest\NosGm.Authentication.Runtime.SelfTest.csproj",
+    "tests\NosGM.TestKit\NosGM.TestKit.csproj"
 )
 
 $bridgeProjects = @(
@@ -158,8 +180,11 @@ foreach ($project in $deferredModern) {
     Write-Host "[DEFERRED] $project" -ForegroundColor Yellow
 }
 
-if ($allProjects.Count -ne 55) {
-    throw "Project inventory changed: expected 55 projects but found $($allProjects.Count). Review the migration matrix."
+if ($allProjects.Count -ne 56) {
+    throw "Project inventory changed: expected 56 projects but found $($allProjects.Count). Review the migration matrix."
+}
+if ($net10Count -ne $explicitNet10Projects.Count) {
+    throw "Explicit .NET 10 inventory changed: expected $($explicitNet10Projects.Count) projects but found $net10Count. Review the migration matrix."
 }
 if ($bridgeCount -ne 8) {
     throw "Bridge inventory changed: expected 8 projects but found $bridgeCount."
@@ -185,63 +210,73 @@ Stop-DotNetBuildServers
 
 Push-Location $repositoryRoot
 $previousUseSharedCompilation = $env:UseSharedCompilation
+$previousDisableNodeReuse = $env:MSBUILDDISABLENODEREUSE
 try {
     $env:UseSharedCompilation = "false"
+    $env:MSBUILDDISABLENODEREUSE = "1"
+    Write-Host "[PHASE] $BuildPhase" -ForegroundColor Cyan
 
-    Invoke-DotNet -Arguments @("build", "Web\NosGM.Web.sln", "-c", "Release", "--nologo")
+    if ($BuildPhase -eq 'All' -or $BuildPhase -eq 'Tools') {
+        Invoke-DotNet -Arguments @("build", "Web\NosGM.Web.sln", "-c", "Release", "--disable-build-servers", "--nologo")
 
-    $toolProjects = Get-ChildItem -LiteralPath (Join-Path $repositoryRoot "Tools") -Filter *.csproj -File -Recurse |
-        Sort-Object FullName
-    foreach ($toolProject in $toolProjects) {
-        Invoke-DotNet -Arguments @("build", $toolProject.FullName, "-c", "Release", "--nologo")
+        $toolProjects = Get-ChildItem -LiteralPath (Join-Path $repositoryRoot "Tools") -Filter *.csproj -File -Recurse |
+            Sort-Object FullName
+        foreach ($toolProject in $toolProjects) {
+            Invoke-DotNet -Arguments @("build", $toolProject.FullName, "-c", "Release", "--disable-build-servers", "--nologo")
+        }
+
+        Invoke-DotNet -Arguments @(
+            "run",
+            "--project",
+            "Tools\NosGM.LoadTest\NosGM.LoadTest.csproj",
+            "-c",
+            "Release",
+            "--no-build",
+            "--",
+            "--self-test")
     }
 
-    Invoke-DotNet -Arguments @(
-        "run",
-        "--project",
-        "Tools\NosGM.LoadTest\NosGM.LoadTest.csproj",
-        "-c",
-        "Release",
-        "--",
-        "--self-test")
-
-    foreach ($bridgeProject in $bridgeProjects) {
-        Invoke-DotNet -Arguments @("build", $bridgeProject, "-c", "Release", "-f", "net481", "--nologo", "-m:1", "-nodeReuse:false")
-        Invoke-DotNet -Arguments @("build", $bridgeProject, "-c", "Release", "-f", "net10.0", "--nologo", "-m:1", "-nodeReuse:false")
+    if ($BuildPhase -eq 'All' -or $BuildPhase -eq 'Bridges') {
+        foreach ($bridgeProject in $bridgeProjects) {
+            # Restore the complete dual-target graph once per project, not once
+            # per target. Keep NuGet audit and all configured sources enabled.
+            Invoke-DotNet -Arguments @("restore", $bridgeProject, "--disable-build-servers", "--verbosity", "normal")
+            foreach ($framework in @("net481", "net10.0")) {
+                Invoke-DotNet -Arguments @("build", $bridgeProject, "-c", "Release", "-f", $framework,
+                    "--no-restore", "--disable-build-servers", "--nologo", "-m:1", "-nodeReuse:false", "--verbosity", "normal")
+            }
+        }
     }
 
-    Invoke-DotNet -Arguments @(
-        "run",
-        "--project",
-        "tests\NosGm.Cluster.Contracts.SelfTest\NosGm.Cluster.Contracts.SelfTest.csproj",
-        "-c",
-        "Release")
+    if ($BuildPhase -eq 'All' -or $BuildPhase -eq 'Runtime') {
+        $clusterSelfTest = "tests\NosGm.Cluster.Contracts.SelfTest\NosGm.Cluster.Contracts.SelfTest.csproj"
+        Invoke-DotNet -Arguments @("build", $clusterSelfTest, "-c", "Release", "--nologo")
+        Invoke-DotNet -Arguments @("run", "--project", $clusterSelfTest, "-c", "Release", "--no-build")
 
-    Invoke-DotNet -Arguments @(
-        "build",
-        "Data\NosGm.Program\NosGm.Authentication.Server\NosGm.Authentication.Server.csproj",
-        "-c",
-        "Release",
-        "--nologo")
+        Invoke-DotNet -Arguments @(
+            "build",
+            "Data\NosGm.Program\NosGm.Authentication.Server\NosGm.Authentication.Server.csproj",
+            "-c",
+            "Release",
+            "--nologo")
 
-    Invoke-DotNet -Arguments @(
-        "run",
-        "--project",
-        "tests\NosGm.Authentication.Runtime.SelfTest\NosGm.Authentication.Runtime.SelfTest.csproj",
-        "-c",
-        "Release")
+        $authSelfTest = "tests\NosGm.Authentication.Runtime.SelfTest\NosGm.Authentication.Runtime.SelfTest.csproj"
+        Invoke-DotNet -Arguments @("build", $authSelfTest, "-c", "Release", "--nologo")
+        Invoke-DotNet -Arguments @("run", "--project", $authSelfTest, "-c", "Release", "--no-build")
 
-    if ($env:OS -eq "Windows_NT") {
-        Invoke-DotNet -Arguments @("build", "Launcher\NosGM.Launcher.sln", "-c", "Release", "--nologo")
-    }
-    else {
-        Write-Host "[SKIP] Launcher build requires Windows and its NativeAOT x86 toolchain." -ForegroundColor Yellow
+        if ($env:OS -eq "Windows_NT") {
+            Invoke-DotNet -Arguments @("build", "Launcher\NosGM.Launcher.sln", "-c", "Release", "--nologo")
+        }
+        else {
+            Write-Host "[SKIP] Launcher build requires Windows and its NativeAOT x86 toolchain." -ForegroundColor Yellow
+        }
     }
 }
 finally {
+    $env:MSBUILDDISABLENODEREUSE = $previousDisableNodeReuse
     $env:UseSharedCompilation = $previousUseSharedCompilation
     Pop-Location
     Stop-DotNetBuildServers
 }
 
-Write-Host "NosGM .NET 10 foundation and waves 1-2B contract bridge build passed." -ForegroundColor Green
+Write-Host "NosGM .NET 10 foundation phase $BuildPhase passed." -ForegroundColor Green

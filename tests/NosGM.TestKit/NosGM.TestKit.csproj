@@ -12,6 +12,16 @@
     <Compile Include="../../Data/NosGm.Master.Library/Security/GameforgeAuthTicketStore.cs" Link="Production/GameforgeAuthTicketStore.cs" />
     <Compile Include="../../Data/NosGm.Master.Library/Security/GameforgeLoginPacketParser.cs" Link="Production/GameforgeLoginPacketParser.cs" />
     <Compile Include="../../Data/NosGm.Master.Library/Security/GameforgeLoginPayload.cs" Link="Production/GameforgeLoginPayload.cs" />
+    <Compile Include="../../Data/NosGm.Core/Cryptography/WorldCryptography.cs" Link="Production/WorldCryptography.cs" />
+    <Compile Include="../../Data/NosGm.Core/Cryptography/CryptographyBase.cs" Link="Production/CryptographyBase.cs" />
+    <Compile Include="../../Tools/NosGM.LoadTest/NosTaleWorldCodec.cs" Link="LoadTest/NosTaleWorldCodec.cs" />
+    <Compile Include="../../Data/NosGm.Core/Serializing/PacketDefinition.cs" Link="Production/PacketDefinition.cs" />
+    <Compile Include="../../Data/NosGm.Core/Serializing/PacketHeaderAttribute.cs" Link="Production/PacketHeaderAttribute.cs" />
+    <Compile Include="../../Data/NosGm.Core/Serializing/PacketIndexAttribute.cs" Link="Production/PacketIndexAttribute.cs" />
+    <Compile Include="../../Data/NosGm.Domain/AuthorityType.cs" Link="Production/AuthorityType.cs" />
+    <Compile Include="../../Data/NosGm.Packets/Packets/ClientPackets/NcifPacket.cs" Link="Production/NcifPacket.cs" />
+    <Compile Include="../../Data/NosGm.Packets/Packets/ClientPackets/WalkPacket.cs" Link="Production/WalkPacket.cs" />
+    <None Update="Scenarios/world-packet-replay.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Scenarios/session-lifecycle.expected.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Scenarios/login-packet-replay.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

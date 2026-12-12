@@ -26,6 +26,7 @@ on:
       - "contracts/cluster/**"
       - "tests/NosGm.Cluster.Contracts.SelfTest/**"
       - "tests/NosGm.Authentication.Runtime.SelfTest/**"
+      - "tests/NosGM.TestKit/**"
       - "docs/dotnet10-migration.md"
       - "docs/scs-transport-migration.md"
       - "docs/modern-login-local-runbook.md"
@@ -74,6 +75,7 @@ on:
       - "contracts/cluster/**"
       - "tests/NosGm.Cluster.Contracts.SelfTest/**"
       - "tests/NosGm.Authentication.Runtime.SelfTest/**"
+      - "tests/NosGM.TestKit/**"
       - "docs/dotnet10-migration.md"
       - "docs/scs-transport-migration.md"
       - "docs/modern-login-local-runbook.md"
@@ -110,7 +112,7 @@ jobs:
   build:
     name: Build .NET 10 islands and bridge libraries
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 90
 
     steps:
       - name: Check out repository
@@ -139,9 +141,20 @@ jobs:
           --configuration Release
           --no-build
 
-      - name: Verify inventory and build waves 0-2B
-        shell: powershell
-        run: ./scripts/verify-dotnet10-foundation.ps1
+      - name: Verify inventory, build Web and tools, run load self-test
+        timeout-minutes: 20
+        shell: powershell -NoLogo -NoProfile -NonInteractive -File {0}
+        run: ./scripts/verify-dotnet10-foundation.ps1 -BuildPhase Tools
+
+      - name: Restore and build both targets of every bridge
+        timeout-minutes: 25
+        shell: powershell -NoLogo -NoProfile -NonInteractive -File {0}
+        run: ./scripts/verify-dotnet10-foundation.ps1 -BuildPhase Bridges
+
+      - name: Build authentication runtime and Launcher, run self-tests
+        timeout-minutes: 30
+        shell: powershell -NoLogo -NoProfile -NonInteractive -File {0}
+        run: ./scripts/verify-dotnet10-foundation.ps1 -BuildPhase Runtime
 
       - name: Verify final PenaltyRefresh gRPC authority contracts
         shell: powershell
@@ -156,5 +169,6 @@ jobs:
         run: ./scripts/new-local-authentication-certificates.ps1 -ManagedCertificateGenerator -KeyLength 2048
 
       - name: Verify live HTTP2 and gRPC-Web mTLS authentication
+        timeout-minutes: 15
         shell: powershell
         run: ./scripts/test-authentication-grpc-local.ps1 -UseFileScopedRootTrust

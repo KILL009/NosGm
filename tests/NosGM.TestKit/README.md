@@ -51,8 +51,33 @@ duplicate IDs and unknown transformations.
 Fixtures store named synthetic transformations only, not raw packet dumps.
 No sockets, credentials, database, or server process are required. This is
 parser-level replay, not encrypted TCP framing, world packet dispatch,
-session replay, or a live client compatibility test. World packet replay
-(c_info, ncif, st, movement, map entry) is a subsequent slice.
+session replay, or a live client compatibility test.
+
+## Phase 2B: World wire replay
+
+The versioned `Scenarios/world-packet-replay.json` contains 15 synthetic
+fixtures for the five requested packet families. Server output (c_info,
+st, finit) runs through the linked production WorldCryptography.Encrypt
+and the existing LoadTest World packet reader. The expected wire bytes
+are committed independently as hex based on the length-prefixed,
+complemented-byte framing contract. Every possible two-part split,
+coalesced frames, bytewise delivery, and malformed reader framing are
+checked. Client input (ncif and walk) uses the existing LoadTest encoder
+and production WorldCryptography.Decrypt across all four session modes.
+Production declarations for ncif and walk are checked for header, field
+indexes and types.
+
+The layouts follow Character.GenerateCInfo, Character.GenerateStatInfo,
+Character.GenerateFinit, NcifPacketHandler, NcifPacket and WalkPacket.
+The c_info and st field layouts are also guarded by the existing
+scripts/verify-modern-official-packets.ps1; names and IDs in the new
+fixtures are synthetic. finit is a friend-list packet used during world
+startup, not proof that all map-entry packets arrived.
+
+This is wire/component replay and declaration coverage. It does not
+invoke live Character serializers, PacketFactory, movement, entity
+lookup, database-backed friend lists or World handlers; those require
+further integration scenarios. The legacy runtime remains untouched.
 
 ## Reuse existing checks
 
