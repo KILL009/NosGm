@@ -11,6 +11,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NosGm.DAL.DAO;
+using NosGm.DAL;
+using Newtonsoft.Json;
 using NosGm.DAL.EF;
 using NosGm.DAL.EF.Helpers;
 using NosGm.Data;
@@ -55,6 +57,7 @@ internal static class TradeSqlIntegration
             else if (args[0] == "verify") VerifyRecovery();
             else if (args[0] == "advanced") RunAdvanced(args[1]);
             else if (args[0] == "crash-before" || args[0] == "crash-after") CrashWorker(args[0]);
+            else if (args[0] == "channel-a" || args[0] == "channel-b") ChannelWorker(args[0]);
             else throw new InvalidOperationException("Unknown test mode.");
             return 0;
         }
@@ -136,7 +139,7 @@ internal static class TradeSqlIntegration
                 "ledger absent before explicit SQL migration");
             ctx.Map.Add(new Map { MapId = 1, GridMapId = 1, Name = "TestKit", Data = new byte[0] });
             ctx.Item.Add(new Item { VNum = 30000, Name = "TestKit stack",
-                Type = (byte)InventoryType.Main, ItemType = (byte)ItemType.Main, IsTradable = true });
+                Type = (byte)InventoryType.Main, ItemType = (byte)ItemType.Main, IsTradable = true, IsSoldable = true });
             var characters = new List<Character>();
             foreach (var name in Names)
             {
@@ -643,6 +646,186 @@ END");
         Wallet(0,1095,1950);
     }
 
+
+    private static void CompatibilityPendingChanges()
+    {
+        var pending = Request(24,0,1,1125,1000,2000,2000,25,0,
+            new[] {Row(1,0,0,110),Row(2,1,0,20)},
+            new[] {Row(1,0,0,100),Row(2,1,0,30)});
+        // An arbitrary unpersisted request is NOT authority to mint currency or
+        // items. Verify fail-closed, then exercise legitimate persistence on a
+        // fresh single-writer fixture before retrying the exact same request.
+        Equal(TradeCommitResult.Conflict, Commit(pending), "unpersisted trade fails closed");
+        InitialState();
+        var characters = new CharacterDAO();
+        var owner = characters.LoadById(ids[0]);
+        Check(owner != null, "fresh owner for legitimate reward");
+        owner.Gold += 125;
+        Equal(SaveResult.Updated, characters.InsertOrUpdateAsync(owner).GetAwaiter().GetResult(), "persist legitimate reward");
+        var itemDao = new ItemInstanceDAO();
+        var stack = itemDao.LoadById(Id(1));
+        Check(stack != null, "fresh stack for legitimate reward");
+        stack.Amount += 10;
+        Equal(SaveResult.Updated, itemDao.InsertOrUpdateFromListAsync(new[] {stack}).GetAwaiter().GetResult(), "persist legitimate stack gain");
+        Equal(TradeCommitResult.Success, Commit(pending), "trade succeeds after fresh checkpoint");
+        Wallet(0,1100,2000); Wallet(1,1025,2000);
+        Equal(100, Convert.ToInt32(Scalar("SELECT Amount FROM dbo.ItemInstance WHERE Id=@id", new SqlParameter("@id",Id(1)))), "source after checkpoint trade");
+        Equal(30, Convert.ToInt32(Scalar("SELECT Amount FROM dbo.ItemInstance WHERE Id=@id", new SqlParameter("@id",Id(2)))), "destination after checkpoint trade");
+        Equal(245L, Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance")), "legitimate reward plus conserved trade");
+        Equal(4125L, Convert.ToInt64(Scalar("SELECT SUM(Gold) FROM dbo.[Character]")), "legitimate gold plus conserved trade");
+        Equal(1, CountLedger(24), "single checkpoint trade");
+    }
+
+    private static void PeriodicStaleInventorySave()
+    {
+        var characters = new CharacterDAO();
+        var items = new ItemInstanceDAO();
+        // Capture the same detached character and item snapshots that periodic
+        // save uses. A zero-currency trade avoids masking the inventory bug
+        // behind the already tested wallet check.
+        var oldCharacter = characters.LoadById(ids[0]);
+        var oldInventory = items.LoadByCharacterId(ids[0]).ToList();
+        Check(oldCharacter != null && oldInventory.Count == 3, "pretrade save snapshots");
+        var trade = Request(25,0,1,1000,1000,2000,2000,0,0,
+            new[] {Row(1,0,0,100),Row(2,1,0,20),Row(3,0,1,5)},
+            new[] {Row(1,0,0,90),Row(2,1,0,30),Row(3,1,1,5)});
+        Equal(TradeCommitResult.Success, Commit(trade), "trade commits during detached save window");
+        var characterResult = characters.InsertOrUpdateAsync(oldCharacter).GetAwaiter().GetResult();
+        if (characterResult == SaveResult.Updated)
+        {
+            // Same bulk DAO invoked by CharacterSaveEventHandler. No SQL
+            // mutation or mock is used to manufacture this stale write.
+            var result = items.InsertOrUpdateFromListAsync(oldInventory).GetAwaiter().GetResult();
+            Console.WriteLine("[SQL compatibility] stale periodic inventory result=" + result);
+        }
+        Items(Row(1,0,0,90),Row(2,1,0,30),Row(3,1,1,5),Row(4,0,2,10),Row(5,2,0,50),Row(6,3,0,50));
+        Equal(1, CountLedger(25), "trade ledger retained after stale periodic save");
+    }
+
+    private static BazaarListingDTO Listing(int op, int sourceId, short beforeAmount, short listedAmount, long beforeGold, int newId)
+    {
+        var before = Row(sourceId,0,0,beforeAmount);
+        var remaining = Row(sourceId,0,0,(short)(beforeAmount-listedAmount));
+        var listed = Row(newId,0,0,listedAmount);
+        listed.Type = InventoryType.Bazaar;
+        return new BazaarListingDTO {
+            OperationId = Op(op),
+            SellerAccountId = Convert.ToInt64(Scalar("SELECT AccountId FROM dbo.[Character] WHERE CharacterId=@id", new SqlParameter("@id",ids[0]))),
+            SellerCharacterId = ids[0],
+            GoldBefore = beforeGold,
+            GoldAfter = beforeGold,
+            MaximumGold = 1000000000,
+            SourceBefore = before,
+            SourceAfter = remaining,
+            BazaarItemAfter = listed,
+            Listing = new BazaarItemDTO { Price = 100, Amount = listedAmount, Duration = 24,
+                ItemInstanceId = listed.Id, SellerId = ids[0], RegistrationIP = "127.0.0.1", CurrentIp = "127.0.0.1" }
+        };
+    }
+
+    private static BazaarListingResult SerializedListing(BazaarListingDTO plan)
+    {
+        // Use the real JSON serializer and service called by the remote command
+        // handler. This is a transport DTO round trip, not a live HTTP host.
+        var copy = JsonConvert.DeserializeObject<BazaarListingDTO>(JsonConvert.SerializeObject(plan));
+        return BazaarListingService.Instance.Commit(copy);
+    }
+
+    private static void BazaarCompatibility()
+    {
+        Execute(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BazaarListingOperation.sql")));
+        Equal(BazaarListingResult.StateChanged, SerializedListing(Listing(30,1,100,10,1200,30)), "remote stale gold rejected");
+        Equal(BazaarListingResult.StateChanged, SerializedListing(Listing(31,99,100,10,1000,31)), "remote missing source rejected");
+        Equal(BazaarListingResult.StateChanged, SerializedListing(Listing(32,1,110,10,1000,32)), "remote stale quantity rejected");
+        InitialState();
+        Equal(0, Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.BazaarListingOperation")), "no rejected listing ledger");
+        Equal(0, Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.BazaarItem")), "no rejected listing");
+        Equal(BazaarListingResult.Success, SerializedListing(Listing(33,1,100,10,1000,33)), "legitimate durable listing");
+        Equal(BazaarListingResult.AlreadyCommitted, SerializedListing(Listing(33,1,100,10,1000,33)), "remote retry idempotent");
+        Equal(BazaarListingResult.StateChanged, SerializedListing(Listing(34,1,100,10,500,34)), "distinct remote operation with stale source");
+        Wallet(0,500,2000);
+        Equal(90, Convert.ToInt32(Scalar("SELECT Amount FROM dbo.ItemInstance WHERE Id=@id", new SqlParameter("@id",Id(1)))), "listing source amount");
+        Equal(10, Convert.ToInt32(Scalar("SELECT Amount FROM dbo.ItemInstance WHERE Id=@id AND Type=@type", new SqlParameter("@id",Id(33)),new SqlParameter("@type",(byte)InventoryType.Bazaar))), "listing durable destination");
+        Equal(235L, Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance")), "listing conserves items");
+        Equal(1, Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.BazaarListingOperation")), "one listing operation");
+        Equal(1, Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.BazaarItem")), "one listing row");
+    }
+
+    private static string ChannelMarker(string name)
+    {
+        return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "channel-" + name + ".marker");
+    }
+
+    private static void ChannelWorker(string mode)
+    {
+        ReadIds();
+        bool first = mode == "channel-a";
+        var request = first ? Competing(40,1,60,40) : Competing(41,2,70,41);
+        File.WriteAllText(ChannelMarker(mode + "-ready"), "ready");
+        var timer = Stopwatch.StartNew();
+        while (!File.Exists(ChannelMarker("go")))
+        {
+            Check(timer.Elapsed < TimeSpan.FromSeconds(30), "cross-process start gate timeout");
+            Thread.Sleep(50);
+        }
+        var result = Retry(() => first ? Competing(40,1,60,40) : Competing(41,2,70,41));
+        Check(result == TradeCommitResult.Success || result == TradeCommitResult.Conflict, "cross-process recognized result " + result);
+        File.WriteAllText(ChannelMarker(mode + "-result"), result.ToString());
+    }
+
+    private static void CrossProcessTrade(string token)
+    {
+        var names = new[] {"channel-a","channel-b"};
+        var markers = names.SelectMany(name => new[] {ChannelMarker(name+"-ready"),ChannelMarker(name+"-result")})
+            .Concat(new[] {ChannelMarker("go")}).ToArray();
+        foreach (var marker in markers) if (File.Exists(marker)) File.Delete(marker);
+        var children = new List<Process>();
+        try
+        {
+            foreach (var name in names)
+            {
+                var child = Process.Start(new ProcessStartInfo(typeof(TradeSqlIntegration).Assembly.Location, name+" "+token) {
+                    UseShellExecute = false, WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory
+                });
+                Check(child != null, "channel worker started");
+                children.Add(child);
+            }
+            var timer = Stopwatch.StartNew();
+            while (!names.All(name => File.Exists(ChannelMarker(name+"-ready"))))
+            {
+                Check(children.All(child => !child.HasExited), "channel worker alive at gate");
+                Check(timer.Elapsed < TimeSpan.FromSeconds(30), "channel workers ready timeout");
+                Thread.Sleep(50);
+            }
+            File.WriteAllText(ChannelMarker("go"), "go");
+            foreach (var child in children)
+            {
+                Check(child.WaitForExit(90000), "channel worker bounded completion");
+                Equal(0, child.ExitCode, "channel worker success");
+            }
+            var results = names.Select(name => File.ReadAllText(ChannelMarker(name+"-result"))).ToArray();
+            Equal(1, results.Count(result => result == "Success"), "one cross-process winner");
+            Equal(1, results.Count(result => result == "Conflict"), "one cross-process conflict");
+            int left = CountLedger(40), right = CountLedger(41);
+            Equal(1,left+right,"one cross-process durable ledger");
+            int recipient = left == 1 ? 1 : 2;
+            short transfer = left == 1 ? (short)60 : (short)70;
+            Wallet(0,900,1950);
+            for (int i=1;i<4;i++) Wallet(i,i==recipient?1100:1000,i==recipient?2050:2000);
+            Items(Row(1,0,0,(short)(100-transfer)),Row(2,1,0,20),Row(3,0,1,5),Row(4,0,2,10),
+                Row(5,2,0,50),Row(6,3,0,50),Row(left==1?40:41,recipient,3,transfer));
+        }
+        finally
+        {
+            foreach (var child in children)
+            {
+                try { if (!child.HasExited) { child.Kill(); Check(child.WaitForExit(10000),"channel worker cleanup"); } }
+                finally { child.Dispose(); }
+            }
+            foreach (var marker in markers) if (File.Exists(marker)) File.Delete(marker);
+        }
+    }
+
     private static void RunAdvanced(string token)
     {
         var failures = new List<string>();
@@ -654,7 +837,11 @@ END");
             new KeyValuePair<string,Action>("concurrent character save and trade", () => CheckCharacterSave(true)),
             new KeyValuePair<string,Action>("deterministic stale character save after trade", () => CheckCharacterSave(false)),
             new KeyValuePair<string,Action>("invalid trade snapshots and conservation", InvalidTradeSnapshots),
-            new KeyValuePair<string,Action>("legitimate wallet saves and stale writes", LegitimateWalletSaves)
+            new KeyValuePair<string,Action>("legitimate wallet saves and stale writes", LegitimateWalletSaves),
+            new KeyValuePair<string,Action>("compatibility fresh legitimate changes before trade", CompatibilityPendingChanges),
+            new KeyValuePair<string,Action>("compatibility stale periodic inventory save", PeriodicStaleInventorySave),
+            new KeyValuePair<string,Action>("compatibility serialized bazaar service", BazaarCompatibility),
+            new KeyValuePair<string,Action>("compatibility independent channel processes", () => CrossProcessTrade(token))
         };
         foreach (var scenario in cases)
         {
