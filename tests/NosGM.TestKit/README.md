@@ -480,6 +480,43 @@ disband semantics, verify legacy/admin compatibility and run sustained
 multichannel load tests. No test is removed or weakened. Keep PR #292
 draft until the outstanding gates are explicitly resolved.
 
+### Hosted LocalDB sector-size preflight
+
+The Windows runner previously failed to initialize SQL Server 2019
+LocalDB with error 5178 (4 KiB master/log files on an 8 KiB volume).
+The isolated harness now queries real Windows storage geometry through
+a directory handle before creating the private instance. The classifier
+accepts only 512- or 4096-byte logical, atomicity, performance and
+effective sectors, and self-tests those cases plus rejection of 8192
+and unknown sizes. A compatible native instance directory is unchanged.
+
+On incompatible storage, the harness allocates a fresh token-scoped
+directory on compatible runner temporary storage, or a disposable
+4 GiB virtual disk when necessary. The VHDX explicitly requests 512-byte
+logical and 4096-byte physical sectors; an OS-native classic VHD
+creation fallback is available if Hyper-V creation is unavailable.
+It validates the exact newly mounted image, refuses preexisting,
+boot/system or non-RAW disks, formats only that private disk, and checks
+the resulting volume geometry. A junction redirects only the randomly
+named private LocalDB directory; the directory handle is checked again
+to prove that the redirection actually reaches compatible storage.
+
+Every startup/recovery still requires a real SQL connection to master
+and IsLocalDB=1. System database file directories and SQL default
+data/log directories must also pass geometry validation. Existing
+connection-string checks, three bounded startup attempts, process
+restart, run/verify/advanced probes and synthetic database checks remain.
+The failure path must not skip tests, switch to a shared/default server,
+or delete/mount any existing disk. Cleanup removes the private instance,
+then only its own junction/image/directory; it refuses to detach storage
+if the private instance survives. No registry or host driver changes,
+reboot, production data, or real server credentials are used.
+The fallback depends on runner privileges and support for private
+virtual disks/junctions; failure is explicit, not a passing check.
+A compatible-runner pass alone does not prove the 8 KiB redirection path.
+
+Reference: https://learn.microsoft.com/en-us/troubleshoot/sql/database-engine/database-file-operations/troubleshoot-os-4kb-disk-sector-size
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
