@@ -201,6 +201,14 @@ namespace NosGm.DAL.DAO
 
                         request.Listing.BazaarItemId = listingEntity.BazaarItemId;
                         InsertOperation(context, request, fullTransfer);
+                        if (request.SourceAfter != null)
+                        {
+                            context.Entry(source).Reload();
+                            request.SourceAfter.PersistedVersion = ItemInstanceMapper.CaptureVersion(source);
+                        }
+                        var persistedListing = context.ItemInstance.First(item => item.Id == request.BazaarItemAfter.Id);
+                        context.Entry(persistedListing).Reload();
+                        request.BazaarItemAfter.PersistedVersion = ItemInstanceMapper.CaptureVersion(persistedListing);
                         transaction.Commit();
                         return BazaarListingResult.Success;
                     }
