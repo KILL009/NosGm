@@ -239,10 +239,34 @@ namespace NosGm.DAL.DAO
 
         protected static ItemInstanceDTO InsertOrUpdate(NosGmContext context, ItemInstanceDTO dto)
         {
+            if (dto == null || dto.Id == Guid.Empty) return null;
             try
             {
-                var entity = context.ItemInstance.FirstOrDefault(c => c.Id == dto.Id);
-                return entity == null ? Insert(dto, context) : Update(entity, dto, context);
+                using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
+                {
+                    context.Database.SqlQuery<Guid>(
+                        "SELECT Id FROM dbo.ItemInstance WITH (UPDLOCK,HOLDLOCK) WHERE Id=@id",
+                        new SqlParameter("@id", dto.Id)).ToList();
+                    var entity = context.ItemInstance.FirstOrDefault(c => c.Id == dto.Id);
+                    if (entity == null)
+                    {
+                        if (ItemInstanceMapper.HasBaseline(dto)) return null;
+                        entity = new ItemInstance();
+                        context.ItemInstance.Add(entity);
+                    }
+                    else
+                    {
+                        string actual = ItemInstanceMapper.CaptureVersion(entity);
+                        if (!string.Equals(dto.PersistedVersion, actual, StringComparison.Ordinal) &&
+                            !string.Equals(ItemInstanceMapper.CaptureVersion(dto), actual, StringComparison.Ordinal))
+                            return null;
+                    }
+                    if (!map(dto, entity)) return null;
+                    context.SaveChanges();
+                    context.Entry(entity).Reload();
+                    transaction.Commit();
+                    return map(entity, dto) ? dto : null;
+                }
             }
             catch (Exception e)
             {
