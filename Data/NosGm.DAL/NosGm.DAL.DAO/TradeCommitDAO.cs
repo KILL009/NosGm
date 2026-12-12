@@ -50,6 +50,13 @@ namespace NosGm.DAL.DAO
                                 return TradeCommitResult.AlreadyCommitted;
                             }
 
+                            foreach (var participant in new[] {
+                                new { Id = request.FirstCharacterId, Epoch = request.FirstSessionEpoch },
+                                new { Id = request.SecondCharacterId, Epoch = request.SecondSessionEpoch }
+                            }.OrderBy(p => p.Id))
+                                if (!CharacterDAO.IsEconomySessionCurrent(context, participant.Id, participant.Epoch))
+                                    return TradeCommitResult.Conflict;
+
                             // Serialize overlapping character pairs in a deterministic order,
                             // including saves that use the same SQL update locks.
                             foreach (long id in new[] { request.FirstCharacterId, request.SecondCharacterId }.OrderBy(id => id))
