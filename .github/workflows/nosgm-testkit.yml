@@ -1,0 +1,27 @@
+name: NosGM TestKit
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  session-scenarios:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run session lifecycle scenarios against linked production sources
+        shell: pwsh
+        run: dotnet run --project tests/NosGM.TestKit/NosGM.TestKit.csproj -c Release
+      - name: Reuse the existing load generator self-test
+        shell: pwsh
+        run: ./scripts/run-load-test-local.ps1 -SelfTest
