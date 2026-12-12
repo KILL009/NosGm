@@ -24,6 +24,7 @@ internal static class TradeSqlIntegration
     private static string database;
     private static readonly string[] Names = { "TestKitA", "TestKitB", "TestKitC", "TestKitD" };
     private static long[] ids;
+    private static Guid firstGeneratedSerial;
     private static Guid Id(int value) { return new Guid(value, 0, 0, new byte[8]); }
     private static Guid Op(int value) { return Id(1000 + value); }
 
@@ -201,8 +202,10 @@ internal static class TradeSqlIntegration
     {
         var created = Row(8,0,2,10);
         created.EquipmentSerialId = Guid.Empty;
+        var prior = Row(7,1,2,10);
+        prior.EquipmentSerialId = firstGeneratedSerial;
         return Request(2,0,1,850,1150,1920,2080,50,20,
-            new[] {Row(1,0,0,70),Row(2,1,0,50),Row(7,1,2,10)},
+            new[] {Row(1,0,0,70),Row(2,1,0,50),prior},
             new[] {Row(1,0,0,60),Row(2,1,0,60),created});
     }
 
@@ -345,6 +348,7 @@ internal static class TradeSqlIntegration
         Equal(TradeCommitResult.Success, Commit(First()), "real commit");
         FirstState();
         var serial = Serial(7);
+        firstGeneratedSerial = serial;
         Equal(TradeCommitResult.AlreadyCommitted, Commit(First()), "same operation retry");
         FirstState();
         Equal(serial, Serial(7), "retry does not regenerate serial");
@@ -591,6 +595,54 @@ END");
         finally { if (File.Exists(marker)) File.Delete(marker); }
     }
 
+    private static void InvalidTradeSnapshots()
+    {
+        var amount = First();
+        amount.BeforeItems[0].Amount--;
+        Equal(TradeCommitResult.Conflict, Commit(amount), "changed source quantity rejected");
+        InitialState();
+        var serial = First();
+        serial.BeforeItems[0].EquipmentSerialId = Id(999);
+        Equal(TradeCommitResult.Conflict, Commit(serial), "changed source serial rejected");
+        InitialState();
+        var balance = First();
+        balance.FirstGoldBefore--;
+        Equal(TradeCommitResult.Conflict, Commit(balance), "stale wallet rejected");
+        InitialState();
+        var inflated = First();
+        inflated.AfterItems[0].Amount++;
+        Equal(TradeCommitResult.Conflict, Commit(inflated), "inflated inventory rejected");
+        InitialState();
+        var duplicate = First();
+        duplicate.AfterItems.Add(duplicate.AfterItems[0]);
+        Equal(TradeCommitResult.Conflict, Commit(duplicate), "duplicate row rejected");
+        InitialState();
+        Equal(TradeCommitResult.Success, Commit(First()), "valid trade still commits");
+        FirstState();
+    }
+
+    private static void LegitimateWalletSaves()
+    {
+        var dao = new CharacterDAO();
+        var fresh = dao.LoadById(ids[0]);
+        Check(fresh != null, "fresh wallet DTO");
+        fresh.Gold += 125;
+        fresh.GoldBank -= 100;
+        Equal(SaveResult.Updated, dao.InsertOrUpdateAsync(fresh).GetAwaiter().GetResult(), "legitimate gain and bank withdrawal");
+        Wallet(0,1125,1900);
+        fresh.Gold -= 50;
+        fresh.GoldBank += 50;
+        Equal(SaveResult.Updated, dao.InsertOrUpdate(fresh).GetAwaiter().GetResult(), "legitimate subsequent deposit");
+        Wallet(0,1075,1950);
+        var stale = dao.LoadById(ids[0]);
+        Check(stale != null, "stale wallet DTO");
+        fresh.Gold += 20;
+        Equal(SaveResult.Updated, dao.InsertOrUpdateAsync(fresh).GetAwaiter().GetResult(), "new wallet write");
+        stale.Gold += 500;
+        Equal(SaveResult.Error, dao.InsertOrUpdate(stale).GetAwaiter().GetResult(), "stale modified wallet rejected");
+        Wallet(0,1095,1950);
+    }
+
     private static void RunAdvanced(string token)
     {
         var failures = new List<string>();
@@ -600,7 +652,9 @@ END");
             new KeyValuePair<string,Action>("process death after commit before acknowledgement", () => CrashAfterCommit(token)),
             new KeyValuePair<string,Action>("overlapping inventories with distinct operation IDs", CompetingInventory),
             new KeyValuePair<string,Action>("concurrent character save and trade", () => CheckCharacterSave(true)),
-            new KeyValuePair<string,Action>("deterministic stale character save after trade", () => CheckCharacterSave(false))
+            new KeyValuePair<string,Action>("deterministic stale character save after trade", () => CheckCharacterSave(false)),
+            new KeyValuePair<string,Action>("invalid trade snapshots and conservation", InvalidTradeSnapshots),
+            new KeyValuePair<string,Action>("legitimate wallet saves and stale writes", LegitimateWalletSaves)
         };
         foreach (var scenario in cases)
         {
