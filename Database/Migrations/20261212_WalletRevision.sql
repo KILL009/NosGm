@@ -16,6 +16,13 @@ BEGIN TRY
         ON dbo.[Character] AFTER UPDATE AS
         BEGIN
             SET NOCOUNT ON;
+            -- Only the trigger itself may advance the revision. Prevent
+            -- direct resets in other UPDATE statements, including old writers.
+            IF TRIGGER_NESTLEVEL(OBJECT_ID(N''dbo.NosGM_WalletRevision'')) > 1 RETURN;
+            IF UPDATE(EconomyWalletRevision) AND EXISTS (
+                SELECT 1 FROM inserted i JOIN deleted d ON d.CharacterId=i.CharacterId
+                WHERE i.EconomyWalletRevision<>d.EconomyWalletRevision)
+                THROW 51002, ''Wallet revision is managed by SQL Server.'', 1;
             IF NOT (UPDATE(Gold) OR UPDATE(GoldBank)) RETURN;
             UPDATE c SET EconomyWalletRevision = d.EconomyWalletRevision + CONVERT(bigint,1)
             FROM dbo.[Character] c
