@@ -417,6 +417,69 @@ warehouse tests. No production migration or actual database is used.
 All earlier tests remain in place; keep the PR draft until the complete
 suite and the outstanding compatibility/security gates are addressed.
 
+### Phase 6D SQL rowversion, session fencing and family warehouse
+
+Apply `Database/Migrations/20261212_EconomicConcurrency.sql` **only during
+a coordinated maintenance window** after backup and with all World,
+Master, and Bazaar writers stopped. The new EF model requires the
+additive item rowversion and account generation columns. Do not run old
+and new writers together; old code does not honor the fence. No automatic
+migration, real server, or real data is used by this test suite.
+
+The item snapshot token now includes SQL Server's generated rowversion.
+A loaded token must match even if the item's mapped content is identical
+again (ABA). Untracked legacy identical-content updates are not accepted
+for existing rows belonging to an activated account. Legacy ID-only
+deletes reject activated accounts and protected warehouse/bazaar types.
+New identity insertion through the legacy starter-inventory API remains
+a separate trust boundary and is not a fully fenced issuance protocol.
+
+Account-scoped SQL epochs are incremented on authenticated character
+selection. A newer selection fences checkpoints, wallet writes, trades,
+modular listing/purchase/recollection/price changes, and family deposit
+or leadership operations from the earlier session. Generic DTO loads
+do not acquire epochs. Epoch zero is permitted only for accounts never
+activated by a fenced World. An epoch is a concurrency token, not a
+secret or substitute for the authenticated internal transport.
+This is not a complete distributed lease or logout/reconnect protocol:
+the prior session can remain connected and make in-memory changes; its
+covered persistence operations are rejected. An abandoned selection
+can supersede the old session before World initialization finishes.
+Wallet value comparisons within the same epoch still need a dedicated
+monotonic wallet revision; item rowversion does not solve wallet ABA.
+Offline/admin wallet writers and creation/recovery paths need explicit
+authority contracts before production rollout.
+
+Family deposit locks the durable family row, checks membership/permission,
+source identity, tradability, binding, expiration and available stash
+slot, and atomically transfers or splits the source into an empty family
+slot. Occupied-slot merging, withdrawal, family disband and all live
+cache behavior remain release gates. Leadership transfer writes both
+roles and every existing warehouse owner in one transaction. Generic
+family-head changes and generic item mutations of family rows cannot
+bypass these operations. Cross-channel family refresh follows commit;
+it is not part of the database transaction.
+
+The 13 existing advanced SQL scenarios are retained. Four additional
+scenarios exercise rowversion ABA and migration reapplication, session
+rollover in an independent worker process (including fenced legacy
+writes and valid new-session trade), family deposit and leadership
+rollback, and checkpoint latency at 3/40/100 rows. Each performance
+size includes a warm-up and eight measured samples with median and
+maximum logged in milliseconds. This does not establish a production
+latency SLA or capacity for 250 players. The checkpoint still locks,
+loads and reloads rows individually, so SQL round trips grow with
+inventory size. Measure contention, deadlocks and remote database
+latency under full World load before tuning.
+
+Remaining mandatory gates before merge: validate the new CI run, test
+migration against a copy of the pre-change schema, cover full World
+session acquisition/disconnect/reconnect and authenticated remote HTTP
+calls, complete wallet revision/issuance/warehouse withdrawal and
+disband semantics, verify legacy/admin compatibility and run sustained
+multichannel load tests. No test is removed or weakened. Keep PR #292
+draft until the outstanding gates are explicitly resolved.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
