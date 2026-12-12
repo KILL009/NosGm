@@ -170,6 +170,16 @@ stalls. The final certificate and mTLS acceptance tests remain mandatory.
 The longer job budget accommodates all phases; individual step timeouts
 still fail the workflow instead of treating an incomplete build as green.
 
+All foundation builds and restores use one MSBuild node, disable parallel
+project-reference builds, and explicitly select the non-legacy evaluation
+(`NosGmLegacyBuild=false`). This prevents concurrent writes to shared
+multi-target intermediate files such as `NosGm.Cluster.Contracts.dll`
+when the configuration controller or authentication self-tests traverse
+the same dependency with different reference properties. Runtime self-tests
+execute the serially built binaries without rebuilding. Live authentication
+publish/build uses the same serial policy; certificate and network checks
+are unchanged. The legacy Windows build remains independent.
+
 ## Acceptance order for every server wave
 
 1. Restore and compile in Release.

@@ -42,6 +42,17 @@ function Invoke-DotNet {
         [string[]]$Arguments
     )
 
+    # A shared multi-target dependency can be reached through distinct
+    # project-reference property sets. Normalize the modern graph and
+    # serialize MSBuild so those evaluations never write the same obj DLL
+    # concurrently. Preserve both target builds and all NuGet checks.
+    if ($Arguments[0] -in @("build", "restore")) {
+        if ($Arguments -notcontains "-m:1") { $Arguments += "-m:1" }
+        if ($Arguments -notcontains "--disable-build-servers") { $Arguments += "--disable-build-servers" }
+        if ($Arguments -notcontains "-nodeReuse:false") { $Arguments += "-nodeReuse:false" }
+        $Arguments += @("-p:BuildInParallel=false", "-p:NosGmLegacyBuild=false")
+    }
+
     $command = $Arguments -join " "
     Write-Host ("[dotnet] " + $command) -ForegroundColor Cyan
     $timer = [System.Diagnostics.Stopwatch]::StartNew()
@@ -238,12 +249,9 @@ try {
     }
 
     if ($BuildPhase -eq 'All' -or $BuildPhase -eq 'Runtime') {
-        Invoke-DotNet -Arguments @(
-            "run",
-            "--project",
-            "tests\NosGm.Cluster.Contracts.SelfTest\NosGm.Cluster.Contracts.SelfTest.csproj",
-            "-c",
-            "Release")
+        $clusterSelfTest = "tests\NosGm.Cluster.Contracts.SelfTest\NosGm.Cluster.Contracts.SelfTest.csproj"
+        Invoke-DotNet -Arguments @("build", $clusterSelfTest, "-c", "Release", "--nologo")
+        Invoke-DotNet -Arguments @("run", "--project", $clusterSelfTest, "-c", "Release", "--no-build")
 
         Invoke-DotNet -Arguments @(
             "build",
@@ -252,12 +260,9 @@ try {
             "Release",
             "--nologo")
 
-        Invoke-DotNet -Arguments @(
-            "run",
-            "--project",
-            "tests\NosGm.Authentication.Runtime.SelfTest\NosGm.Authentication.Runtime.SelfTest.csproj",
-            "-c",
-            "Release")
+        $authSelfTest = "tests\NosGm.Authentication.Runtime.SelfTest\NosGm.Authentication.Runtime.SelfTest.csproj"
+        Invoke-DotNet -Arguments @("build", $authSelfTest, "-c", "Release", "--nologo")
+        Invoke-DotNet -Arguments @("run", "--project", $authSelfTest, "-c", "Release", "--no-build")
 
         if ($env:OS -eq "Windows_NT") {
             Invoke-DotNet -Arguments @("build", "Launcher\NosGM.Launcher.sln", "-c", "Release", "--nologo")
