@@ -145,7 +145,7 @@ namespace NosGm.Handler.PacketHandler.Basic
                         return;
                     }
 
-                    if (DAOFactory.ItemInstanceDAO.InsertOrUpdate(itemInstance) == null)
+                    if (!Session.Character.TrySaveEconomicCheckpoint())
                     {
                         inventory.DeleteById(itemInstance.Id);
                         Session.SendPacket(UserInterfaceHelper.Instance.GenerateInventoryRemove(
@@ -159,8 +159,7 @@ namespace NosGm.Handler.PacketHandler.Basic
                 }
             }
 
-            if (string.IsNullOrEmpty(itemInstance.PersistedVersion) &&
-                DAOFactory.ItemInstanceDAO.InsertOrUpdate(itemInstance) == null)
+            if (!newlyCreated && !Session.Character.TrySaveEconomicCheckpoint())
             {
                 Session.SendPacket(UserInterfaceHelper.GenerateMsg("Parcel could not be saved. Try again.", 0));
                 return;
