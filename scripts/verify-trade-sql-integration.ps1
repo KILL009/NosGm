@@ -80,7 +80,11 @@ function Test-SupportedSectorSizes([uint32[]]$Sizes) {
     return ($Sizes.Count -eq 4 -and @($Sizes | Where-Object { $_ -ne 512 -and $_ -ne 4096 }).Count -eq 0)
 }
 function Get-StorageCompatibility([string]$Path) {
-    $info = [NosGMPrivateStorageProbe]::Query($Path)
+    $fullPath = [IO.Path]::GetFullPath($Path)
+    if ($fullPath.Length -gt [IO.Path]::GetPathRoot($fullPath).Length) {
+        $fullPath = $fullPath.TrimEnd([char]92,[char]47)
+    }
+    $info = [NosGMPrivateStorageProbe]::Query($fullPath)
     $line = "[Storage] $Path logical=$($info.LogicalBytesPerSector) atomic=$($info.PhysicalBytesPerSectorForAtomicity) performance=$($info.PhysicalBytesPerSectorForPerformance) effective=$($info.FileSystemEffectivePhysicalBytesPerSectorForAtomicity)"
     Write-Host $line
     Add-Content -LiteralPath $diagnostics -Value $line
@@ -472,7 +476,7 @@ finally {
     if (-not (Test-Path -LiteralPath $instanceParent -PathType Container)) {
         New-Item -ItemType Directory -Force -Path $instanceParent | Out-Null
     }
-    if (Test-Path -LiteralPath $instancePath) { throw "Private instance path already exists." }
+    if ((Test-Path -LiteralPath $instancePath) -or (Test-PrivateInstance)) { throw "Private instance name or path already exists." }
     if (Get-StorageCompatibility $instanceParent) {
         Write-Host "[PASS] Native LocalDB storage compatible; no redirection required."
         return
@@ -556,7 +560,7 @@ function Remove-PrivateStorage {
         $junction = Get-Item -LiteralPath $instancePath -Force
         if (($junction.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -or
             $junction.LinkType -ne "Junction" -or
-            -not (@($junction.Target) -contains $privateStorageTarget)) {
+            -not (@($junction.Target | ForEach-Object { ([string]$_).TrimEnd([char]92) }) -contains $privateStorageTarget.TrimEnd([char]92))) {
             throw "Refusing to remove an unexpected directory or junction."
         }
         # Nonrecursive deletion removes the junction, never follows its target.
