@@ -118,7 +118,7 @@ namespace NosGm.Handler.PacketHandler.Basic
                 }
                 else
                 {
-                    itemInstance = NosGm.GameObject.Inventory.InstantiateItemInstance(
+                    itemInstance = global::NosGm.GameObject.Inventory.InstantiateItemInstance(
                         itemVNum,
                         Session.Character.CharacterId,
                         mail.AttachmentAmount > 0 ? mail.AttachmentAmount : (short)1);
