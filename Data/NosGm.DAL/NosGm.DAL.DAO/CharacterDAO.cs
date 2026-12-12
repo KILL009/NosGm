@@ -351,7 +351,7 @@ namespace NosGm.DAL.DAO
                     if (entity == null) return SaveResult.Error;
 
                     bool unchanged = entity.Gold == character.Gold && entity.GoldBank == character.GoldBank;
-                    if ((!unchanged || character.EconomySessionEpoch != 0) &&
+                    if ((!unchanged || character.EconomySessionEpoch != 0 || character.PersistedWalletRevision.HasValue) &&
                         !IsEconomySessionCurrent(context, characterId, character.EconomySessionEpoch))
                         return SaveResult.Error;
                     if ((character.PersistedWalletRevision.HasValue &&
@@ -395,7 +395,10 @@ namespace NosGm.DAL.DAO
                     THEN 1 ELSE 0 END
                   FROM dbo.Account a WITH (UPDLOCK,HOLDLOCK)
                   INNER JOIN dbo.[Character] c ON c.AccountId=a.AccountId
-                  WHERE c.CharacterId=@character",
+                  WHERE c.CharacterId=@character
+                    AND EXISTS (SELECT 1 FROM sys.triggers
+                        WHERE object_id=OBJECT_ID(N'dbo.NosGM_WalletRevision')
+                          AND parent_id=OBJECT_ID(N'dbo.Character') AND is_disabled=0)",
                 new SqlParameter("@epoch", epoch),
                 new SqlParameter("@character", characterId)).SingleOrDefault() == 1;
         }
