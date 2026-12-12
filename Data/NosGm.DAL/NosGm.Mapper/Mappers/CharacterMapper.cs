@@ -154,6 +154,7 @@ namespace NosGm.Mapper.Mappers
             output.Gold = input.Gold;
             output.GoldBank = input.GoldBank;
             output.MarkWalletPersisted(input.Gold, input.GoldBank);
+            output.PersistedWalletRevision = input.EconomyWalletRevision;
             output.GroupRequestBlocked = input.GroupRequestBlocked;
             output.HairColor = input.HairColor;
             output.HairStyle = input.HairStyle;
