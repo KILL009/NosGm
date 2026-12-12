@@ -422,6 +422,8 @@ namespace NosGm.Extension.Extension.Packet
             sourceSession.Character.GoldBank = plan.Commit.FirstGoldBankAfter;
             targetSession.Character.Gold = plan.Commit.SecondGoldAfter;
             targetSession.Character.GoldBank = plan.Commit.SecondGoldBankAfter;
+            sourceSession.Character.MarkWalletPersisted(plan.Commit.FirstGoldAfter, plan.Commit.FirstGoldBankAfter);
+            targetSession.Character.MarkWalletPersisted(plan.Commit.SecondGoldAfter, plan.Commit.SecondGoldBankAfter);
 
             SendInventoryChanges(sourceSession, plan.SourceBefore, plan.SourceAfter, plan.AffectedIds);
             SendInventoryChanges(targetSession, plan.TargetBefore, plan.TargetAfter, plan.AffectedIds);
