@@ -1,4 +1,5 @@
 ﻿using NosGm.Data;
+using NosGm.GameObject.Helpers;
 using System;
 using System.Collections.Generic;
 
@@ -66,7 +67,7 @@ namespace NosGm.GameObject
 
         #region Method
 
-        public bool CanBeUsed() => this != null && LastSkillUse.AddMilliseconds(this.Cooldown * 100) < DateTime.Now;
+        public bool CanBeUsed() => this != null && CombatRules.HasElapsed(LastSkillUse.AddMilliseconds(this.Cooldown * 100), DateTime.Now);
 
         #endregion
     }

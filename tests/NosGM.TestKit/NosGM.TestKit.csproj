@@ -31,6 +31,16 @@
     <Compile Include="../../Data/NosGm.PathFinder/Heuristic.cs" Link="Production/PathFinder/Heuristic.cs" />
     <Compile Include="../../Data/NosGm.PathFinder/PathNode.cs" Link="Production/PathFinder/PathNode.cs" />
     <Compile Include="../../Data/NosGm.PathFinder.Benchmark/PathValidation.cs" Link="Benchmark/PathValidation.cs" />
+    <Compile Include="../../Data/NosGm.Domain/ClassType.cs" Link="Production/Combat/ClassType.cs" />
+    <Compile Include="../../Data/NosGm.Algorithm/Constants.cs" Link="Production/Combat/Constants.cs" />
+    <Compile Include="../../Data/NosGm.Algorithm/DamageService/DamageService.cs" Link="Production/Combat/DamageService.cs" />
+    <Compile Include="../../Data/NosGm.Algorithm/DamageService/IDamageService.cs" Link="Production/Combat/IDamageService.cs" />
+    <Compile Include="../../Data/NosGm.Algorithm/SecondaryDamageService/SecondaryDamageService.cs" Link="Production/Combat/SecondaryDamageService.cs" />
+    <Compile Include="../../Data/NosGm.Algorithm/SecondaryDamageService/ISecondaryDamageService.cs" Link="Production/Combat/ISecondaryDamageService.cs" />
+    <Compile Include="../../Data/NosGm.Domain/BCardPipelineMonitor.cs" Link="Production/Combat/BCardPipelineMonitor.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.Data/BCardDTO.cs" Link="Production/Combat/BCardDTO.cs" />
+    <Compile Include="../../Data/NosGm.GameObject/Helpers/BuffHelper.cs" Link="Production/Combat/BuffHelper.cs" />
+    <Compile Include="../../Data/NosGm.GameObject/Helpers/CombatRules.cs" Link="Production/Combat/CombatRules.cs" />
     <None Include="../fixtures/world-channel-lists.json" Link="Scenarios/world-channel-lists.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../fixtures/client-region-map.json" Link="Scenarios/client-region-map.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Scenarios/world-packet-replay.json" CopyToOutputDirectory="PreserveNewest" />

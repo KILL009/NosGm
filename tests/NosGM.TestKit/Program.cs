@@ -21,6 +21,7 @@ PacketReplay.Run();
 WorldPacketReplay.Run();
 WorldChannelScenarios.Run();
 MovementScenarios.Run();
+CombatScenarios.Run();
 return 0;
 
 static async Task<string[]> RunSessionLifecycleAsync()

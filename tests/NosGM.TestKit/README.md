@@ -1,4 +1,4 @@
-# NosGM TestKit (phases 1–4)
+# NosGM TestKit (phases 1–5)
 
 A standalone .NET 10 executable for repeatable, offline regression scenarios.
 It compiles the existing production ticket store, permit store and parser
@@ -128,6 +128,27 @@ player movement rejects intermediate walls; the current handler checks
 the requested destination and advances via Map.GetNextStep. That needs
 separate integration coverage. No game assets, dependencies or production
 movement changes are introduced.
+
+## Phase 5: Combat and BCard component scenarios
+
+The existing primary and secondary damage tables are compiled directly.
+Five playable classes and all 99 levels are checked, with 40 independent
+golden values at four levels. CombatRules extracts existing arithmetic
+from DamageHelper and BattleEntity and the strict deadline comparison
+used by Skill and CharacterSkill. The same code is linked in TestKit.
+Tests cover player/nonplayer critical multipliers (including the existing
+discontinuity at 100), monster level bonuses, BCard level scaling and
+integer division, zero-divisor rejection, and fixed-clock skill/buff
+deadline comparisons. BuffHelper classifications and the real
+BCardPipelineMonitor counters are also checked, with isolated reset and
+64 parallel writers.
+
+This is an initial component slice, not a complete combat simulator.
+It does not run CalculateDamage end-to-end, random hit/critical selection,
+elemental resistance, skill dispatch, MP consumption, BCard handlers,
+buff scheduling or PvP/monster AI. Existing arithmetic and wall-clock
+semantics are retained; no balance changes are intended. Full combat
+and virtual-time integration scenarios remain a separate follow-up.
 
 ## Reuse existing checks
 

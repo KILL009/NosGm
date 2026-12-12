@@ -1522,16 +1522,8 @@ namespace NosGm.GameObject.Helpers
             if (skill?.SkillVNum == 1248
                 || (ServerManager.RandomNumber() < attacker.CritChance && attacker.AttackType != AttackType.Magical && !attacker.HasBuff(CardType.SpecialCritical, (byte)AdditionalTypes.SpecialCritical.NeverInflict)))
             {
-                double multiplier = (double)attacker.CritRate / 100D;
-
-                if (defender.EntityType == EntityType.Player)
-                {
-                    normalDamage += (normalDamage * (multiplier < 0 ? 0 : multiplier));
-                }
-                else
-                {
-                    normalDamage *= (multiplier < 1 ? (0.6 + multiplier) : multiplier);
-                }
+                normalDamage = CombatRules.ApplyCritical(normalDamage, attacker.CritRate,
+                    defender.EntityType == EntityType.Player);
 
                 if (GetDefenderBenefitingBuffs(CardType.VulcanoElementBuff, (byte)AdditionalTypes.VulcanoElementBuff.CriticalDefence)[0] is int CriticalDefence)
                 {
@@ -1579,7 +1571,7 @@ namespace NosGm.GameObject.Helpers
                 }
 
                 if (attacker.EntityType == EntityType.Monster || attacker.EntityType == EntityType.Npc)
-                    totalDamage += GetMonsterDamageBonus((byte)attacker.Level);
+                    totalDamage += CombatRules.MonsterDamageBonus((byte)attacker.Level);
 
                 if (realAttacker != attacker) totalDamage /= 2;
             }
@@ -2571,17 +2563,8 @@ namespace NosGm.GameObject.Helpers
 
                 foreach (var entry in cards)
                 {
-                    if (entry.IsLevelScaled)
-                    {
-                        if (entry.IsLevelDivided)
-                            value1 += level / entry.FirstData;
-                        else
-                            value1 += entry.FirstData * level;
-                    }
-                    else
-                    {
-                        value1 += entry.FirstData;
-                    }
+                    value1 += CombatRules.ScaleFirstData(entry.FirstData, level,
+                        entry.IsLevelScaled, entry.IsLevelDivided);
 
                     value2 += entry.SecondData;
                     value3 += entry.ThirdData;
@@ -2596,29 +2579,18 @@ namespace NosGm.GameObject.Helpers
                         ? buff.Card.BCards.Where(s =>
                             s.Type.Equals((byte)type) && s.SubType.Equals(subtype)
                                                        && (s.CastType != 1 || s.CastType == 1
-                                                           && buff.Start.AddMilliseconds(buff.Card.Delay * 100) <
-                                                           DateTime.Now)
+                                                           && CombatRules.HasElapsed(buff.Start.AddMilliseconds(buff.Card.Delay * 100), DateTime.Now))
                                                        && s.FirstData >= 0)
                         : buff.Card.BCards.Where(s =>
                             s.Type.Equals((byte)type) && s.SubType.Equals(subtype)
                                                        && (s.CastType != 1 || s.CastType == 1
-                                                           && buff.Start.AddMilliseconds(buff.Card.Delay * 100) <
-                                                           DateTime.Now)
+                                                           && CombatRules.HasElapsed(buff.Start.AddMilliseconds(buff.Card.Delay * 100), DateTime.Now))
                                                        && s.FirstData <= 0).ToList();
 
                     foreach (var entry in cards)
                     {
-                        if (entry.IsLevelScaled)
-                        {
-                            if (entry.IsLevelDivided)
-                                value1 += buff.Level / entry.FirstData;
-                            else
-                                value1 += entry.FirstData * buff.Level;
-                        }
-                        else
-                        {
-                            value1 += entry.FirstData;
-                        }
+                        value1 += CombatRules.ScaleFirstData(entry.FirstData, buff.Level,
+                            entry.IsLevelScaled, entry.IsLevelDivided);
 
                         value2 += entry.SecondData;
                         value3 += entry.ThirdData;
@@ -2627,21 +2599,6 @@ namespace NosGm.GameObject.Helpers
                 }
 
             return new[] { value1, value2, value3 };
-        }
-
-        private static int GetMonsterDamageBonus(byte level)
-        {
-            if (level < 45)
-                return 0;
-            if (level < 55)
-                return level;
-            if (level < 60)
-                return level * 2;
-            if (level < 65)
-                return level * 3;
-            if (level < 70)
-                return level * 4;
-            return level * 5;
         }
 
         #endregion

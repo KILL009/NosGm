@@ -2755,21 +2755,8 @@ namespace NosGm.GameObject.Battle
                 s?.Type.Equals((byte)type) == true && s.SubType.Equals(subtype) &&
                 (secondData == -1 || s.SecondData == secondData)))
             {
-                if (entry.IsLevelScaled)
-                {
-                    if (entry.IsLevelDivided)
-                    {
-                        value1 += Level / (entry.FirstData + addValue);
-                    }
-                    else
-                    {
-                        value1 += (entry.FirstData + addValue) * Level;
-                    }
-                }
-                else
-                {
-                    value1 += entry.FirstData + addValue;
-                }
+                value1 += CombatRules.ScaleFirstData(entry.FirstData + addValue, Level,
+                        entry.IsLevelScaled, entry.IsLevelDivided);
 
                 value2 += entry.SecondData;
                 value3 += entry.ThirdData;
@@ -2785,23 +2772,10 @@ namespace NosGm.GameObject.Battle
                         .Where(s => s.Type.Equals((byte)type) && s.SubType.Equals(subtype) &&
                                     (secondData == -1 || s.SecondData == secondData) &&
                                     (s.CastType != 1 || s.CastType == 1 &&
-                                     buff.Start.AddMilliseconds(buff.Card.Delay * 100) < DateTime.Now)))
+                                     CombatRules.HasElapsed(buff.Start.AddMilliseconds(buff.Card.Delay * 100), DateTime.Now))))
                     {
-                        if (entry.IsLevelScaled)
-                        {
-                            if (entry.IsLevelDivided)
-                            {
-                                value1 += buff.Level / (entry.FirstData + addValue);
-                            }
-                            else
-                            {
-                                value1 += (entry.FirstData + addValue) * buff.Level;
-                            }
-                        }
-                        else
-                        {
-                            value1 += entry.FirstData + addValue;
-                        }
+                        value1 += CombatRules.ScaleFirstData(entry.FirstData + addValue, buff.Level,
+                        entry.IsLevelScaled, entry.IsLevelDivided);
 
                         value2 += entry.SecondData;
                         value3 += entry.ThirdData;
@@ -2818,21 +2792,8 @@ namespace NosGm.GameObject.Battle
                     s?.Type.Equals((byte)type) == true && s.SubType.Equals(subtype) &&
                     (secondData == -1 || s.SecondData == secondData)))
                 {
-                    if (entry.IsLevelScaled)
-                    {
-                        if (entry.IsLevelDivided)
-                        {
-                            value1 += Level / (entry.FirstData + addValue);
-                        }
-                        else
-                        {
-                            value1 += (entry.FirstData + addValue) * Level;
-                        }
-                    }
-                    else
-                    {
-                        value1 += entry.FirstData + addValue;
-                    }
+                    value1 += CombatRules.ScaleFirstData(entry.FirstData + addValue, Level,
+                        entry.IsLevelScaled, entry.IsLevelDivided);
 
                     value2 += entry.SecondData;
                     value3 += entry.ThirdData;
@@ -2843,21 +2804,8 @@ namespace NosGm.GameObject.Battle
                     s?.Type.Equals((byte)type) == true && s.SubType.Equals(subtype) &&
                     (secondData == -1 || s.SecondData == secondData)))
                 {
-                    if (entry.IsLevelScaled)
-                    {
-                        if (entry.IsLevelDivided)
-                        {
-                            value1 += Level / (entry.FirstData + addValue);
-                        }
-                        else
-                        {
-                            value1 += (entry.FirstData + addValue) * Level;
-                        }
-                    }
-                    else
-                    {
-                        value1 += entry.FirstData + addValue;
-                    }
+                    value1 += CombatRules.ScaleFirstData(entry.FirstData + addValue, Level,
+                        entry.IsLevelScaled, entry.IsLevelDivided);
 
                     value2 += entry.SecondData;
                     value3 += entry.ThirdData;
