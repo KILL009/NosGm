@@ -53,8 +53,8 @@ function Test-PrivateInstance {
 }
 function Write-PrivateDiagnostics {
     # Only inspect the private instance's engine log, never other instances.
-    $instancePath = Join-Path $env:LOCALAPPDATA ("Microsoft\Microsoft SQL Server Local DB\Instances\" + $instance)
     try {
+        $instancePath = Join-Path $env:LOCALAPPDATA ("Microsoft\Microsoft SQL Server Local DB\Instances\" + $instance)
         if (Test-Path -LiteralPath $instancePath -PathType Container) {
             foreach ($name in @("error.log","ERRORLOG")) {
                 $log = Join-Path $instancePath $name
@@ -70,16 +70,42 @@ function Write-PrivateDiagnostics {
         Write-Warning "Unable to collect private LocalDB diagnostics: $($_.Exception.Message)"
     }
 }
+# SqlConnectionStringBuilder implements IDictionary. Windows PowerShell 5.1
+# can interpret dot-property assignments as connection-string keywords, e.g.
+# DataSource rather than the supported "Data Source". Use canonical indexer
+# keys and the CLR getter explicitly, then round-trip every safety setting.
+function New-PrivateConnectionString([string]$Catalog, [int]$TimeoutSeconds) {
+    if (($Catalog -cne "master" -and $Catalog -cne $db) -or
+        ($TimeoutSeconds -ne 5 -and $TimeoutSeconds -ne 30) -or
+        $instance -cnotmatch '^NosGMTestKit_[0-9a-f]{32}$' -or
+        $db -cnotmatch '^NosGMTrade_[0-9a-f]{32}$' -or
+        $instance -cne "NosGMTestKit_$token" -or $db -cne "NosGMTrade_$token") {
+        throw "Refusing unexpected isolated SQL connection settings."
+    }
+    $builder = [System.Data.SqlClient.SqlConnectionStringBuilder]::new()
+    $builder["Data Source"] = "(localdb)\$instance"
+    $builder["Initial Catalog"] = $Catalog
+    $builder["Integrated Security"] = $true
+    $builder["Pooling"] = $false
+    $builder["Connect Timeout"] = $TimeoutSeconds
+    $value = $builder.get_ConnectionString()
+    $roundTrip = [System.Data.SqlClient.SqlConnectionStringBuilder]::new($value)
+    if ([string]$roundTrip["Data Source"] -cne "(localdb)\$instance" -or
+        [string]$roundTrip["Initial Catalog"] -cne $Catalog -or
+        -not [bool]$roundTrip["Integrated Security"] -or
+        [bool]$roundTrip["Pooling"] -or
+        [int]$roundTrip["Connect Timeout"] -ne $TimeoutSeconds -or
+        -not [string]::IsNullOrEmpty([string]$roundTrip["User ID"]) -or
+        -not [string]::IsNullOrEmpty([string]$roundTrip["Password"]) -or
+        -not [string]::IsNullOrEmpty([string]$roundTrip["AttachDbFilename"]) -or
+        -not [string]::IsNullOrEmpty([string]$roundTrip["Failover Partner"])) {
+        throw "Isolated SQL connection string failed round-trip validation."
+    }
+    return $value
+}
 function Test-SqlReady {
     # The only server this probe can reach is our randomly named LocalDB.
-    $builder = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
-    $builder.DataSource = "(localdb)\$instance"
-    $builder.InitialCatalog = "master"
-    $builder.IntegratedSecurity = $true
-    $builder.Pooling = $false
-    $builder.ConnectTimeout = 5
-    $client = New-Object System.Data.SqlClient.SqlConnection
-    $client.ConnectionString = $builder.ConnectionString
+    $client = [System.Data.SqlClient.SqlConnection]::new($readinessConnection)
     try {
         $client.Open()
         $command = $client.CreateCommand()
@@ -212,10 +238,16 @@ function Get-IsolatedBindingRedirects([string]$Directory) {
     return ($nodes -join [Environment]::NewLine)
 }
 
-New-Item -ItemType Directory -Path $work | Out-Null
-New-Item -ItemType Directory -Force -Path (Split-Path -Parent $diagnostics) | Out-Null
-Set-Content -LiteralPath $diagnostics -Value "Private LocalDB startup diagnostics" -Encoding UTF8
+# Fail before any LocalDB creation if either connection string cannot be
+# constructed or parsed on the actual Windows PowerShell runner.
+$readinessConnection = New-PrivateConnectionString "master" 5
+$testConnection = New-PrivateConnectionString $db 30
+$escapedTestConnection = [System.Security.SecurityElement]::Escape($testConnection)
+Write-Host "[PASS] Isolated SQL connection string preflight (PowerShell $($PSVersionTable.PSVersion))"
 try {
+    New-Item -ItemType Directory -Path $work | Out-Null
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $diagnostics) | Out-Null
+    Set-Content -LiteralPath $diagnostics -Value "Private LocalDB startup diagnostics" -Encoding UTF8
     # Copy binaries only. Do not load World.exe.config or any real settings.
     Get-ChildItem -LiteralPath $world -Filter "*.dll" -File | Copy-Item -Destination $work
     Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20260720_TradeOperation.sql") -Destination (Join-Path $work "TradeOperation.sql")
@@ -228,7 +260,7 @@ try {
   </configSections>
   <connectionStrings>
     <clear/>
-    <add name="NosGmContext" providerName="System.Data.SqlClient" connectionString="Data Source=(localdb)\$instance;Initial Catalog=$db;Integrated Security=True;Pooling=False;Connect Timeout=30"/>
+    <add name="NosGmContext" providerName="System.Data.SqlClient" connectionString="$escapedTestConnection"/>
   </connectionStrings>
   <entityFramework>
     <providers>
@@ -244,6 +276,17 @@ $bindingRedirects
 </configuration>
 "@
     Set-Content -LiteralPath "$exe.config" -Value $config -Encoding UTF8
+    # Check the actual generated configuration, not just its source string.
+    [xml]$writtenConfig = Get-Content -LiteralPath "$exe.config" -Raw
+    $entry = $writtenConfig.SelectSingleNode("/configuration/connectionStrings/add[@name='NosGmContext']")
+    if ($null -eq $entry -or
+        $entry.GetAttribute("providerName") -cne "System.Data.SqlClient" -or
+        $entry.GetAttribute("connectionString") -cne $testConnection -or
+        $writtenConfig.SelectNodes("/configuration/connectionStrings/add").Count -ne 1 -or
+        $writtenConfig.SelectNodes("/configuration/connectionStrings/clear").Count -ne 1) {
+        throw "Generated SQL harness configuration failed isolation validation."
+    }
+    Write-Host "[PASS] Generated private SQL configuration validated"
     $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     if (-not (Test-Path -LiteralPath $csc -PathType Leaf)) { throw "Framework C# compiler missing." }
     $references = @("EntityFramework.dll","NosGm.DAL.EF.dll","NosGm.DAL.DAO.dll",
