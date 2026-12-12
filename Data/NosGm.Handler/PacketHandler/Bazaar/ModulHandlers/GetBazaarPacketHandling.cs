@@ -58,6 +58,11 @@ namespace NosGm.Handler.Bazaar
             BazaarRecollectPlan committedPlan;
             lock (Session.Character.Inventory)
             {
+                if (!Session.Character.TrySaveEconomicCheckpoint())
+                {
+                    SendFailure(BazaarRecollectResult.StateChanged, listing, sourceDto);
+                    return;
+                }
                 if (!TryBuildPlan(listing, sourceDto, out BazaarRecollectPlan plan,
                         out BazaarRecollectResult planningResult))
                 {
@@ -66,14 +71,8 @@ namespace NosGm.Handler.Bazaar
                     return;
                 }
 
-                if (!Session.Character.TrySaveEconomicCheckpoint())
-                {
-                    SendFailure(BazaarRecollectResult.StateChanged);
-                    return;
-                }
                 BazaarRecollectResult result = BazaarRecollectService.Instance.Commit(plan.Commit);
-                if (result != BazaarRecollectResult.Success &&
-                    result != BazaarRecollectResult.AlreadyCommitted)
+                if (result != BazaarRecollectResult.Success)
                 {
                     LogReject("CommitRejected", packet, listing, sourceDto, result);
                     SendFailure(result, listing, sourceDto);
