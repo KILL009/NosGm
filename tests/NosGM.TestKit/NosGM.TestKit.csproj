@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <!-- Compile the actual legacy production sources, not a simulated copy.
+       This isolated process does not load or modify the running server. -->
+  <ItemGroup>
+    <Compile Include="../../Data/NosGm.Master.Library/Security/GameforgeAuthTicketStore.cs" Link="Production/GameforgeAuthTicketStore.cs" />
+    <Compile Include="../../Data/NosGm.Master.Library/Security/GameforgeLoginPacketParser.cs" Link="Production/GameforgeLoginPacketParser.cs" />
+    <Compile Include="../../Data/NosGm.Master.Library/Security/GameforgeLoginPayload.cs" Link="Production/GameforgeLoginPayload.cs" />
+    <None Update="Scenarios/session-lifecycle.expected.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
