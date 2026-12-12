@@ -517,6 +517,51 @@ A compatible-runner pass alone does not prove the 8 KiB redirection path.
 
 Reference: https://learn.microsoft.com/en-us/troubleshoot/sql/database-engine/database-file-operations/troubleshoot-os-4kb-disk-sector-size
 
+### Economic persistence optimization
+
+Checkpoint item reads/locks and post-save durable reads are chunked at
+256 IDs. Every supplied baseline is still checked under the serializable
+transaction, including unchanged rows. Identical mapped content with a
+valid serial is not rewritten. Missing identities and stale deletes
+continue to fail closed. The final tracked EF writes remain individual
+changed-row writes rather than a new bulk SQL mutation implementation.
+This changes query shape, not transaction isolation or durability.
+
+Apply the new additive `Database/Migrations/20261212_WalletRevision.sql`
+after the economic concurrency migration and before deploying updated
+binaries. It installs a database-managed bigint revision on Character
+that advances when Gold or GoldBank changes, including raw SQL writers.
+Loaded character checkpoints compare the revision and publish the actual
+committed value. Fenced trade/bazaar plans carry before/after revisions.
+Legacy epoch-zero plan compatibility still accepts absent revisions;
+this is not a substitute for completing legacy writer authorization.
+The private fixture applies the wallet migration and tests ABA,
+reapplication, and unchanged inventory versions.
+
+The family DAO supports version-checked withdrawal into a validated
+empty base-inventory slot. The existing f_withdraw and f_deposit packet
+handlers are disabled stubs; do not activate them without validating
+client interaction authorization, capacity, packet responses and
+multichannel cache refresh. Family dismissal now requires the current
+head and an empty warehouse and performs membership/departure and
+family/log deletion in one transaction. Generic family/head deletion
+cannot bypass the new route. Occupied-slot stacking, complete withdrawal
+packet integration, family gameplay compatibility and real World
+multichannel tests remain release gates.
+
+All 17 advanced scenarios remain, plus three additional cases:
+wallet ABA, differential no-op rowversion preservation, and concurrent
+checkpoint conservation. The family scenario retains earlier assertions
+and adds partial/full withdrawal, denial cases and empty dismissal.
+The single-worker benchmark retains 3/40/100 rows, 8 measured iterations
+each, and logs the comparison against historical LocalDB medians
+28.93/186.68/550.87 ms. A new 4-worker, 40-row, 8-iteration fixture
+reports 32 commits, median, p95, maximum and throughput, and verifies
+gold/quantity conservation. Runner hardware can differ; these comparisons
+are indicative, not a controlled same-runner A/B or a 250-player test.
+The actual new measurements must be read from CI before asserting
+speedups. Keep the PR draft and do not deploy until validated.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
