@@ -286,6 +286,8 @@ namespace NosGm.DAL.DAO
             source = context.ItemInstance.FirstOrDefault(item => item.Id == live.Id);
 
             if (source == null ||
+                (ItemInstanceMapper.HasBaseline(live) &&
+                 live.PersistedVersion != ItemInstanceMapper.CaptureVersion(source)) ||
                 context.BazaarItem.Any(listing => listing.ItemInstanceId == live.Id) ||
                 source.CharacterId != request.SellerCharacterId ||
                 source.ItemVNum != live.ItemVNum ||
