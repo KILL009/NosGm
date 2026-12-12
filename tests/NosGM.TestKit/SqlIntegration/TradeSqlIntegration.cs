@@ -980,6 +980,14 @@ END");
                 "superseded channel cannot checkpoint");
             Equal(SaveResult.Error,dao.InsertOrUpdateAsync(old).GetAwaiter().GetResult(),"superseded wallet save rejected");
             Equal(TradeCommitResult.Conflict,Commit(staleTrade),"superseded trade rejected");
+            // Even a generic SQL reload must not confer permission to write
+            // an existing active account's inventory through a legacy API.
+            var bypass = items.LoadById(Id(1));
+            bypass.Amount++;
+            Check(items.InsertOrUpdate(bypass,ids[0])==null,"legacy direct overwrite fenced");
+            Equal(SaveResult.Error,items.InsertOrUpdateFromListAsync(new[] {bypass}).GetAwaiter().GetResult(),
+                "legacy bulk overwrite fenced");
+            Equal(DeleteResult.Error,items.Delete(Id(1)),"legacy ID-only delete fenced");
             var untracked = dao.LoadById(ids[0]);
             Equal(0L,untracked.EconomySessionEpoch,"generic load does not acquire session");
             untracked.Gold += 25;
@@ -1002,6 +1010,15 @@ END");
                 "new channel can persist legitimate changes");
             Wallet(0,1025,2000);
             Equal(101,Quantity(1),"new channel change durable");
+            var valid = Request(52,0,1,1025,1000,2000,2000,25,0,
+                new[] {items.LoadById(Id(1)),items.LoadById(Id(2))},
+                new[] {Row(1,0,0,91),Row(2,1,0,30)});
+            valid.FirstSessionEpoch = newEpoch;
+            Equal(TradeCommitResult.Success,Commit(valid),"new session can execute legitimate versioned trade");
+            Wallet(0,1000,2000); Wallet(1,1025,2000);
+            Equal(91,Quantity(1),"valid new channel trade decrements source");
+            Equal(30,Quantity(2),"valid new channel trade increments destination");
+            Equal(1,CountLedger(52),"one new channel trade ledger");
         }
         finally
         {
