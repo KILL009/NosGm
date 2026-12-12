@@ -11,7 +11,8 @@ param(
     [string]$ParserPath = "Data/NosGm.Master.Library/Security/GameforgeLoginPacketParser.cs",
     [string]$StorePath = "Data/NosGm.Master.Library/Security/GameforgeAuthTicketStore.cs",
     [string]$LanguagePath = "Data/NosGm.Core/Language.cs",
-    [string]$ConfigurationPath = "Data/NosGm.Configuration/ServerConfiguration.cs"
+    [string]$ConfigurationPath = "Data/NosGm.Configuration/ServerConfiguration.cs",
+    [string]$WorldFormatterPath = "Data/NosGm.Program/NosGm.Master.Server/WorldChannelList.cs"
 )
 
 $ErrorActionPreference = "Stop"
@@ -56,6 +57,7 @@ $entry = Read-Source $EntryPath
 $program = Read-Source $ProgramPath
 $service = Read-Source $ServicePath
 $communicationService = Read-Source $CommunicationServicePath
+$worldFormatter = Read-Source $WorldFormatterPath
 $interface = Read-Source $InterfacePath
 $client = Read-Source $ClientPath
 $communicationClient = Read-Source $CommunicationClientPath
@@ -157,7 +159,9 @@ Require-Regex $communicationService 'public void RegisterAccountLogin\s*\(long a
 Require-Regex $communicationService 'public void DisconnectAccount\s*\(\s*long accountId,\s*int sessionId = 0,\s*bool preserveSessionRegistration = false\s*\).*?preserveSessionRegistration && sessionId > 0.*?AccountId\.Equals\(accountId\).*?SessionId\.Equals\(sessionId\).*?CharacterId = 0;.*?ConnectedWorld = null;.*?LastPulse = DateTime\.Now;.*?return;' 'Master must detach World while preserving only the exact active Gameforge account/session tuple.'
 Require $communicationClient '_communicationTransport.DisconnectAccountAsync(' 'World no longer forwards session-preservation through the selected communication transport.'
 Require-Regex $scsCommunicationAdapter '_serviceProxy\(\)\.DisconnectAccount\(\s*accountId,\s*sessionId,\s*preserveSessionRegistration\s*\)' 'The SCS adapter cannot forward the Gameforge session-preservation intent to Master.'
-Require $communicationService 'private const int NsTeSTPadding = 56;' 'The fixed NsTeST padding changed.'
+Require $communicationService 'WorldChannelList.Build(' 'Master must use the shared World list formatter.'
+Require $worldFormatter 'private const int NsTeSTPadding = 56;' 'The fixed NsTeST padding changed.'
+Require $worldFormatter 'Enumerable.Repeat("-99 0 ", NsTeSTPadding)' 'The fixed NsTeST padding must be emitted by the production formatter.'
 Require $communicationClient 'return $"{header}  {region} {account} 2 {remainder}";' 'Login does not normalize NsTeST with only the fixed modern mode field.'
 Forbid $communicationClient '2 0 0 0 0 0 0 {remainder}' 'The obsolete NsTeST zero fields shift the SessionId used for channel entry.'
 

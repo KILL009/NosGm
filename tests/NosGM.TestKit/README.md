@@ -79,6 +79,26 @@ invoke live Character serializers, PacketFactory, movement, entity
 lookup, database-backed friend lists or World handlers; those require
 further integration scenarios. The legacy runtime remains untouched.
 
+## Phase 3: World and channel scenarios
+
+TestKit reuses the existing world-channel and client-region fixtures without
+duplicating them. The Master packet formatter was extracted into the
+dependency-free WorldChannelList class and is linked directly into TestKit.
+The Master authorization check, lazy character DAO query, exact World ID
+occupancy lookup and bounded logging remain in CommunicationService.
+The original sort, hidden ACT4 channel 51, load formula and packet layout
+are retained, including the fixed session offset and terminal sentinel.
+
+Tests cover six existing fixtures in both orders, all 50 combinations of
+ten regions and five character counts, and five visibility/load snapshots.
+The actual ClientRegionMap is linked from Language.cs; the only test shim
+is the unused Language singleton configuration value. No localization
+singleton or server is initialized. Modern country mappings and alias
+case/region binding are cross-checked against the production parser.
+The snapshots do not exercise real registration, disconnect, database,
+client delivery or the Login transport's mode-field formatting.
+Existing session and packet replay tests continue to run.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
