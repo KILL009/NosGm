@@ -524,7 +524,7 @@ namespace NosGm.Master.Server
                 MSManager.Instance.WorldServers,
                 w => w.ChannelId,
                 w => w.WorldGroup,
-                w => w.Endpoint.IpAddress.ToString(),
+                w => w.Endpoint.IpAddress,
                 w => w.Endpoint.TcpPort,
                 w => w.AccountLimit,
                 world => MSManager.Instance.ConnectedAccounts.CountLinq(a => a.ConnectedWorld?.Id == world.Id),
