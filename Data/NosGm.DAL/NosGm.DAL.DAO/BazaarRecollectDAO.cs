@@ -263,7 +263,7 @@ namespace NosGm.DAL.DAO
             foreach (ItemInstanceDTO before in beforeById.Values)
             {
                 EfItemInstance entity = context.ItemInstance.FirstOrDefault(item => item.Id == before.Id);
-                if (!SameState(entity, before, request.SellerCharacterId))
+                if ((request.SellerSessionEpoch > 0 && !ItemInstanceMapper.HasBaseline(before)) || !SameState(entity, before, request.SellerCharacterId))
                 {
                     return false;
                 }
