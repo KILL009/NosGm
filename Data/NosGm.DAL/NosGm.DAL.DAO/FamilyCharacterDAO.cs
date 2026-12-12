@@ -228,6 +228,83 @@ namespace NosGm.DAL.DAO
             }
         }
 
+        public IList<ItemInstanceDTO> WithdrawWarehouse(long familyId, long actorId, long sessionEpoch,
+            Guid sourceId, string beforeVersion, short amount, short destinationSlot)
+        {
+            if (familyId <= 0 || actorId <= 0 || sourceId == Guid.Empty ||
+                string.IsNullOrEmpty(beforeVersion) || amount <= 0 ||
+                destinationSlot < 0 || destinationSlot >= 48)
+                return null;
+            try
+            {
+                using (var context = DataAccessHelper.CreateContext())
+                using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
+                {
+                    if (!CharacterDAO.IsEconomySessionCurrent(context, actorId, sessionEpoch) ||
+                        !LockFamily(context, familyId)) return null;
+                    var family = context.Family.SingleOrDefault(f => f.FamilyId == familyId);
+                    var member = context.FamilyCharacter.SingleOrDefault(f => f.FamilyId == familyId && f.CharacterId == actorId);
+                    var head = context.FamilyCharacter.SingleOrDefault(f => f.FamilyId == familyId && f.Authority == FamilyAuthority.Head);
+                    if (family == null || member == null || head == null ||
+                        (member.Authority == FamilyAuthority.Member && family.MemberAuthorityType != FamilyAuthorityType.ALL) ||
+                        (member.Authority == FamilyAuthority.Familykeeper && family.ManagerAuthorityType != FamilyAuthorityType.ALL))
+                        return null;
+                    if (!context.Database.SqlQuery<long>(
+                        "SELECT CharacterId FROM dbo.[Character] WITH (UPDLOCK,HOLDLOCK) WHERE CharacterId=@id",
+                        new SqlParameter("@id", actorId)).Any()) return null;
+                    context.Database.SqlQuery<Guid>(
+                        "SELECT Id FROM dbo.ItemInstance WITH (UPDLOCK,HOLDLOCK) WHERE Id=@id",
+                        new SqlParameter("@id", sourceId)).ToList();
+                    var source = context.ItemInstance.SingleOrDefault(i => i.Id == sourceId);
+                    if (source == null || source.CharacterId != head.CharacterId ||
+                        source.Type != InventoryType.FamilyWareHouse || source.Amount < amount ||
+                        !string.Equals(beforeVersion, ItemInstanceMapper.CaptureVersion(source), StringComparison.Ordinal))
+                        return null;
+                    var definition = context.Item.SingleOrDefault(i => i.VNum == source.ItemVNum);
+                    if (definition == null || !definition.IsTradable || source.BoundCharacterId.HasValue ||
+                        source.ItemDeleteTime.HasValue) return null;
+                    var destinationType = (InventoryType)definition.Type;
+                    if ((destinationType != InventoryType.Main && destinationType != InventoryType.Etc &&
+                         destinationType != InventoryType.Equipment) ||
+                        (destinationType == InventoryType.Equipment && source.Amount != amount) ||
+                        context.ItemInstance.Any(i => i.CharacterId == actorId && i.Type == destinationType &&
+                            i.Slot == destinationSlot)) return null;
+                    ItemInstance destination = source;
+                    if (source.Amount != amount)
+                    {
+                        var split = new ItemInstanceDTO();
+                        if (!ItemInstanceMapper.ToItemInstanceDTO(source, split)) return null;
+                        split.Id = Guid.NewGuid();
+                        split.Amount = amount;
+                        split.EquipmentSerialId = Guid.NewGuid();
+                        destination = new ItemInstance();
+                        if (!ItemInstanceMapper.ToItemInstance(split, destination)) return null;
+                        context.ItemInstance.Add(destination);
+                        source.Amount -= amount;
+                    }
+                    destination.CharacterId = actorId;
+                    destination.Type = destinationType;
+                    destination.Slot = destinationSlot;
+                    context.SaveChanges();
+                    var result = new List<ItemInstanceDTO>();
+                    foreach (var row in new[] { source, destination }.Distinct())
+                    {
+                        context.Entry(row).Reload();
+                        var dto = new ItemInstanceDTO();
+                        if (!ItemInstanceMapper.ToItemInstanceDTO(row, dto)) return null;
+                        result.Add(dto);
+                    }
+                    transaction.Commit();
+                    return result;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Atomic family withdrawal failed for family " + familyId, ex);
+                return null;
+            }
+        }
+
         public bool TransferHeadAndWarehouse(long familyId, long actorId, long sessionEpoch, long targetId)
         {
             if (familyId <= 0 || actorId <= 0 || targetId <= 0 || actorId == targetId)
