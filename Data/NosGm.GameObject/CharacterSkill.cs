@@ -58,7 +58,7 @@ namespace NosGm.GameObject
 
         public bool CanBeUsed()
         {
-            return Skill != null && LastUse.AddMilliseconds(Skill.Cooldown * 100) < DateTime.Now;
+            return Skill != null && CombatRules.HasElapsed(LastUse.AddMilliseconds(Skill.Cooldown * 100), DateTime.Now);
         }
 
         public void ReinstantiateSkill()
