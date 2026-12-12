@@ -67,6 +67,9 @@ namespace NosGm.DAL.DAO
                             return BazaarListingResult.StateChanged;
                         }
 
+                        if (!CharacterDAO.IsEconomySessionCurrent(context, request.SellerCharacterId, request.SellerSessionEpoch))
+                            return BazaarListingResult.StateChanged;
+
                         Character seller = context.Character
                             .FirstOrDefault(character => character.CharacterId == request.SellerCharacterId);
                         Item itemDefinition = context.Item
