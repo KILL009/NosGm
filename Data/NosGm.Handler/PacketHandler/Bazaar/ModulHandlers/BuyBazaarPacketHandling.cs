@@ -326,6 +326,7 @@ namespace NosGm.Handler.Bazaar
 
             Session.Character.Gold = plan.Commit.BuyerGoldAfter;
             Session.Character.GoldBank = plan.Commit.BuyerGoldBankAfter;
+            Session.Character.MarkWalletPersisted(plan.Commit.BuyerGoldAfter, plan.Commit.BuyerGoldBankAfter);
             Session.SendPacket(Session.Character.GenerateGold());
             Session.SendPacket($"rc_buy 1 {plan.Commit.ItemVNum} {sellerName} " +
                                $"{plan.Commit.Amount} {plan.Commit.UnitPrice} 0 0 0");
