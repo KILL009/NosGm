@@ -72,10 +72,14 @@ namespace NosGm.Handler.Bazaar
                     return;
                 }
 
+                if (!Session.Character.TrySaveEconomicCheckpoint())
+                {
+                    SendFailure(BazaarListingResult.StateChanged);
+                    return;
+                }
                 BazaarListingDTO plan = BuildPlan(source, packet, duration);
                 BazaarListingResult result = BazaarListingService.Instance.Commit(plan);
-                if (result != BazaarListingResult.Success &&
-                    result != BazaarListingResult.AlreadyCommitted)
+                if (result != BazaarListingResult.Success)
                 {
                     LogCommitFailure(packet, source, plan, result);
                     SendFailure(result);
@@ -260,6 +264,8 @@ namespace NosGm.Handler.Bazaar
             var bazaarItem = new ItemInstance(plan.BazaarItemAfter);
             Session.Character.Inventory[bazaarItem.Id] = bazaarItem;
 
+            Session.Character.TrackCommittedInventory(new[] { plan.SourceBefore.Id },
+                plan.SourceAfter == null ? new ItemInstanceDTO[0] : new[] { plan.SourceAfter });
             Session.Character.Gold = plan.GoldAfter;
             Session.Character.PersistedGold = Session.Character.Gold;
             Session.SendPacket(Session.Character.GenerateGold());
