@@ -48,6 +48,7 @@ function New-TestItem([long]$owner, [System.Int16]$slot, [System.Int16]$amount, 
     $dto = [NosGm.Data.ItemDTO]::new()
     $dto.VNum = $vnum
     $dto.Type = [NosGm.Domain.InventoryType]::Main
+    $dto.ItemType = [NosGm.Domain.ItemType]::Main
     $dto.IsTradable = $true
     $template = [NosGm.GameObject.NoFunctionItem]::new($dto)
     $item = [NosGm.GameObject.ItemInstance]::new()
