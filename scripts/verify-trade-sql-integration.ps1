@@ -252,6 +252,7 @@ try {
     Get-ChildItem -LiteralPath $world -Filter "*.dll" -File | Copy-Item -Destination $work
     Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20260720_TradeOperation.sql") -Destination (Join-Path $work "TradeOperation.sql")
     Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20260720_BazaarListingOperation.sql") -Destination (Join-Path $work "BazaarListingOperation.sql")
+    Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20261212_EconomicConcurrency.sql") -Destination (Join-Path $work "EconomicConcurrency.sql")
     $bindingRedirects = Get-IsolatedBindingRedirects $work
     $config = @"
 <?xml version="1.0" encoding="utf-8"?>
