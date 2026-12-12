@@ -296,6 +296,34 @@ Process termination is abrupt client death, not a SQL engine crash,
 power loss or full server/network recovery. No production settings,
 migrations, packages, real data or security guards are modified.
 
+### Phase 6C remediation and remaining compatibility gates
+
+Trade commits now lock both character rows in ID order, validate durable
+before-wallet and item identity/quantity/type/slot/serial snapshots, reject
+duplicate rows and occupied destinations, and conserve item amounts by VNum
+and both currency totals. Only an operation ledger hit establishes an
+idempotent result. Character DAO saves use a serializable transaction and
+the same row-lock protocol with the last persisted wallet baseline carried
+on CharacterDTO. A stale wallet write is rejected; an untracked existing
+DTO can only save an unchanged wallet. Successful normal saves advance the
+baseline, as do the reviewed atomic trade and bazaar apply paths. Additional
+fixtures cover legitimate repeated wallet updates and invalid trade plans.
+
+Audit limitations: the game server currently also mutates gold and items
+in memory before a periodic save. Strict trade validation can reject a
+legitimate but not-yet-persisted snapshot; do not bypass validation or
+blindly flush stale inventories to solve this. BazaarListingLiveStateDAO
+intentionally accepts a live gold snapshot that may differ from SQL; its
+cross-process contract needs a separately designed compare-and-swap
+protocol. The periodic inventory save is not one transaction with the
+character save and may still race a successful exchange. Baselines compare
+values, not a monotonic row version, so ABA and distributed session races
+are not fully addressed. Mixed-version serialization, full gameplay,
+inventory autosave overlap and remote bazaar listing require separate
+integration coverage before release. The PR remains draft until these
+compatibility gates and CI have been evaluated. No real database or data
+migration is used for testing.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
