@@ -9,6 +9,8 @@ using NosGm.Mapper.Mappers;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Data;
+using System.Data.SqlClient;
 using System.Threading.Tasks;
 
 namespace NosGm.DAL.DAO
@@ -138,50 +140,7 @@ namespace NosGm.DAL.DAO
 
         public SaveResult InsertOrUpdateFromList(IEnumerable<ItemInstanceDTO> items)
         {
-            try
-            {
-                using (var context = DataAccessHelper.CreateContext())
-                {
-                    void insert(ItemInstanceDTO iteminstance)
-                    {
-                        var _entity = new ItemInstance();
-                        map(iteminstance, _entity);
-                        context.ItemInstance.Add(_entity);
-                        context.SaveChanges();
-                        iteminstance.Id = _entity.Id;
-                    }
-
-                    void update(ItemInstance _entity, ItemInstanceDTO iteminstance)
-                    {
-                        if (_entity != null)
-                        {
-                            map(iteminstance, _entity);
-                        }
-                    }
-
-                    foreach (var item in items)
-                    {
-                        var entity = context.ItemInstance.FirstOrDefault(c => c.Id == item.Id);
-
-                        if (entity == null)
-                        {
-                            insert(item);
-                        }
-                        else
-                        {
-                            update(entity, item);
-                        }
-                    }
-
-                    context.SaveChanges();
-                    return SaveResult.Updated;
-                }
-            }
-            catch (Exception e)
-            {
-                Logger.Error(e);
-                return SaveResult.Error;
-            }
+            return InsertOrUpdateFromListAsync(items).ConfigureAwait(false).GetAwaiter().GetResult();
         }
 
         public IEnumerable<ItemInstanceDTO> LoadByCharacterId(long characterId)
@@ -331,44 +290,124 @@ namespace NosGm.DAL.DAO
             return true;
         }
 
+        // All rows are validated before the first write. Caller owns the
+        // serializable transaction and must roll back on false or exception.
+        internal static bool TryApplyVersionedChanges(NosGmContext context,
+            IList<ItemInstanceDTO> items, IList<ItemInstanceDTO> deletions,
+            long? ownerId, long? accountId, out Dictionary<Guid, ItemInstance> written)
+        {
+            written = new Dictionary<Guid, ItemInstance>();
+            if (items == null || deletions == null ||
+                items.Concat(deletions).Any(x => x == null || x.Id == Guid.Empty) ||
+                items.Concat(deletions).Select(x => x.Id).Distinct().Count() != items.Count + deletions.Count)
+                return false;
+
+            var rows = new Dictionary<Guid, ItemInstance>();
+            foreach (var dto in items.Concat(deletions).OrderBy(x => x.Id))
+            {
+                // Lock existing rows and missing-key ranges before testing
+                // the token, preventing races with deletes and other writers.
+                context.Database.SqlQuery<Guid>(
+                    "SELECT Id FROM dbo.ItemInstance WITH (UPDLOCK,HOLDLOCK) WHERE Id=@id",
+                    new SqlParameter("@id", dto.Id)).ToList();
+                rows[dto.Id] = context.ItemInstance.FirstOrDefault(x => x.Id == dto.Id);
+            }
+
+            foreach (var dto in items)
+            {
+                var row = rows[dto.Id];
+                if (dto.CharacterId <= 0 || dto.Amount <= 0 || dto.ItemVNum <= 0 || dto.Slot < 0)
+                    return false;
+                if (ownerId.HasValue && (dto.CharacterId != ownerId.Value ||
+                    dto.Type == InventoryType.Bazaar || dto.Type == InventoryType.FamilyWareHouse))
+                    return false;
+                if (row == null)
+                {
+                    // A previously loaded ID must not be resurrected. A new
+                    // ID (including a split clone with another ID) may insert.
+                    if (ItemInstanceMapper.HasBaseline(dto)) return false;
+                    continue;
+                }
+                string current = ItemInstanceMapper.CaptureVersion(row);
+                bool matches = string.Equals(dto.PersistedVersion, current, StringComparison.Ordinal);
+                bool unchanged = string.Equals(ItemInstanceMapper.CaptureVersion(dto), current, StringComparison.Ordinal);
+                if (!matches && !unchanged) return false;
+                if (row.CharacterId != dto.CharacterId)
+                {
+                    // Periodic shared warehouse ownership can move only
+                    // within the verified account and only from its snapshot.
+                    if (!matches || !ownerId.HasValue || !accountId.HasValue ||
+                        row.Type != InventoryType.Warehouse ||
+                        !context.Character.Any(c => c.CharacterId == row.CharacterId && c.AccountId == accountId.Value))
+                        return false;
+                }
+                if (ownerId.HasValue && (row.Type == InventoryType.Bazaar ||
+                    row.Type == InventoryType.FamilyWareHouse)) return false;
+            }
+            foreach (var dto in deletions)
+            {
+                var row = rows[dto.Id];
+                if (row == null || !ItemInstanceMapper.HasBaseline(dto) ||
+                    !string.Equals(dto.PersistedVersion, ItemInstanceMapper.CaptureVersion(row), StringComparison.Ordinal) ||
+                    row.Type == InventoryType.Bazaar || row.Type == InventoryType.FamilyWareHouse)
+                    return false;
+                if (!ownerId.HasValue || (row.CharacterId != ownerId.Value &&
+                    (!accountId.HasValue || row.Type != InventoryType.Warehouse ||
+                    !context.Character.Any(c => c.CharacterId == row.CharacterId && c.AccountId == accountId.Value))))
+                    return false;
+            }
+            foreach (var dto in deletions) context.ItemInstance.Remove(rows[dto.Id]);
+            foreach (var dto in items)
+            {
+                var row = rows[dto.Id];
+                if (row == null)
+                {
+                    row = new ItemInstance();
+                    context.ItemInstance.Add(row);
+                }
+                if (!map(dto, row)) return false;
+                written.Add(dto.Id, row);
+            }
+            return true;
+        }
+
+        internal static void RefreshVersions(NosGmContext context, IList<ItemInstanceDTO> items,
+            Dictionary<Guid, ItemInstance> written)
+        {
+            foreach (var dto in items)
+            {
+                var row = written[dto.Id];
+                // SQL may round timestamps; read the actual saved row before
+                // publishing the comparison token, under the same transaction.
+                context.Entry(row).Reload();
+            }
+        }
+
+        internal static void PublishVersions(IList<ItemInstanceDTO> items, Dictionary<Guid, ItemInstance> written)
+        {
+            foreach (var dto in items)
+            {
+                var row = written[dto.Id];
+                dto.EquipmentSerialId = row.EquipmentSerialId ?? Guid.Empty;
+                dto.PersistedVersion = ItemInstanceMapper.CaptureVersion(row);
+            }
+        }
+
         public async Task<SaveResult> InsertOrUpdateFromListAsync(IEnumerable<ItemInstanceDTO> items)
         {
             try
             {
+                var batch = items.ToList();
                 using (var context = DataAccessHelper.CreateContext())
+                using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
-
-                    async Task InsertAsync(ItemInstanceDTO itemInstance)
-                    {
-                        ItemInstance entity = new ItemInstance();
-                        map(itemInstance, entity);
-                        context.ItemInstance.Add(entity);
-                        await context.SaveChangesAsync();
-                        itemInstance.Id = entity.Id;
-                    }
-
-                    async Task UpdateAsync(ItemInstance entity, ItemInstanceDTO itemInstance)
-                    {
-                        if (entity != null)
-                        {
-                            map(itemInstance, entity);
-                            await context.SaveChangesAsync();
-                        }
-                    }
-
-                    foreach (ItemInstanceDTO item in items)
-                    {
-                        var entity = context.ItemInstance.FirstOrDefault(c => c.Id == item.Id);
-
-                        if (entity == null)
-                        {
-                            await InsertAsync(item);
-                        }
-                        else
-                        {
-                            await UpdateAsync(entity, item);
-                        }
-                    }
+                    Dictionary<Guid, ItemInstance> written;
+                    if (!TryApplyVersionedChanges(context, batch, new List<ItemInstanceDTO>(), null, null, out written))
+                        return SaveResult.Error;
+                    await context.SaveChangesAsync().ConfigureAwait(false);
+                    RefreshVersions(context, batch, written);
+                    transaction.Commit();
+                    PublishVersions(batch, written);
                     return SaveResult.Updated;
                 }
             }
