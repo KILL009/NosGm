@@ -144,6 +144,7 @@ namespace NosGm.GameObject
             Gender = input.Gender;
             Gold = input.Gold;
             GoldBank = input.GoldBank;
+            EconomySessionEpoch = input.EconomySessionEpoch;
             PersistedGold = input.PersistedGold;
             PersistedGoldBank = input.PersistedGoldBank;
             GroupRequestBlocked = input.GroupRequestBlocked;
