@@ -74,6 +74,10 @@ namespace NosGm.DAL.DAO
                                 secondCharacter.Gold != request.SecondGoldBefore ||
                                 firstCharacter.GoldBank != request.FirstGoldBankBefore ||
                                 secondCharacter.GoldBank != request.SecondGoldBankBefore ||
+                                (request.FirstSessionEpoch > 0 && !request.FirstWalletRevisionBefore.HasValue) ||
+                                (request.SecondSessionEpoch > 0 && !request.SecondWalletRevisionBefore.HasValue) ||
+                                (request.FirstWalletRevisionBefore.HasValue && request.FirstWalletRevisionBefore != firstCharacter.EconomyWalletRevision) ||
+                                (request.SecondWalletRevisionBefore.HasValue && request.SecondWalletRevisionBefore != secondCharacter.EconomyWalletRevision) ||
                                 !ValidBalances(request))
                             {
                                 return TradeCommitResult.Conflict;
@@ -165,6 +169,10 @@ namespace NosGm.DAL.DAO
 
                             context.SaveChanges();
                             InsertOperation(context, request);
+                            context.Entry(firstCharacter).Reload();
+                            context.Entry(secondCharacter).Reload();
+                            request.FirstWalletRevisionAfter = firstCharacter.EconomyWalletRevision;
+                            request.SecondWalletRevisionAfter = secondCharacter.EconomyWalletRevision;
                             foreach (var after in afterById.Values)
                             {
                                 var persisted = context.ItemInstance.First(item => item.Id == after.Id);
