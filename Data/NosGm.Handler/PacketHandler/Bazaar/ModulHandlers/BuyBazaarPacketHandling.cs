@@ -192,6 +192,7 @@ namespace NosGm.Handler.Bazaar
                 BazaarItemId = listing.BazaarItemId,
                 BuyerAccountId = Session.Account.AccountId,
                 BuyerCharacterId = Session.Character.CharacterId,
+                BuyerSessionEpoch = Session.Character.EconomySessionEpoch,
                 SellerCharacterId = listing.SellerId,
                 BazaarItemInstanceId = listing.ItemInstanceId,
                 ItemVNum = source.ItemVNum,
