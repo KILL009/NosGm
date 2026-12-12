@@ -77,11 +77,25 @@ namespace NosGm.Handler.PacketHandler.Basic
             var itemInstance = inventory.GetItemInstanceById(itemInstanceId);
             var newlyCreated = false;
 
+            if (itemInstance != null && (itemInstance.CharacterId != Session.Character.CharacterId ||
+                itemInstance.ItemVNum != itemVNum))
+            {
+                Session.SendPacket(UserInterfaceHelper.GenerateMsg("Parcel identity changed. Contact a GM.", 0));
+                return;
+            }
+
             if (itemInstance == null)
             {
                 var persisted = DAOFactory.ItemInstanceDAO.LoadById(itemInstanceId);
                 if (persisted != null)
                 {
+                    if (persisted.CharacterId != Session.Character.CharacterId ||
+                        persisted.ItemVNum != itemVNum || persisted.Type == InventoryType.Bazaar ||
+                        persisted.Type == InventoryType.FamilyWareHouse)
+                    {
+                        Session.SendPacket(UserInterfaceHelper.GenerateMsg("Parcel identity changed. Contact a GM.", 0));
+                        return;
+                    }
                     itemInstance = new ItemInstance(persisted);
                     var occupied = inventory.LoadBySlotAndType(itemInstance.Slot, itemInstance.Type);
                     if (occupied == null)
@@ -141,6 +155,14 @@ namespace NosGm.Handler.PacketHandler.Basic
 
                     newlyCreated = true;
                 }
+            }
+
+            // Only register a row we know was durably loaded or saved; do not
+            // elevate a purely in-memory parcel to a persisted baseline.
+            if (!string.IsNullOrEmpty(itemInstance.PersistedVersion))
+            {
+                lock (inventory)
+                    Session.Character.TrackCommittedInventory(new[] { itemInstance.Id }, new[] { itemInstance });
             }
 
             var traceSource = mail.DeliverySource == ItemTraceSource.Unknown
