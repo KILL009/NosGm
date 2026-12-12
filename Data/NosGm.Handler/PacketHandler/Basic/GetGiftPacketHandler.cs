@@ -52,7 +52,9 @@ namespace NosGm.Handler.PacketHandler.Basic
 
                 if (getGiftPacket.Type == 4 && mail.AttachmentVNum.HasValue)
                 {
-                    ClaimAttachment(giftId, mail);
+                    if (Session.Character.Inventory == null) return;
+                    lock (Session.Character.Inventory)
+                        ClaimAttachment(giftId, mail);
                 }
                 else if (getGiftPacket.Type == 5)
                 {
@@ -155,6 +157,13 @@ namespace NosGm.Handler.PacketHandler.Basic
 
                     newlyCreated = true;
                 }
+            }
+
+            if (string.IsNullOrEmpty(itemInstance.PersistedVersion) &&
+                DAOFactory.ItemInstanceDAO.InsertOrUpdate(itemInstance) == null)
+            {
+                Session.SendPacket(UserInterfaceHelper.GenerateMsg("Parcel could not be saved. Try again.", 0));
+                return;
             }
 
             // Only register a row we know was durably loaded or saved; do not
