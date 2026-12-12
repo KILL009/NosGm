@@ -77,6 +77,7 @@ namespace Plugins.BasicImplementations.Event.Characters
                     if (result != global::NosGm.Data.Enums.SaveResult.Updated &&
                         result != global::NosGm.Data.Enums.SaveResult.Inserted) return;
                     character.MarkWalletPersisted(characterDTO.Gold, characterDTO.GoldBank);
+                    character.PersistedWalletRevision = characterDTO.PersistedWalletRevision;
                 }
 
                 #endregion
