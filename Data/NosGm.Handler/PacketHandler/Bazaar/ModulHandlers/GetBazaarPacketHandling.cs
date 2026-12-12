@@ -179,6 +179,7 @@ namespace NosGm.Handler.Bazaar
                     BazaarItemId = listing.BazaarItemId,
                     SellerCharacterId = Session.Character.CharacterId,
                     SellerSessionEpoch = Session.Character.EconomySessionEpoch,
+                SellerWalletRevisionBefore = Session.Character.PersistedWalletRevision,
                     BazaarItemInstanceId = listing.ItemInstanceId,
                     ItemVNum = source.ItemVNum,
                     ListingAmount = listing.Amount,
@@ -327,6 +328,7 @@ namespace NosGm.Handler.Bazaar
             Session.Character.TrackCommittedInventory(plan.ItemsBefore.Select(item => item.Id), plan.Commit.ItemsAfter);
             Session.Character.Gold = plan.Commit.GoldAfter;
             Session.Character.PersistedGold = Session.Character.Gold;
+            Session.Character.PersistedWalletRevision = plan.Commit.SellerWalletRevisionAfter;
             Session.SendPacket(Session.Character.GenerateGold());
             Session.SendPacket(Session.Character.GenerateSay(
                 string.Format(Language.Instance.GetMessageFromKey("REMOVE_FROM_BAZAAR"),
