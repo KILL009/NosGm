@@ -47,18 +47,31 @@ namespace NosGm.DAL.DAO
             try
             {
                 using (var context = DataAccessHelper.CreateContext())
+                using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
+                    if (character == null || !LockFamily(context, character.FamilyId)) return SaveResult.Error;
                     var familyCharacterId = character.FamilyCharacterId;
                     var entity =
                         context.FamilyCharacter.FirstOrDefault(c => c.FamilyCharacterId.Equals(familyCharacterId));
 
                     if (entity == null)
                     {
+                        if (character.Authority == FamilyAuthority.Head &&
+                            context.FamilyCharacter.Any(f => f.FamilyId == character.FamilyId && f.Authority == FamilyAuthority.Head))
+                            return SaveResult.Error;
                         character = insert(character, context);
+                        if (character == null) return SaveResult.Error;
+                        transaction.Commit();
                         return SaveResult.Inserted;
                     }
 
+                    if (entity.FamilyId != character.FamilyId || entity.CharacterId != character.CharacterId ||
+                        (entity.Authority != character.Authority &&
+                         (entity.Authority == FamilyAuthority.Head || character.Authority == FamilyAuthority.Head)))
+                        return SaveResult.Error;
                     character = update(entity, character, context);
+                    if (character == null) return SaveResult.Error;
+                    transaction.Commit();
                     return SaveResult.Updated;
                 }
             }
