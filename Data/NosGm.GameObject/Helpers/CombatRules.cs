@@ -29,6 +29,63 @@ namespace NosGm.GameObject.Helpers
             return !scaled ? value : divided ? level / value : value * level;
         }
 
+        // Rows: none, fire, water, light, shadow. Preserve legacy
+        // advantage values, including unknown-element behavior.
+        private static readonly double[,] ElementAdvantage =
+        {
+            { 0, 0, 0, 0, 0 },
+            { 1.3, 1, 2, 1, 1.5 },
+            { 1.3, 2, 1, 1.5, 1 },
+            { 1.3, 1.5, 1, 1, 3 },
+            { 1.3, 1, 1.5, 3, 1 }
+        };
+
+        internal static double ElementMultiplier(short attacker, short defender) =>
+            attacker >= 0 && attacker <= 4 && defender >= 0 && defender <= 4
+                ? ElementAdvantage[attacker, defender] : 0;
+
+        internal static int FairyDamage(int baseDamage, int elementRate) =>
+            (int)((baseDamage + 100) * elementRate / 100D);
+
+        internal static int ElementDamage(int staticBoost, int fairyDamage,
+            double elementalBoost, int resistance, double boost, double shellBoost)
+        {
+            int damage = (int)((int)((int)((int)((staticBoost + fairyDamage) * elementalBoost)
+                          * (1 - (resistance / 100D))) * boost) * shellBoost);
+            return damage < 0 ? 0 : damage;
+        }
+
+        internal static bool RollBelow(int roll, int chance) => roll < chance;
+        internal static int BuffChance(int firstData, int thirdData) =>
+            firstData == 0 ? thirdData : firstData;
+        internal static int AntiDebuffChance(int bonus) => bonus >= 100 ? 97 : bonus;
+
+        internal static int DiscountMp(int amount, int usageReduction) =>
+            (short)(amount * ((100 - usageReduction) / 100D));
+
+        // Keep the original two property writes for a negative balance.
+        internal static void DebitMp(Func<int> read, Action<int> write, int amount)
+        {
+            write(read() - amount);
+            if (read() < 0) write(0);
+        }
+
+        // HPMP handler's MPReduced effect: preserve both the one-MP floor
+        // and the adjusted bonus captured by subsequent periodic ticks.
+        internal static bool ReduceMpEffect(int current, ref int bonus, out int next)
+        {
+            next = current;
+            if (current - bonus > 1)
+            {
+                next = current - bonus;
+                return true;
+            }
+            if (current == 1) return false;
+            bonus = current - 1;
+            next = 1;
+            return true;
+        }
+
         internal static bool HasElapsed(DateTime deadline, DateTime now)
         {
             return deadline < now;

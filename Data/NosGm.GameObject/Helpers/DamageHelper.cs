@@ -1298,117 +1298,13 @@ namespace NosGm.GameObject.Helpers
 
             #region Elemental Damage Advantage
 
-            double elementalBoost = 0;
-
+            double elementalBoost = CombatRules.ElementMultiplier(realAttacker.Element, defender.Element);
             switch (realAttacker.Element)
             {
-                case 0:
-                    break;
-
-                case 1:
-                    defender.Resistance = defender.FireResistance;
-                    switch (defender.Element)
-                    {
-                        case 0:
-                            elementalBoost = 1.3; // Damage vs no element
-                            break;
-
-                        case 1:
-                            elementalBoost = 1; // Damage vs fire
-                            break;
-
-                        case 2:
-                            elementalBoost = 2; // Damage vs water
-                            break;
-
-                        case 3:
-                            elementalBoost = 1; // Damage vs light
-                            break;
-
-                        case 4:
-                            elementalBoost = 1.5; // Damage vs darkness
-                            break;
-                    }
-
-                    break;
-
-                case 2:
-                    defender.Resistance = defender.WaterResistance;
-                    switch (defender.Element)
-                    {
-                        case 0:
-                            elementalBoost = 1.3;
-                            break;
-
-                        case 1:
-                            elementalBoost = 2;
-                            break;
-
-                        case 2:
-                            elementalBoost = 1;
-                            break;
-
-                        case 3:
-                            elementalBoost = 1.5;
-                            break;
-
-                        case 4:
-                            elementalBoost = 1;
-                            break;
-                    }
-
-                    break;
-
-                case 3:
-                    defender.Resistance = defender.LightResistance;
-                    switch (defender.Element)
-                    {
-                        case 0:
-                            elementalBoost = 1.3;
-                            break;
-
-                        case 1:
-                            elementalBoost = 1.5;
-                            break;
-
-                        case 2:
-                        case 3:
-                            elementalBoost = 1;
-                            break;
-
-                        case 4:
-                            elementalBoost = 3;
-                            break;
-                    }
-
-                    break;
-
-                case 4:
-                    defender.Resistance = defender.ShadowResistance;
-                    switch (defender.Element)
-                    {
-                        case 0:
-                            elementalBoost = 1.3;
-                            break;
-
-                        case 1:
-                            elementalBoost = 1;
-                            break;
-
-                        case 2:
-                            elementalBoost = 1.5;
-                            break;
-
-                        case 3:
-                            elementalBoost = 3;
-                            break;
-
-                        case 4:
-                            elementalBoost = 1;
-                            break;
-                    }
-
-                    break;
+                case 1: defender.Resistance = defender.FireResistance; break;
+                case 2: defender.Resistance = defender.WaterResistance; break;
+                case 3: defender.Resistance = defender.LightResistance; break;
+                case 4: defender.Resistance = defender.ShadowResistance; break;
             }
 
             if (/*skill?.Element == 0 || */(skill?.Element != 0 && skill?.Element != realAttacker.Element && realAttacker.EntityType == EntityType.Player))
@@ -1420,20 +1316,14 @@ namespace NosGm.GameObject.Helpers
 
             #region Fairy Damage
 
-            int fairyDamage = (int)((baseDamage + 100) * realAttacker.ElementRate / 100D);
+            int fairyDamage = CombatRules.FairyDamage(baseDamage, realAttacker.ElementRate);
 
             #endregion
 
             #region Elemental Damage
 
-            int elementalDamage =
-     (int)((int)((int)((int)((staticBoostCategory5 + fairyDamage) * elementalBoost)
-                          * (1 - (defender.Resistance / 100D))) * boostCategory5) * shellBoostCategory5);
-
-            if (elementalDamage < 0)
-            {
-                elementalDamage = 0;
-            }
+            int elementalDamage = CombatRules.ElementDamage(staticBoostCategory5, fairyDamage,
+                elementalBoost, defender.Resistance, boostCategory5, shellBoostCategory5);
 
             #endregion
 
@@ -1520,7 +1410,7 @@ namespace NosGm.GameObject.Helpers
 
 
             if (skill?.SkillVNum == 1248
-                || (ServerManager.RandomNumber() < attacker.CritChance && attacker.AttackType != AttackType.Magical && !attacker.HasBuff(CardType.SpecialCritical, (byte)AdditionalTypes.SpecialCritical.NeverInflict)))
+                || (CombatRules.RollBelow(ServerManager.RandomNumber(), attacker.CritChance) && attacker.AttackType != AttackType.Magical && !attacker.HasBuff(CardType.SpecialCritical, (byte)AdditionalTypes.SpecialCritical.NeverInflict)))
             {
                 normalDamage = CombatRules.ApplyCritical(normalDamage, attacker.CritRate,
                     defender.EntityType == EntityType.Player);

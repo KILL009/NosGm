@@ -1,5 +1,6 @@
 ﻿using Game.Configuration.BCards;
 using NosGm.Domain;
+using NosGm.GameObject.Helpers;
 using System;
 using System.Reactive.Linq;
 using System.Threading.Tasks;
@@ -206,19 +207,10 @@ namespace NosGm.GameObject._plugins.BCards.Handler
                                 break;
 
                             case (byte)AdditionalTypes.HPMP.MPReduced:
-                                if (target.Mp - bonus > 1)
+                                if (CombatRules.ReduceMpEffect(target.Mp, ref bonus, out int nextMp))
                                 {
-                                    target.Mp -= bonus;
+                                    target.Mp = nextMp;
                                     change = true;
-                                }
-                                else
-                                {
-                                    if (target.Mp != 1)
-                                    {
-                                        bonus = target.Mp - 1;
-                                        target.Mp = 1;
-                                        change = true;
-                                    }
                                 }
 
                                 if (change)
