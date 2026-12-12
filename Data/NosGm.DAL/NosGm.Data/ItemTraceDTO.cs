@@ -137,6 +137,9 @@ namespace NosGm.Data
 
         public long FirstCharacterId { get; set; }
 
+        public long FirstSessionEpoch { get; set; }
+        public long SecondSessionEpoch { get; set; }
+
         public long SecondCharacterId { get; set; }
 
         public long FirstGoldBefore { get; set; }
