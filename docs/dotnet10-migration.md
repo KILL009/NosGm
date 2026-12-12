@@ -32,18 +32,21 @@ as migrated if the real client can no longer reach the same state.
 
 | Group | Projects | Current state |
 | --- | ---: | --- |
-| Web, launcher, launcher tests, and tools | 15 | Target or inherit .NET 10 in wave 0 |
-| Foundation bridge libraries | 6 | SDK style; target both `net481` and `net10.0` through wave 2A |
-| Cluster contract bridge and self-test | 2 | Versioned SCS replacement foundation in wave 2B |
-| Authentication gRPC runtime, caller bridge, and self-test | 3 | Isolated .NET 10 host plus dual-target mTLS caller adapters and SCS rollback |
-| Experimental behavior-tree AI library | 1 | SDK-style `net481`; defer migration until GameObject and PathFinder contracts stabilize |
-| Production Pathfinder benchmark | 1 | SDK-style `net481`; references the live Pathfinder project and builds directly with `dotnet` |
-| Modern game modules | 2 | Temporarily remain on .NET 7 because they reference the legacy server graph |
-| Remaining classic server and libraries | 22 | .NET Framework 4.8.1 only; migrate in dependency order |
-| Total | 52 | Migration tracked by waves below |
+| Web, launcher, launcher tests, and tools | 17 | 14 explicitly target .NET 10; 3 Web projects inherit it |
+| Cluster and authentication self-tests, authentication server, and TestKit | 4 | Explicit .NET 10 targets; isolated tests and authentication runtime |
+| Foundation and cluster/authentication bridge libraries | 8 | Target both `net481` and `net10.0` |
+| SDK-style legacy projects | 6 | AI, Core, DAL, GameObject, Pathfinder benchmark and LiveOperationsPublisher compile check target `net481` |
+| Modern game modules | 2 | Temporarily target .NET 8 while the server graph is migrated |
+| Remaining classic server and libraries | 19 | .NET Framework 4.8.1 only; migrate in dependency order |
+| Total | 56 | Migration tracked by waves below |
 
-Of the 15 wave-0 projects, 14 moved from .NET 9 to .NET 10 and the
-`NosGM.SteamAuthStub` project was already on .NET 10.
+The inventory above reflects the tracked projects and the classification
+reported by `scripts/verify-dotnet10-foundation.ps1`: 18 explicit .NET 10
+projects, three inherited Web projects, eight dual-target bridges, nineteen
+classic legacy projects, and eight deferred SDK-style projects. TestKit is
+an isolated .NET 10 regression executable and does not change the legacy
+server target. Its dedicated workflow runs the session, Login and World
+replay scenarios.
 
 ## Migration waves
 
