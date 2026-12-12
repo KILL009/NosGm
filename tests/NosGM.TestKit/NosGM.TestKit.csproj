@@ -21,6 +21,10 @@
     <Compile Include="../../Data/NosGm.Domain/AuthorityType.cs" Link="Production/AuthorityType.cs" />
     <Compile Include="../../Data/NosGm.Packets/Packets/ClientPackets/NcifPacket.cs" Link="Production/NcifPacket.cs" />
     <Compile Include="../../Data/NosGm.Packets/Packets/ClientPackets/WalkPacket.cs" Link="Production/WalkPacket.cs" />
+    <Compile Include="../../Data/NosGm.Program/NosGm.Master.Server/WorldChannelList.cs" Link="Production/WorldChannelList.cs" />
+    <Compile Include="../../Data/NosGm.Core/Language.cs" Link="Production/Language.cs" />
+    <None Include="../fixtures/world-channel-lists.json" Link="Scenarios/world-channel-lists.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../fixtures/client-region-map.json" Link="Scenarios/client-region-map.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Scenarios/world-packet-replay.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Scenarios/session-lifecycle.expected.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Scenarios/login-packet-replay.json" CopyToOutputDirectory="PreserveNewest" />

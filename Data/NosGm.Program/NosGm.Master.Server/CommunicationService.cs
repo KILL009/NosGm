@@ -30,8 +30,6 @@ namespace NosGm.Master.Server
             fakes = new List<Fake>();
         }
 
-        private const int NsTeSTPadding = 56;
-
         #region Methods
 
         public bool Authenticate(string authKey)
@@ -522,74 +520,24 @@ namespace NosGm.Master.Server
                 return null;
             }
 
-            var visibleWorlds = MSManager.Instance.WorldServers
-                .Where(w => w.ChannelId != 51)
-                .OrderBy(w => w.WorldGroup)
-                .ThenBy(w => w.ChannelId)
-                .ToList();
-            if (visibleWorlds.Count == 0)
-            {
-                return null;
-            }
-
-            var characters = DAOFactory.CharacterDAO.LoadByAccount(AccountId);
-
-            var lastGroup = "";
-            byte worldCount = 0;
-            var International = "-99 0 -99 0 -99 0 -99 0 ";
-            byte i = 0;
-            foreach (var character in characters) i++;
-            switch (i)
-            {
-                case 1:
-                    International = "1 1 -99 0 -99 0 -99 0 ";
-                    break;
-
-                case 2:
-                    International = "1 1 -99 1 -99 0 -99 0 ";
-                    break;
-
-                case 3:
-                    International = "1 1 -99 1 -99 1 -99 0 ";
-                    break;
-
-                case 4:
-                    International = "1 1 -99 1 -99 1 -99 1 ";
-                    break;
-            }
-            // NsTeST layout used by the modern client:
-            // region, account, four character-slot pairs, 56 padding pairs,
-            // SessionId and channel list. Login adds only the fixed mode field
-            // "2" and the required double space after the packet header.
-            // Extra fields before International shift the SessionId and make
-            // the client select a channel with the wrong session.
-            var otherServers = string.Concat(
-                Enumerable.Repeat("-99 0 ", NsTeSTPadding));
-
-            var channelPacket =
-                $"NsTeST {regionType} {username} {International}{otherServers}{sessionId} ";
-
-
-            foreach (var world in visibleWorlds)
-            {
-                if (lastGroup != world.WorldGroup)
+            var channelPacket = WorldChannelList.Build(
+                MSManager.Instance.WorldServers,
+                w => w.ChannelId,
+                w => w.WorldGroup,
+                w => w.Endpoint.IpAddress.ToString(),
+                w => w.Endpoint.TcpPort,
+                w => w.AccountLimit,
+                world => MSManager.Instance.ConnectedAccounts.CountLinq(a => a.ConnectedWorld?.Id == world.Id),
+                () =>
                 {
-                    worldCount++;
-                }
-
-                lastGroup = world.WorldGroup;
-
-                var currentlyConnectedAccounts =
-                    MSManager.Instance.ConnectedAccounts.CountLinq(a => a.ConnectedWorld?.Id == world.Id);
-                var channelcolor = (int)Math.Round((double)currentlyConnectedAccounts / world.AccountLimit * 20) + 1;
-
-                channelPacket +=
-                    $"{world.Endpoint.IpAddress}:{world.Endpoint.TcpPort}:{channelcolor}:{worldCount}.{world.ChannelId}.{world.WorldGroup} ";
-            }
-
-            channelPacket += "-1:-1:-1:10000.10000.1";
+                    byte count = 0;
+                    foreach (var character in DAOFactory.CharacterDAO.LoadByAccount(AccountId)) count++;
+                    return count;
+                },
+                username, regionType, sessionId, out byte worldCount, out int visibleCount);
+            if (channelPacket == null) return null;
             Logger.Info(
-                $"World list generated | RegionType={regionType} Groups={worldCount} Channels={visibleWorlds.Count}");
+                $"World list generated | RegionType={regionType} Groups={worldCount} Channels={visibleCount}");
             return channelPacket;
         }
 

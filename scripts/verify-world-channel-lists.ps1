@@ -1,6 +1,7 @@
 ﻿param(
     [string]$FixturePath = "tests/fixtures/world-channel-lists.json",
     [string]$MasterServicePath = "Data/NosGm.Program/NosGm.Master.Server/CommunicationService.cs",
+    [string]$WorldFormatterPath = "Data/NosGm.Program/NosGm.Master.Server/WorldChannelList.cs",
     [string]$LoginHandlerPath = "Data/NosGm.Handler/PacketHandler/Login/LoginPacketHandler.cs",
     [string]$LoginPacketPath = "Data/NosGm.Packets/Packets/ClientPackets/LoginPacket.cs",
     [string]$LanguagePath = "Data/NosGm.Core/Language.cs",
@@ -288,10 +289,10 @@ Assert-SameValue -Actual ([string]$fixture.protocol.header) -Expected "NsTeST" -
 Assert-SameValue -Actual ([int]$fixture.protocol.paddingPairs) -Expected 56 -Description "NsTeST padding pair count"
 Assert-SameValue -Actual ([string]$fixture.protocol.sentinel) -Expected "-1:-1:-1:10000.10000.1" -Description "World-list sentinel"
 
-$expectedCultures = @("en", "es", "de", "fr", "it", "pl", "cs", "ru", "tr", "ja", "zh")
+$expectedCultures = @("en", "es", "de", "fr", "it", "pl", "cs", "ru", "ja", "zh")
 Assert-StringArray -Actual @($fixture.supportedCultures) -Expected $expectedCultures -Description "Supported culture fixture"
 
-$expectedRegions = @(0, 1, 2, 3, 4, 5, 6, 7, 8)
+$expectedRegions = @(0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
 $actualRegions = @($fixture.regionTypes | ForEach-Object { [int]$_ })
 Assert-StringArray -Actual $actualRegions -Expected $expectedRegions -Description "Protocol region byte fixture"
 
@@ -422,28 +423,30 @@ foreach ($characterCount in 0..4) {
 }
 
 $masterSource = Read-RequiredText $MasterServicePath
+$formatterSource = Read-RequiredText $WorldFormatterPath
 $loginHandlerSource = Read-RequiredText $LoginHandlerPath
 $loginPacketSource = Read-RequiredText $LoginPacketPath
 $languageSource = Read-RequiredText $LanguagePath
 $localizationDoc = Read-RequiredText $LocalizationDocPath
 
-Assert-Regex $loginPacketSource '\[PacketIndex\(5\)\]\s*public byte RegionType' "RegionType must remain byte field 5 of NoS0575"
-Assert-Regex $loginHandlerSource 'CompleteLoginAsync\s*\(\s*loadedAccount\s*,\s*username\s*,\s*loginPacket\.RegionType\s*,\s*null\s*,\s*ignoreUserName\s*,\s*"password"\s*\)' "NoS0575 must pass its RegionType unchanged into shared Login completion"
-Assert-Regex $loginHandlerSource 'CompleteLoginAsync\s*\(\s*loadedAccount\s*,\s*username\s*,\s*payload\.CountryId\s*,\s*culture\s*,\s*false\s*,\s*payload\.Header\s*\)' "NoS0576 and NoS0577 must pass authenticated CountryId into shared Login completion"
-Assert-Regex $loginHandlerSource 'BuildServersPacket\s*\(\s*username\s*,\s*regionType\s*,\s*newSessionId\s*,\s*ignoreUserName\s*,\s*loadedAccount\.AccountId\s*\)' "Shared Login completion must pass the authenticated region unchanged to Master"
-Assert-Regex $loginPacketSource '\[PacketIndex\(5\)\]\s*public byte RegionType' "RegionType must remain byte field 5 of NoS0575 for compatibility diagnostics"
-Assert-Regex $loginHandlerSource 'TryResolveLoginPort\s*\(\s*_session\.ListeningPort\s*,\s*out byte resolvedRegionType\s*,\s*out string clientCulture\s*\)' "Login must derive RegionType and culture from the accepted local port"
-Assert-Regex $loginHandlerSource 'BuildServersPacket\s*\(\s*username\s*,\s*resolvedRegionType\s*,\s*newSessionId' "Login must pass the port-derived RegionType to Master"
-Assert-NotRegex $loginHandlerSource 'BuildServersPacket\s*\(\s*username\s*,\s*loginPacket\.RegionType' "Login must not pass the untrusted packet RegionType to Master"
-Assert-Regex $masterSource 'private const int NsTeSTPadding\s*=\s*56;' "NsTeST padding must remain 56 pairs"
-Assert-Contains $masterSource '$"NsTeST {regionType} {username}' "Master must emit the supplied protocol region byte"
-Assert-Regex $masterSource 'visibleWorlds\s*=.*?Where\(w => w\.ChannelId != 51\).*?OrderBy\(w => w\.WorldGroup\).*?ThenBy\(w => w\.ChannelId\).*?ToList\(\);' "visible worlds must exclude channel 51 and sort by group then channel"
-Assert-Regex $masterSource 'if \(visibleWorlds\.Count == 0\)\s*\{\s*return null;\s*\}' "Master must reject an empty visible world list"
-Assert-Contains $masterSource 'foreach (var world in visibleWorlds)' "Master must build the packet from the deterministic visible-world snapshot"
-Assert-Contains $masterSource 'a.ConnectedWorld?.Id == world.Id' "Channel load must count sessions for the exact World instead of every group sharing the same ChannelId"
-Assert-Contains $masterSource 'channelPacket += "-1:-1:-1:10000.10000.1";' "Master must retain the terminal world-list sentinel"
-Assert-NotContains $masterSource 'Logger.Info(channelPacket);' "Master must not log username and SessionId through the raw NsTeST packet"
-Assert-Contains $masterSource 'World list generated | RegionType=' "Master must emit only bounded world-list diagnostics"
+Assert-Regex $loginPacketSource '\[PacketIndex\(5\)\]\s*public byte RegionType' "RegionType remains byte field 5 of NoS0575"
+Assert-Regex $loginHandlerSource 'CompleteLoginAsync\s*\(\s*loadedAccount\s*,\s*protocolUsername\s*,\s*resolvedRegionType\s*,\s*clientCulture\s*,\s*ignoreUserName\s*,\s*"password"\s*,\s*null\s*\)' "NoS0575 uses trusted listener region"
+Assert-Regex $loginHandlerSource 'CompleteLoginAsync\s*\(\s*loadedAccount\s*,\s*loadedAccount\.Name\s*,\s*payload\.CountryId\s*,\s*clientCulture\s*,\s*false\s*,\s*payload\.Header\s*,\s*ticketConsumption\s*\)' "Modern Login passes ticket-bound country"
+Assert-Regex $loginHandlerSource 'BuildServersPacket\s*\(\s*protocolUsername\s*,\s*regionType\s*,\s*newSessionId\s*,\s*ignoreUserName\s*,\s*loadedAccount\.AccountId\s*\)' "Shared completion passes authenticated region"
+Assert-Contains $loginHandlerSource 'ClientRegionMap.TryResolveLoginPort(_session.ListeningPort' "Login resolves trusted listener"
+Assert-NotRegex $loginHandlerSource 'BuildServersPacket\s*\(\s*protocolUsername\s*,\s*loginPacket\.RegionType' "Untrusted packet region cannot route legacy Login"
+Assert-Regex $masterSource 'RetrieveRegisteredWorldServers\([^}]+?AuthentificatedClients\.Any\([^}]+?return null;' "Master retains authentication before world list generation"
+Assert-Contains $masterSource 'WorldChannelList.Build(' "Master calls shared production formatter"
+Assert-Contains $masterSource 'a.ConnectedWorld?.Id == world.Id' "Occupancy is counted by exact World ID"
+Assert-Contains $masterSource 'DAOFactory.CharacterDAO.LoadByAccount(AccountId)' "Master obtains actual account characters"
+Assert-Regex $formatterSource 'private const int NsTeSTPadding\s*=\s*56;' "Padding remains 56 pairs"
+Assert-Contains $formatterSource '$"NsTeST {regionType} {username}' "Formatter preserves protocol region"
+Assert-Regex $formatterSource 'worlds\.Where\(w => channelId\(w\) != 51\)\s*\.OrderBy\(group\)\.ThenBy\(channelId\)\.ToList\(\)' "Exclude ACT4 and sort groups/channels"
+Assert-Contains $formatterSource 'if (visibleCount == 0) return null;' "Reject empty visible list"
+Assert-Contains $formatterSource 'foreach (var world in visibleWorlds)' "Build from visible snapshot"
+Assert-Contains $formatterSource 'channelPacket += "-1:-1:-1:10000.10000.1";' "Preserve sentinel"
+Assert-NotContains $masterSource 'Logger.Info(channelPacket);' "No raw packet log"
+Assert-Contains $masterSource 'World list generated | RegionType=' "Bounded diagnostics"
 
 $cultureMatch = [regex]::Match(
     $languageSource,
@@ -476,4 +479,4 @@ foreach ($culture in $expectedCultures | Where-Object { $_ -ne "en" -and $_ -ne 
     }
 }
 
-Write-Host "Verified $($seenCaseIds.Count) world/channel fixtures, 9 EU client region bytes and 11 independent server cultures (Turkish uses neutral fallback)."
+Write-Host "Verified $($seenCaseIds.Count) world/channel fixtures, 10 client region bytes and 10 server cultures."
