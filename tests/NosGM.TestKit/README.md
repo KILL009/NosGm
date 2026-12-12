@@ -229,6 +229,36 @@ entire network exchange/character save pipeline. Direct concurrent
 insertion is covered; general multi-operation inventory races remain
 separate work. Only selected persisted fields are checked.
 
+## Phase 6B: SQL Server trade integration
+
+The existing Windows CI job runs `scripts/verify-trade-sql-integration.ps1`
+against a new private SQL Server LocalDB instance and a fresh database.
+The script requires a GitHub-hosted ephemeral runner, generates both names
+from a GUID, copies only compiled DLLs into a temporary directory, and
+writes a separate configuration using Windows integrated authentication.
+The standalone .NET Framework harness rejects any connection that is not
+exactly the generated LocalDB instance/database. It creates the production
+EF model, seeds synthetic data and applies the existing TradeOperation
+migration. It never starts World or uses server settings, secrets, or
+player data. Cleanup drops only the generated database/instance.
+
+The actual TradeCommitDAO is exercised for missing migration, ownership
+conflict, atomic item insert/update/delete and wallet/bank writes,
+same-operation retries, rollback on a SQL trigger fault at ledger insert
+(after SaveChanges), eight concurrent calls sharing one OperationId, two
+concurrent disjoint exchanges with bounded retries, and persistence after
+stopping/restarting LocalDB and launching a new test process. Independent
+ADO.NET reads verify exact rows, balances, conservation, audit entries and
+the generated serial. No production DAO or transaction logic is changed.
+
+Scope: LocalDB is the actual SQL Server engine but not a production
+multi-channel topology. This tests the trade DAO, not full packet handling,
+different OperationIds competing for the same inventory snapshot,
+character-save races, distributed recovery, server crash at arbitrary
+instructions, or 250-player performance. Restart is controlled, not a
+forced crash. CI must actually run the suite; static review is not proof
+of a successful SQL transaction test.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test

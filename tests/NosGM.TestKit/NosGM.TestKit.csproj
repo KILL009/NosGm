@@ -9,6 +9,8 @@
   <!-- Compile the actual legacy production sources, not a simulated copy.
        This isolated process does not load or modify the running server. -->
   <ItemGroup>
+    <!-- Compiled separately against the legacy World assemblies in Windows CI. -->
+    <Compile Remove="SqlIntegration/**/*.cs" />
     <Compile Include="../../Data/NosGm.Master.Library/Security/GameforgeAuthTicketStore.cs" Link="Production/GameforgeAuthTicketStore.cs" />
     <Compile Include="../../Data/NosGm.Master.Library/Security/GameforgeLoginPacketParser.cs" Link="Production/GameforgeLoginPacketParser.cs" />
     <Compile Include="../../Data/NosGm.Master.Library/Security/GameforgeLoginPayload.cs" Link="Production/GameforgeLoginPayload.cs" />

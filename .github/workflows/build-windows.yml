@@ -167,6 +167,11 @@ jobs:
         timeout-minutes: 5
         run: ./scripts/verify-inventory-persistence-runtime.ps1
 
+      - name: Exercise isolated SQL Server trade transactions and recovery
+        shell: powershell
+        timeout-minutes: 15
+        run: ./scripts/verify-trade-sql-integration.ps1
+
       - name: Verify Master callback mirror interface dispatch
         shell: powershell
         run: ./scripts/verify-master-callback-mirror-interface-map.ps1
