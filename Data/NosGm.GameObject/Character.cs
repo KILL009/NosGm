@@ -7903,7 +7903,7 @@ namespace NosGm.GameObject
                 var deletions = _persistedInventory.Values.Where(i => !ids.Contains(i.Id)).ToList();
                 var result = DAOFactory.CharacterDAO.SaveEconomyAsync(character, snapshots, deletions)
                     .ConfigureAwait(false).GetAwaiter().GetResult();
-                if (result != NosGm.Data.Enums.SaveResult.Updated) return false;
+                if (result != global::NosGm.Data.Enums.SaveResult.Updated) return false;
 
                 MarkWalletPersisted(character.Gold, character.GoldBank);
                 for (int i = 0; i < originals.Count; i++)
