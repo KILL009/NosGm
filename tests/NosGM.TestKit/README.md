@@ -364,6 +364,59 @@ writers (gift, shops, warehouse, item creation/deletion and bazaar).
 No real SQL server or production data is used. New scenario failures
 are aggregated and fail the existing Windows workflow.
 
+### Phase 6C atomic checkpoint remediation (PR #292)
+
+The stale periodic-write regression in the preceding run found the
+persisted source stack restored from 90 to 100 after a completed trade.
+This follow-up adds:
+
+- An ID-bound SHA-256 optimistic comparison token over mapped persisted
+  item fields. The mapper captures it when loading SQL rows; live DTO
+  constructors retain it. Bulk and direct upserts compare it under
+  serializable transactions and update locks. A loaded deleted identity
+  cannot be reinserted by a stale DTO. Existing identical snapshots may
+  be saved without changing economic values. The token is a content
+  fingerprint, **not** a monotonic SQL rowversion or a session fence.
+- CharacterDAO.SaveEconomyAsync atomically writes character/wallet,
+  inventory rows and explicit versioned deletions, locking the account,
+  its character rows and affected item keys. It rejects foreign account
+  warehouse rows, stale ownership and occupied ordinary/warehouse slots.
+- World captures the baseline on LoadInventory without deleting other
+  characters' shared warehouse rows. Periodic save uses the checkpoint
+  and no longer derives deletions from a fresh query of all SQL IDs.
+  Exchange, modular bazaar and MVE2 use the checkpoint before committing
+  or acknowledging a move. Successful trade and bazaar responses carry
+  durable item versions; live baselines are updated only after success.
+  An incomplete AlreadyCommitted response is not reapplied to memory.
+- Parcel claim validates owner/template, serializes inventory access
+  with the checkpoint and registers a durably saved parcel item before
+  consuming mail. SQL tests retain the earlier 11 scenarios and add
+  checkpoint/rollback/resurrection and shared-account warehouse tests.
+
+Writer audit (source search and review, not proof of every runtime path):
+periodic save, CharacterDAO, bulk/single item upserts, atomic trade and
+modular bazaar DAOs, MVE2, gift claim, starter inventory creation,
+family deposit/leadership transfer, shell/equipment options and legacy
+bazaar handlers were inspected. The old OpenNos CBuy/CReg/CScalc handlers
+are not included in the current Handler project. Active family warehouse
+deposit and family leadership transfer still use separately authorized
+direct writes; their complete source/destination and family-state
+transaction remains an outstanding release gate. Legacy ID-only delete
+APIs are not used by the new checkpoint; they are not versioned.
+Equipment option tables and mail claim/cleanup are not included in the
+wallet/item transaction.
+
+Remaining limitations: content tokens cannot detect ABA with identical
+state, legacy callers without a token and distributed session ownership
+need a monotonic durable version/fencing protocol, and live gameplay
+mutators do not all honor the same inventory monitor. Checkpointing all
+live items before a trade/bazaar operation adds SQL work; measure latency,
+deadlock retry behavior, large inventories and 250-player load before
+release. These are not end-to-end World/channel/remote HTTP or family
+warehouse tests. No production migration or actual database is used.
+All earlier tests remain in place; keep the PR draft until the complete
+suite and the outstanding compatibility/security gates are addressed.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
