@@ -72,6 +72,8 @@ namespace NosGm.DAL.DAO
                         if (seller == null || source == null || itemDefinition == null ||
                             seller.AccountId != request.SellerAccountId ||
                             seller.Gold != request.GoldBefore ||
+                            (ItemInstanceMapper.HasBaseline(request.SourceBefore) &&
+                             request.SourceBefore.PersistedVersion != ItemInstanceMapper.CaptureVersion(source)) ||
                             !SameState(source, request.SourceBefore, request.SellerCharacterId))
                         {
                             transaction.Rollback();
