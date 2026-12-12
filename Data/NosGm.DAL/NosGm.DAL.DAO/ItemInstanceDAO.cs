@@ -255,7 +255,7 @@ namespace NosGm.DAL.DAO
                     {
                         string actual = ItemInstanceMapper.CaptureVersion(entity);
                         if (!string.Equals(dto.PersistedVersion, actual, StringComparison.Ordinal) &&
-                            !string.Equals(ItemInstanceMapper.CaptureVersion(dto), actual, StringComparison.Ordinal))
+                            (ItemInstanceMapper.HasBaseline(dto) || !string.Equals(ItemInstanceMapper.CaptureVersion(dto), ItemInstanceMapper.CaptureContentVersion(entity), StringComparison.Ordinal)))
                             return null;
                     }
                     if (!map(dto, entity)) return null;
@@ -351,7 +351,8 @@ namespace NosGm.DAL.DAO
                 }
                 string current = ItemInstanceMapper.CaptureVersion(row);
                 bool matches = string.Equals(dto.PersistedVersion, current, StringComparison.Ordinal);
-                bool unchanged = string.Equals(ItemInstanceMapper.CaptureVersion(dto), current, StringComparison.Ordinal);
+                bool unchanged = !ItemInstanceMapper.HasBaseline(dto) &&
+                    string.Equals(ItemInstanceMapper.CaptureVersion(dto), ItemInstanceMapper.CaptureContentVersion(row), StringComparison.Ordinal);
                 if (!matches && !unchanged) return false;
                 if (row.CharacterId != dto.CharacterId)
                 {
