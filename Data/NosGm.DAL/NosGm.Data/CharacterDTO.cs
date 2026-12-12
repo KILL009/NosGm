@@ -48,6 +48,9 @@ namespace NosGm.Data
 
         // Last durable wallet snapshot, populated by the persistence mapper.
         // Null denotes a legacy/untracked DTO; it cannot change an existing wallet.
+        // Assigned only by authenticated character selection, never by a generic load.
+        public long EconomySessionEpoch { get; set; }
+
         public long? PersistedGold { get; set; }
 
         public long? PersistedGoldBank { get; set; }
