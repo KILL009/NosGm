@@ -23,6 +23,7 @@ WorldChannelScenarios.Run();
 MovementScenarios.Run();
 CombatScenarios.Run();
 CombatV2Scenarios.Run();
+CombatV3Scenarios.Run();
 return 0;
 
 static async Task<string[]> RunSessionLifecycleAsync()

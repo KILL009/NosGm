@@ -157,6 +157,11 @@ jobs:
             Write-Host "[FOUND] $executable"
           }
 
+      - name: Exercise compiled combat entities and BCard handlers
+        shell: powershell
+        timeout-minutes: 5
+        run: ./scripts/verify-combat-integration-runtime.ps1
+
       - name: Verify Master callback mirror interface dispatch
         shell: powershell
         run: ./scripts/verify-master-callback-mirror-interface-map.ps1

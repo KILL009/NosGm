@@ -2077,17 +2077,9 @@ namespace NosGm.GameObject.Battle
             {
                 if (EntityType == EntityType.Player && receiver.EntityType == EntityType.Player)
                 {
-                    bool isDedicatedPvpInstance =
-                        MapInstance.MapInstanceType == MapInstanceType.ArenaInstance ||
-                        MapInstance.MapInstanceType == MapInstanceType.TalentArenaMapInstance ||
-                        MapInstance.MapInstanceType == MapInstanceType.IceBreakerInstance ||
-                        MapInstance.MapInstanceType == MapInstanceType.RainbowBattleInstance ||
-                        MapInstance.MapInstanceType == MapInstanceType.PVPInstance ||
-                        MapInstance.MapInstanceType == MapInstanceType.Act4Instance ||
-                        MapInstance.MapInstanceType == MapInstanceType.CaligorInstance;
-
-                    if (WorldPolicyConfiguration.IsPveWorld &&
-                        (!WorldPolicyConfiguration.AllowDedicatedPvpInPveWorld || !isDedicatedPvpInstance))
+                    bool isDedicatedPvpInstance = CombatRules.IsDedicatedPvpInstance(MapInstance.MapInstanceType);
+                    if (CombatRules.BlocksPlayerCombat(WorldPolicyConfiguration.IsPveWorld,
+                        WorldPolicyConfiguration.AllowDedicatedPvpInPveWorld, isDedicatedPvpInstance))
                     {
                         return false;
                     }
@@ -2644,18 +2636,10 @@ namespace NosGm.GameObject.Battle
 
             if (Character != null)
             {
-                if (Character.BattleEntity.AdditionalMp > amount)
-                {
-                    Character.BattleEntity.AdditionalMp -= amount;
-                    amount = 0;
-                    Character.Session.SendPacket(Character.GenerateAdditionalHpMp());
-                }
-                else if (Character.BattleEntity.AdditionalMp > 0)
-                {
-                    amount -= (int)Character?.BattleEntity.AdditionalMp;
-                    Character.BattleEntity.AdditionalMp = 0;
-                    Character.Session.SendPacket(Character.GenerateAdditionalHpMp());
-                }
+                amount = CombatRules.AbsorbAdditionalResource(amount,
+                    () => Character.BattleEntity.AdditionalMp,
+                    value => Character.BattleEntity.AdditionalMp = value,
+                    () => Character.Session.SendPacket(Character.GenerateAdditionalHpMp()));
             }
 
             CombatRules.DebitMp(() => Mp, value => Mp = value, amount);
@@ -2881,18 +2865,10 @@ namespace NosGm.GameObject.Battle
 
             if (Character != null)
             {
-                if (Character.BattleEntity.AdditionalHp > damage)
-                {
-                    Character.BattleEntity.AdditionalHp -= damage;
-                    damage = 0;
-                    Character.Session.SendPacket(Character.GenerateAdditionalHpMp());
-                }
-                else if (Character.BattleEntity.AdditionalHp > 0)
-                {
-                    damage -= (int)Character.BattleEntity.AdditionalHp;
-                    Character.BattleEntity.AdditionalHp = 0;
-                    Character.Session.SendPacket(Character.GenerateAdditionalHpMp());
-                }
+                damage = CombatRules.AbsorbAdditionalResource(damage,
+                    () => Character.BattleEntity.AdditionalHp,
+                    value => Character.BattleEntity.AdditionalHp = value,
+                    () => Character.Session.SendPacket(Character.GenerateAdditionalHpMp()));
             }
 
             if (Mate != null && MapInstance == Mate.Owner.Miniland && Mate.MateType == MateType.Pet)
