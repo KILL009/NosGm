@@ -1,3 +1,4 @@
+using System.Data.Entity;
 using NosGm.Core;
 using NosGm.DAL.EF;
 using NosGm.DAL.EF.Helpers;
@@ -323,14 +324,26 @@ namespace NosGm.DAL.DAO
                 return false;
 
             var rows = new Dictionary<Guid, ItemInstance>();
-            foreach (var dto in items.Concat(deletions).OrderBy(x => x.Id))
+            var affectedIds = items.Concat(deletions).Select(x => x.Id).OrderBy(x => x).ToList();
+            // Bound parameter count below SQL Server's 2100 limit. Under the
+            // existing serializable transaction the update/range locks protect
+            // both existing rows and absent keys until commit.
+            for (int offset = 0; offset < affectedIds.Count; offset += 256)
             {
-                // Lock existing rows and missing-key ranges before testing
-                // the token, preventing races with deletes and other writers.
-                context.Database.SqlQuery<Guid>(
-                    "SELECT Id FROM dbo.ItemInstance WITH (UPDLOCK,HOLDLOCK) WHERE Id=@id",
-                    new SqlParameter("@id", dto.Id)).ToList();
-                rows[dto.Id] = context.ItemInstance.FirstOrDefault(x => x.Id == dto.Id);
+                var keys = affectedIds.Skip(offset).Take(256).ToList();
+                var parameters = keys.Select((id, index) =>
+                    new SqlParameter("@item" + index, id)).ToArray();
+                string sql = "SELECT Id FROM dbo.ItemInstance WITH (UPDLOCK,HOLDLOCK) WHERE Id IN (" +
+                    string.Join(",", parameters.Select(p => p.ParameterName)) + ") ORDER BY Id";
+                context.Database.SqlQuery<Guid>(sql, parameters.Cast<object>().ToArray()).ToList();
+                var found = context.ItemInstance.Where(row => keys.Contains(row.Id)).ToList()
+                    .ToDictionary(row => row.Id);
+                foreach (var key in keys)
+                {
+                    ItemInstance row;
+                    found.TryGetValue(key, out row);
+                    rows.Add(key, row);
+                }
             }
 
             foreach (var dto in items)
@@ -414,7 +427,16 @@ namespace NosGm.DAL.DAO
                     row = new ItemInstance();
                     context.ItemInstance.Add(row);
                 }
-                if (!map(dto, row)) return false;
+                // Validate every baseline above, including unchanged items.
+                // Avoid normalizing nullable fields or updating rowversion on
+                // unchanged rows. Missing serials still follow the old mapper.
+                if (rows[dto.Id] == null || !row.EquipmentSerialId.HasValue ||
+                    row.EquipmentSerialId == Guid.Empty ||
+                    !string.Equals(ItemInstanceMapper.CaptureVersion(dto),
+                        ItemInstanceMapper.CaptureContentVersion(row), StringComparison.Ordinal))
+                {
+                    if (!map(dto, row)) return false;
+                }
                 written.Add(dto.Id, row);
             }
             return true;
@@ -423,12 +445,18 @@ namespace NosGm.DAL.DAO
         internal static void RefreshVersions(NosGmContext context, IList<ItemInstanceDTO> items,
             Dictionary<Guid, ItemInstance> written)
         {
-            foreach (var dto in items)
+            // EF SaveChanges has refreshed generated rowversions. Read the
+            // stored values in bounded batches, including SQL-rounded dates.
+            // AsNoTracking avoids reusing a stale tracked entity instance.
+            var ids = items.Select(dto => dto.Id).OrderBy(id => id).ToList();
+            for (int offset = 0; offset < ids.Count; offset += 256)
             {
-                var row = written[dto.Id];
-                // SQL may round timestamps; read the actual saved row before
-                // publishing the comparison token, under the same transaction.
-                context.Entry(row).Reload();
+                var keys = ids.Skip(offset).Take(256).ToList();
+                var durable = context.ItemInstance.AsNoTracking()
+                    .Where(row => keys.Contains(row.Id)).ToList();
+                if (durable.Count != keys.Count)
+                    throw new InvalidOperationException("Checkpoint durable row count mismatch.");
+                foreach (var row in durable) written[row.Id] = row;
             }
         }
 
