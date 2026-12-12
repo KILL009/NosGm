@@ -66,6 +66,11 @@ namespace NosGm.Handler.Bazaar
                     return;
                 }
 
+                if (!Session.Character.TrySaveEconomicCheckpoint())
+                {
+                    SendFailure(BazaarRecollectResult.StateChanged);
+                    return;
+                }
                 BazaarRecollectResult result = BazaarRecollectService.Instance.Commit(plan.Commit);
                 if (result != BazaarRecollectResult.Success &&
                     result != BazaarRecollectResult.AlreadyCommitted)
@@ -319,6 +324,7 @@ namespace NosGm.Handler.Bazaar
                 }
             }
 
+            Session.Character.TrackCommittedInventory(plan.ItemsBefore.Select(item => item.Id), plan.Commit.ItemsAfter);
             Session.Character.Gold = plan.Commit.GoldAfter;
             Session.Character.PersistedGold = Session.Character.Gold;
             Session.SendPacket(Session.Character.GenerateGold());
