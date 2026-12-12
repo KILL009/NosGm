@@ -375,6 +375,59 @@ namespace NosGm.DAL.DAO
             }
         }
 
+        public async Task<SaveResult> SaveEconomyAsync(CharacterDTO character,
+            IEnumerable<ItemInstanceDTO> items, IEnumerable<ItemInstanceDTO> expectedDeletions)
+        {
+            if (character == null || character.CharacterId <= 0 || character.AccountId <= 0 ||
+                character.Gold < 0 || character.GoldBank < 0 || items == null || expectedDeletions == null)
+                return SaveResult.Error;
+            try
+            {
+                var batch = items.ToList();
+                var deletions = expectedDeletions.ToList();
+                using (var context = DataAccessHelper.CreateContext())
+                using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
+                {
+                    // Account-level lock serializes checkpoints for shared
+                    // warehouse ownership; character locks also coordinate trades.
+                    if (!context.Database.SqlQuery<long>(
+                        "SELECT AccountId FROM dbo.Account WITH (UPDLOCK,HOLDLOCK) WHERE AccountId=@id",
+                        new SqlParameter("@id", character.AccountId)).Any())
+                        return SaveResult.Error;
+                    var owners = context.Character.Where(c => c.AccountId == character.AccountId)
+                        .Select(c => c.CharacterId).ToList();
+                    if (!owners.Contains(character.CharacterId)) return SaveResult.Error;
+                    foreach (long id in owners.OrderBy(x => x))
+                    {
+                        if (!context.Database.SqlQuery<long>(
+                            "SELECT CharacterId FROM dbo.[Character] WITH (UPDLOCK,HOLDLOCK) WHERE CharacterId=@id",
+                            new SqlParameter("@id", id)).Any()) return SaveResult.Error;
+                    }
+                    var entity = context.Character.FirstOrDefault(c => c.CharacterId == character.CharacterId);
+                    if (entity == null || entity.AccountId != character.AccountId ||
+                        ((entity.Gold != character.Gold || entity.GoldBank != character.GoldBank) &&
+                         (character.PersistedGold != entity.Gold || character.PersistedGoldBank != entity.GoldBank)))
+                        return SaveResult.Error;
+                    Dictionary<Guid, ItemInstance> written;
+                    if (!ItemInstanceDAO.TryApplyVersionedChanges(context, batch, deletions,
+                        character.CharacterId, character.AccountId, out written))
+                        return SaveResult.Error;
+                    if (!CharacterMapper.ToCharacter(character, entity)) return SaveResult.Error;
+                    await context.SaveChangesAsync().ConfigureAwait(false);
+                    ItemInstanceDAO.RefreshVersions(context, batch, written);
+                    transaction.Commit();
+                    ItemInstanceDAO.PublishVersions(batch, written);
+                    CharacterMapper.ToCharacterDTO(entity, character);
+                    return SaveResult.Updated;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Atomic economic checkpoint failed for " + character.CharacterId, ex);
+                return SaveResult.Error;
+            }
+        }
+
         private async Task<CharacterDTO> InsertAsync(CharacterDTO character, NosGmContext context)
         {
             Character entity = new Character();
