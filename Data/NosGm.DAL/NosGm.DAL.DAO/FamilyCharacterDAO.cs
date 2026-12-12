@@ -8,6 +8,9 @@ using NosGm.Mapper.Mappers;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Data;
+using System.Data.SqlClient;
+using NosGm.Domain;
 
 namespace NosGm.DAL.DAO
 {
@@ -121,6 +124,127 @@ namespace NosGm.DAL.DAO
             {
                 Logger.Error(e);
                 return null;
+            }
+        }
+
+        private static bool LockFamily(NosGmContext context, long familyId)
+        {
+            return context.Database.SqlQuery<long>(
+                "SELECT FamilyId FROM dbo.Family WITH (UPDLOCK,HOLDLOCK) WHERE FamilyId=@id",
+                new SqlParameter("@id", familyId)).Any();
+        }
+
+        public IList<ItemInstanceDTO> DepositWarehouse(long familyId, long actorId, long sessionEpoch,
+            Guid sourceId, string beforeVersion, short amount, short destinationSlot)
+        {
+            if (familyId <= 0 || actorId <= 0 || sourceId == Guid.Empty ||
+                string.IsNullOrEmpty(beforeVersion) || amount <= 0 || destinationSlot < 0)
+                return null;
+            try
+            {
+                using (var context = DataAccessHelper.CreateContext())
+                using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
+                {
+                    if (!CharacterDAO.IsEconomySessionCurrent(context, actorId, sessionEpoch) ||
+                        !LockFamily(context, familyId)) return null;
+                    var family = context.Family.SingleOrDefault(f => f.FamilyId == familyId);
+                    var member = context.FamilyCharacter.SingleOrDefault(f => f.FamilyId == familyId && f.CharacterId == actorId);
+                    var head = context.FamilyCharacter.SingleOrDefault(f => f.FamilyId == familyId && f.Authority == FamilyAuthority.Head);
+                    if (family == null || member == null || head == null || destinationSlot >= family.WarehouseSize)
+                        return null;
+                    if ((member.Authority == FamilyAuthority.Member && family.MemberAuthorityType == FamilyAuthorityType.NONE) ||
+                        (member.Authority == FamilyAuthority.Familykeeper && family.ManagerAuthorityType == FamilyAuthorityType.NONE))
+                        return null;
+
+                    context.Database.SqlQuery<Guid>(
+                        "SELECT Id FROM dbo.ItemInstance WITH (UPDLOCK,HOLDLOCK) WHERE Id=@id",
+                        new SqlParameter("@id", sourceId)).ToList();
+                    var source = context.ItemInstance.SingleOrDefault(i => i.Id == sourceId);
+                    if (source == null || source.CharacterId != actorId || source.Amount < amount ||
+                        (source.Type != InventoryType.Main && source.Type != InventoryType.Etc &&
+                         source.Type != InventoryType.Equipment) ||
+                        !string.Equals(beforeVersion, ItemInstanceMapper.CaptureVersion(source), StringComparison.Ordinal))
+                        return null;
+                    var definition = context.Item.SingleOrDefault(i => i.VNum == source.ItemVNum);
+                    if (definition == null || !definition.IsTradable ||
+                        (source.BoundCharacterId.HasValue && definition.ItemType != (byte)ItemType.Armor &&
+                         definition.ItemType != (byte)ItemType.Weapon) ||
+                        source.ItemDeleteTime.HasValue ||
+                        (source.Type == InventoryType.Equipment && source.Amount != amount))
+                        return null;
+                    // Empty-slot deposit only. Never overwrite/swap another
+                    // member's stash using a stale cache of the family.
+                    if (context.ItemInstance.Any(i => i.CharacterId == head.CharacterId &&
+                        i.Type == InventoryType.FamilyWareHouse && i.Slot == destinationSlot))
+                        return null;
+                    ItemInstance destination = source;
+                    if (source.Amount != amount)
+                    {
+                        var split = new ItemInstanceDTO();
+                        if (!ItemInstanceMapper.ToItemInstanceDTO(source, split)) return null;
+                        split.Id = Guid.NewGuid();
+                        split.Amount = amount;
+                        split.EquipmentSerialId = Guid.NewGuid();
+                        destination = new ItemInstance();
+                        if (!ItemInstanceMapper.ToItemInstance(split, destination)) return null;
+                        context.ItemInstance.Add(destination);
+                        source.Amount -= amount;
+                    }
+                    destination.CharacterId = head.CharacterId;
+                    destination.Type = InventoryType.FamilyWareHouse;
+                    destination.Slot = destinationSlot;
+                    context.SaveChanges();
+                    var results = new List<ItemInstanceDTO>();
+                    foreach (var row in new[] { source, destination }.Distinct())
+                    {
+                        context.Entry(row).Reload();
+                        var dto = new ItemInstanceDTO();
+                        if (!ItemInstanceMapper.ToItemInstanceDTO(row, dto)) return null;
+                        results.Add(dto);
+                    }
+                    transaction.Commit();
+                    return results;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Atomic family deposit failed for family " + familyId, ex);
+                return null;
+            }
+        }
+
+        public bool TransferHeadAndWarehouse(long familyId, long actorId, long sessionEpoch, long targetId)
+        {
+            if (familyId <= 0 || actorId <= 0 || targetId <= 0 || actorId == targetId)
+                return false;
+            try
+            {
+                using (var context = DataAccessHelper.CreateContext())
+                using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
+                {
+                    if (!CharacterDAO.IsEconomySessionCurrent(context, actorId, sessionEpoch) ||
+                        !LockFamily(context, familyId)) return false;
+                    var members = context.FamilyCharacter.Where(f => f.FamilyId == familyId).ToList();
+                    var head = members.SingleOrDefault(f => f.Authority == FamilyAuthority.Head);
+                    var target = members.SingleOrDefault(f => f.CharacterId == targetId);
+                    if (head == null || head.CharacterId != actorId || target == null ||
+                        target.Authority != FamilyAuthority.Familydeputy ||
+                        context.ItemInstance.Any(i => i.CharacterId == targetId && i.Type == InventoryType.FamilyWareHouse))
+                        return false;
+                    foreach (var row in context.ItemInstance.Where(i => i.CharacterId == actorId &&
+                        i.Type == InventoryType.FamilyWareHouse).ToList())
+                        row.CharacterId = targetId;
+                    head.Authority = FamilyAuthority.Familydeputy;
+                    target.Authority = FamilyAuthority.Head;
+                    context.SaveChanges();
+                    transaction.Commit();
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Atomic family leadership transfer failed for family " + familyId, ex);
+                return false;
             }
         }
 
