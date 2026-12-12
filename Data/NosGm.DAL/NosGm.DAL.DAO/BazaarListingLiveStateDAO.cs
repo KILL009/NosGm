@@ -76,6 +76,8 @@ namespace NosGm.DAL.DAO
                             .FirstOrDefault(item => item.VNum == request.SourceBefore.ItemVNum);
 
                         if (seller == null || itemDefinition == null ||
+                            (request.SellerSessionEpoch > 0 && !request.SellerWalletRevisionBefore.HasValue) ||
+                            (request.SellerWalletRevisionBefore.HasValue && request.SellerWalletRevisionBefore != seller.EconomyWalletRevision) ||
                             seller.AccountId != request.SellerAccountId ||
                             seller.Gold != request.GoldBefore)
                         {
@@ -212,6 +214,8 @@ namespace NosGm.DAL.DAO
                         var persistedListing = context.ItemInstance.First(item => item.Id == request.BazaarItemAfter.Id);
                         context.Entry(persistedListing).Reload();
                         request.BazaarItemAfter.PersistedVersion = ItemInstanceMapper.CaptureVersion(persistedListing);
+                        context.Entry(seller).Reload();
+                        request.SellerWalletRevisionAfter = seller.EconomyWalletRevision;
                         transaction.Commit();
                         return BazaarListingResult.Success;
                     }
