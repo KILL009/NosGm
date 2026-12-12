@@ -92,6 +92,18 @@ namespace NosGm.DAL.DAO
                             return BazaarListingResult.StateChanged;
                         }
 
+                        // Normalization of non-equipment stack serials is a transport
+                        // compatibility rule, not authorization to erase the durable serial.
+                        if (request.SourceBefore.Type != InventoryType.Equipment)
+                        {
+                            Guid durableSerial = source.EquipmentSerialId ?? Guid.Empty;
+                            request.SourceBefore.EquipmentSerialId = durableSerial;
+                            if (request.SourceAfter != null)
+                                request.SourceAfter.EquipmentSerialId = durableSerial;
+                            else
+                                request.BazaarItemAfter.EquipmentSerialId = durableSerial;
+                        }
+
                         bool hasMedal = context.StaticBonus.Any(bonus =>
                             bonus.CharacterId == request.SellerCharacterId &&
                             bonus.DateEnd > DateTime.Now &&
