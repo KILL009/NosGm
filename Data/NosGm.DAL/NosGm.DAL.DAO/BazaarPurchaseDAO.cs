@@ -330,6 +330,7 @@ namespace NosGm.DAL.DAO
         private static bool SameState(EfItemInstance entity, ItemInstanceDTO dto, long ownerCharacterId)
         {
             return entity != null &&
+                   (!ItemInstanceMapper.HasBaseline(dto) || dto.PersistedVersion == ItemInstanceMapper.CaptureVersion(entity)) &&
                    entity.CharacterId == ownerCharacterId &&
                    entity.ItemVNum == dto.ItemVNum &&
                    entity.Amount == dto.Amount &&
