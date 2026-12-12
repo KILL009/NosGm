@@ -82,6 +82,11 @@ namespace NosGm.Handler.Bazaar
             BazaarPurchasePlan committedPlan;
             lock (Session.Character.Inventory)
             {
+                if (!Session.Character.TrySaveEconomicCheckpoint())
+                {
+                    SendFailure(BazaarPurchaseResult.StateChanged);
+                    return;
+                }
                 if (!TryBuildPlan(listing, sourceDto, packet.Amount, totalPrice, out BazaarPurchasePlan plan,
                         out BazaarPurchaseResult planningResult))
                 {
@@ -89,13 +94,6 @@ namespace NosGm.Handler.Bazaar
                     return;
                 }
 
-                // Plan fields are already captured. Checkpoint pending changes
-                // before SQL consumes the before-state.
-                if (!Session.Character.TrySaveEconomicCheckpoint())
-                {
-                    SendFailure(BazaarPurchaseResult.StateChanged);
-                    return;
-                }
                 BazaarPurchaseResult result = BazaarPurchaseService.Instance.Commit(plan.Commit);
                 if (result != BazaarPurchaseResult.Success)
                 {
