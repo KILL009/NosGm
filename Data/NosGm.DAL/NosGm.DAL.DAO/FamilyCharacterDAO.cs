@@ -23,13 +23,19 @@ namespace NosGm.DAL.DAO
             try
             {
                 using (var context = DataAccessHelper.CreateContext())
+                using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
                     var familyCharacter = context.FamilyCharacter.FirstOrDefault(c => c.CharacterId == characterId);
 
                     if (familyCharacter == null) return DeleteResult.NotFound;
+                    if (!LockFamily(context, familyCharacter.FamilyId) ||
+                        familyCharacter.Authority == FamilyAuthority.Head ||
+                        context.ItemInstance.Any(i => i.CharacterId == characterId &&
+                            i.Type == InventoryType.FamilyWareHouse)) return DeleteResult.Error;
 
                     context.FamilyCharacter.Remove(familyCharacter);
                     context.SaveChanges();
+                    transaction.Commit();
 
                     return DeleteResult.Deleted;
                 }
