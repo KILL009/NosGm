@@ -1,4 +1,4 @@
-# NosGM TestKit (phases 1–2)
+# NosGM TestKit (phases 1–4)
 
 A standalone .NET 10 executable for repeatable, offline regression scenarios.
 It compiles the existing production ticket store, permit store and parser
@@ -98,6 +98,36 @@ case/region binding are cross-checked against the production parser.
 The snapshots do not exercise real registration, disconnect, database,
 client delivery or the Login transport's mode-field formatting.
 Existing session and packet replay tests continue to run.
+
+## Phase 4: Movement and pathfinding
+
+TestKit links the seven existing production Pathfinder source files, with
+no runtime/project-target changes. The legacy PathFinderBenchmark also
+uses the shared PathValidation helper to validate route endpoints, bounds,
+adjacency, walkability, corner cutting and cycles, in addition to its
+existing nonempty checks and diagnostics. Its measured concurrent elapsed
+time now includes validation work; allocated bytes are measured before
+validation. The moving-target measurement retains 20 route references
+until validation. Treat these measurements as diagnostics, not historical
+performance comparisons or hard latency gates.
+
+The deterministic suite checks all 256 terrain values, 80 small seeded
+forward/reverse cases against an independent Dijkstra oracle, 64 parallel
+searches, 20 same-thread map changes, buffer growth, blocked and invalid
+destinations, walk-packet target coordinates, diagonal corner rules, and
+the legacy BestFirstSearch and BrushFire APIs. It compares shortest-path
+cost rather than exact tie-breaking. BrushFire has different diagonal
+semantics; this phase tests its current cost/trace contract, not A* parity.
+The legacy benchmark retains its 100/500-agent batches and .NET Framework
+production assembly reference.
+
+These are isolated algorithm and route-following checks. They do not
+execute WalkPacketHandler, Map.GetNextStep, actual movement ticks,
+map transitions, live monster AI or anti-cheat. No claim is made that
+player movement rejects intermediate walls; the current handler checks
+the requested destination and advances via Map.GetNextStep. That needs
+separate integration coverage. No game assets, dependencies or production
+movement changes are introduced.
 
 ## Reuse existing checks
 
