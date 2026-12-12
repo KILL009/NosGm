@@ -5,6 +5,7 @@ using System.Data;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
 using System.Data.SqlClient;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -13,6 +14,7 @@ using NosGm.DAL.DAO;
 using NosGm.DAL.EF;
 using NosGm.DAL.EF.Helpers;
 using NosGm.Data;
+using NosGm.Data.Enums;
 using NosGm.Domain;
 using NosGm.Mapper.Mappers;
 
@@ -50,6 +52,8 @@ internal static class TradeSqlIntegration
             Database.SetInitializer<NosGmContext>(null);
             if (args[0] == "run") Run();
             else if (args[0] == "verify") VerifyRecovery();
+            else if (args[0] == "advanced") RunAdvanced(args[1]);
+            else if (args[0] == "crash-before" || args[0] == "crash-after") CrashWorker(args[0]);
             else throw new InvalidOperationException("Unknown test mode.");
             return 0;
         }
@@ -390,5 +394,218 @@ internal static class TradeSqlIntegration
         Equal(TradeCommitResult.AlreadyCommitted, Commit(Second()), "old retry after restart");
         FinalState();
         Pass("durability after LocalDB stop/start and fresh process; old operation remains idempotent");
+    }
+
+    // Phase 6C: use independent fresh synthetic fixtures so one failed
+    // invariant does not mask the other tests. Only the already validated
+    // per-run database can be reset. The 6B run and restart checks precede this.
+    private static void FreshFixture()
+    {
+        Cleanup();
+        Seed();
+        Execute(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TradeOperation.sql")));
+        InitialState();
+    }
+
+    private static void InitialState()
+    {
+        for (int i = 0; i < 4; ++i) Wallet(i, 1000, 2000);
+        Items(Row(1,0,0,100),Row(2,1,0,20),Row(3,0,1,5),Row(4,0,2,10),Row(5,2,0,50),Row(6,3,0,50));
+        Equal(0, Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.TradeOperation")), "empty ledger");
+    }
+
+    private static TradeCommitDTO Competing(int operation, int recipient, short transfer, int newKey)
+    {
+        var created = Row(newKey,recipient,3,transfer);
+        created.EquipmentSerialId = Guid.Empty;
+        return Request(operation,0,recipient,1000,1000,2000,2000,100,50,
+            new[] {Row(1,0,0,100)}, new[] {Row(1,0,0,(short)(100-transfer)),created});
+    }
+
+    private static void CompetingInventory()
+    {
+        // Both requests claim the same original stack and wallet; recipients
+        // and operation IDs differ. Together the requested quantity exceeds 100.
+        Func<TradeCommitDTO> left = () => Competing(10,1,60,10);
+        Func<TradeCommitDTO> right = () => Competing(11,2,70,11);
+        var results = Race(() => Retry(left), () => Retry(right));
+        Console.WriteLine("[SQL advanced] competing outcomes: " + string.Join(", ", results));
+        int l = CountLedger(10), r = CountLedger(11);
+        Console.WriteLine("[SQL advanced] competing ledger counts: " + l + "," + r);
+        Equal(1, l+r, "exactly one overlapping snapshot may commit");
+        int winner = l == 1 ? 0 : 1;
+        Equal(TradeCommitResult.Success, results[winner], "winning trade");
+        Equal(TradeCommitResult.Conflict, results[1-winner], "stale conflicting trade");
+        // A retry after the winner commits must also reject the stale snapshot.
+        Equal(TradeCommitResult.Conflict, Commit(winner == 0 ? right() : left()), "stale retry");
+        int recipient = winner == 0 ? 1 : 2;
+        short transfer = winner == 0 ? (short)60 : (short)70;
+        int newKey = winner == 0 ? 10 : 11;
+        Wallet(0,900,1950);
+        for (int i=1;i<4;i++) Wallet(i,i==recipient?1100:1000,i==recipient?2050:2000);
+        Items(Row(1,0,0,(short)(100-transfer)),Row(2,1,0,20),Row(3,0,1,5),Row(4,0,2,10),
+            Row(5,2,0,50),Row(6,3,0,50),Row(newKey,recipient,3,transfer));
+        Equal(1, Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.TradeOperation")), "one durable operation");
+    }
+
+    private static void CheckCharacterSave(bool concurrent)
+    {
+        var dao = new CharacterDAO();
+        var snapshot = dao.LoadById(ids[0]);
+        Check(snapshot != null, "load pre-trade character snapshot");
+        snapshot.Hp = 99;
+        SaveResult save = SaveResult.Error;
+        TradeCommitResult trade;
+        if (concurrent)
+        {
+            var results = Race(() => Retry(First), () =>
+            {
+                save = dao.InsertOrUpdateAsync(snapshot).GetAwaiter().GetResult();
+                return save == SaveResult.Updated ? TradeCommitResult.Success : TradeCommitResult.Error;
+            });
+            trade = results[0];
+        }
+        else
+        {
+            // Deterministic interleaving: read old character, commit trade,
+            // then save old character through the production DAO.
+            trade = Commit(First());
+            save = dao.InsertOrUpdateAsync(snapshot).GetAwaiter().GetResult();
+        }
+        Console.WriteLine("[SQL advanced] character save=" + save + ", trade=" + trade);
+        Equal(TradeCommitResult.Success, trade, "trade committed during character-save scenario");
+        // Either reject a stale save or merge only unrelated character fields.
+        // An accepted save must persist HP but must not restore old wallets.
+        Check(save == SaveResult.Updated || save == SaveResult.Error, "recognized save outcome");
+        if (save == SaveResult.Updated)
+            Equal(99, Convert.ToInt32(Scalar("SELECT Hp FROM dbo.[Character] WHERE CharacterId=@id",
+                new SqlParameter("@id", ids[0]))), "unrelated HP update");
+        FirstState();
+        Equal(1, Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.TradeOperation")), "trade ledger retained after save");
+    }
+
+    private static string CrashMarker()
+    {
+        return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "crash-after.marker");
+    }
+
+    private static void CrashWorker(string mode)
+    {
+        ReadIds();
+        Equal(TradeCommitResult.Success, Commit(First()), "worker trade commit");
+        if (mode == "crash-before")
+            throw new InvalidOperationException("Worker unexpectedly completed before forced termination.");
+        File.WriteAllText(CrashMarker(), "committed");
+        // Remain alive for the parent to terminate after durable commit but
+        // before this worker returns an acknowledgement to its caller.
+        Thread.Sleep(TimeSpan.FromSeconds(60));
+        throw new TimeoutException("Expected parent to terminate worker.");
+    }
+
+    private static void KillWorker(string mode, string token, Func<bool> ready)
+    {
+        var start = new ProcessStartInfo(typeof(TradeSqlIntegration).Assembly.Location, mode + " " + token)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory
+        };
+        using (var worker = Process.Start(start))
+        {
+            Check(worker != null, "worker started");
+            try
+            {
+                var deadline = Stopwatch.StartNew();
+                while (!ready())
+                {
+                    Check(!worker.HasExited, "worker exited before crash checkpoint");
+                    Check(deadline.Elapsed < TimeSpan.FromSeconds(30), "crash checkpoint timeout");
+                    Thread.Sleep(100);
+                }
+                Check(!worker.HasExited, "worker alive at crash checkpoint");
+                worker.Kill();
+                Check(worker.WaitForExit(10000), "terminated worker exited");
+                Check(worker.ExitCode != 0, "forced worker did not exit successfully");
+                Pass("forcibly terminated private test worker: " + mode);
+            }
+            finally
+            {
+                if (!worker.HasExited)
+                {
+                    worker.Kill();
+                    Check(worker.WaitForExit(10000), "worker cleanup");
+                }
+            }
+        }
+    }
+
+    private static void CrashBeforeCommit(string token)
+    {
+        // The DAO writes items and wallets before inserting the ledger. The
+        // trigger holds an application lock inside that same SQL transaction;
+        // an independent connection can observe it without reading dirty data.
+        Execute(@"CREATE TRIGGER dbo.TestKitCrashGate ON dbo.TradeOperation AFTER INSERT AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @result int;
+    EXEC @result = sys.sp_getapplock @Resource=N'NosGM.TestKit.CrashGate',
+        @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=0;
+    IF @result < 0 THROW 51002, 'TestKit crash gate failed', 1;
+    WAITFOR DELAY '00:00:25';
+END");
+        try
+        {
+            KillWorker("crash-before",token,() =>
+                Convert.ToInt32(Scalar("SELECT APPLOCK_TEST('public','NosGM.TestKit.CrashGate','Shared','Session')")) == 0);
+        }
+        finally { Execute("DROP TRIGGER dbo.TestKitCrashGate"); }
+        InitialState();
+        Equal(TradeCommitResult.Success, Commit(First()), "retry after uncommitted process death");
+        FirstState();
+        Equal(TradeCommitResult.AlreadyCommitted, Commit(First()), "retry remains idempotent");
+        FirstState();
+    }
+
+    private static void CrashAfterCommit(string token)
+    {
+        var marker = CrashMarker();
+        if (File.Exists(marker)) File.Delete(marker);
+        try
+        {
+            KillWorker("crash-after",token,() => File.Exists(marker) && File.ReadAllText(marker) == "committed");
+            FirstState();
+            var serial = Serial(7);
+            Equal(TradeCommitResult.AlreadyCommitted, Commit(First()), "retry after lost acknowledgement");
+            FirstState();
+            Equal(serial, Serial(7), "durable generated serial after worker death");
+        }
+        finally { if (File.Exists(marker)) File.Delete(marker); }
+    }
+
+    private static void RunAdvanced(string token)
+    {
+        var failures = new List<string>();
+        var cases = new KeyValuePair<string,Action>[]
+        {
+            new KeyValuePair<string,Action>("process death before SQL commit", () => CrashBeforeCommit(token)),
+            new KeyValuePair<string,Action>("process death after commit before acknowledgement", () => CrashAfterCommit(token)),
+            new KeyValuePair<string,Action>("overlapping inventories with distinct operation IDs", CompetingInventory),
+            new KeyValuePair<string,Action>("concurrent character save and trade", () => CheckCharacterSave(true)),
+            new KeyValuePair<string,Action>("deterministic stale character save after trade", () => CheckCharacterSave(false))
+        };
+        foreach (var scenario in cases)
+        {
+            try
+            {
+                FreshFixture();
+                scenario.Value();
+                Pass("advanced " + scenario.Key);
+            }
+            catch (Exception ex)
+            {
+                failures.Add(scenario.Key);
+                Console.Error.WriteLine("[FAIL] SQL advanced " + scenario.Key + ": " + ex);
+            }
+        }
+        Check(failures.Count == 0, "advanced failures: " + string.Join("; ", failures));
     }
 }
