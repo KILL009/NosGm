@@ -23,15 +23,23 @@ namespace NosGm.DAL.DAO
             try
             {
                 using (var context = DataAccessHelper.CreateContext())
+                using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
+                    if (!context.Database.SqlQuery<long>(
+                        "SELECT FamilyId FROM dbo.Family WITH (UPDLOCK,HOLDLOCK) WHERE FamilyId=@id",
+                        new SqlParameter("@id", familyId)).Any()) return DeleteResult.NotFound;
                     var Fam = context.Family.FirstOrDefault(c => c.FamilyId == familyId);
 
                     if (Fam != null)
                     {
+                        // Existing families require the authorized dismissal route.
+                        if (context.FamilyCharacter.Any(m => m.FamilyId == familyId))
+                            return DeleteResult.Error;
                         context.Family.Remove(Fam);
                         context.SaveChanges();
                     }
 
+                    transaction.Commit();
                     return DeleteResult.Deleted;
                 }
             }
