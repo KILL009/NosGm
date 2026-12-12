@@ -13,7 +13,10 @@ $instance = "NosGMTestKit_$token"
 $db = "NosGMTrade_$token"
 $work = Join-Path $env:RUNNER_TEMP "NosGMTrade-$token"
 $exe = Join-Path $work "TradeSqlIntegration.exe"
-$created = $false
+$instanceAttempted = $false
+$databaseMayExist = $false
+$primaryFailure = $null
+$diagnostics = Join-Path $root "artifacts/localdb-startup.log"
 $local = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
 if ($null -ne $local) {
     $localdb = $local.Source
@@ -23,9 +26,89 @@ if ($null -ne $local) {
     if ($candidates.Count -eq 0) { throw "SQL Server LocalDB is required on the hosted runner." }
     $localdb = $candidates[0].FullName
 }
+# Native SqlLocalDB may print a failure even when returning exit code 0.
+# Capture both streams and check the semantic result in addition to exit code.
 function Invoke-LocalDb([string[]]$Arguments) {
-    & $localdb @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "LocalDB command failed: $($Arguments[0]) ($LASTEXITCODE)" }
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $output = @(& $localdb @Arguments 2>&1)
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    $lines = @($output | ForEach-Object { $_.ToString() })
+    $message = $lines -join [Environment]::NewLine
+    Write-Host "[LocalDB] $($Arguments[0]) exit=$code"
+    foreach ($line in $lines) { Write-Host $line }
+    Add-Content -LiteralPath $diagnostics -Value ("[LocalDB] " + $Arguments[0] + " exit=" + $code + [Environment]::NewLine + $message)
+    if ($code -ne 0 -or $message -match '(?i)\b(failed|failure|error occurred|does not exist|cannot be|could not|not found)\b') {
+        throw "LocalDB command failed: $($Arguments[0]) ($code). $message"
+    }
+    return $lines
+}
+function Test-PrivateInstance {
+    $names = @(Invoke-LocalDb @("info"))
+    return @($names | Where-Object { $_.Trim() -ceq $instance }).Count -eq 1
+}
+function Write-PrivateDiagnostics {
+    # Only inspect the private instance's engine log, never other instances.
+    $instancePath = Join-Path $env:LOCALAPPDATA ("Microsoft\Microsoft SQL Server Local DB\Instances\" + $instance)
+    try {
+        if (Test-Path -LiteralPath $instancePath -PathType Container) {
+            foreach ($name in @("error.log","ERRORLOG")) {
+                $log = Join-Path $instancePath $name
+                if (Test-Path -LiteralPath $log -PathType Leaf) {
+                    $tail = @(Get-Content -LiteralPath $log -Tail 80)
+                    Add-Content -LiteralPath $diagnostics -Value $tail
+                    $tail | ForEach-Object { Write-Host $_ }
+                    break
+                }
+            }
+        }
+    } catch {
+        Write-Warning "Unable to collect private LocalDB diagnostics: $($_.Exception.Message)"
+    }
+}
+function Test-SqlReady {
+    # The only server this probe can reach is our randomly named LocalDB.
+    $builder = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
+    $builder.DataSource = "(localdb)\$instance"
+    $builder.InitialCatalog = "master"
+    $builder.IntegratedSecurity = $true
+    $builder.Pooling = $false
+    $builder.ConnectTimeout = 5
+    $client = New-Object System.Data.SqlClient.SqlConnection
+    $client.ConnectionString = $builder.ConnectionString
+    try {
+        $client.Open()
+        $command = $client.CreateCommand()
+        try {
+            $command.CommandTimeout = 5
+            $command.CommandText = "SELECT CASE WHEN DB_NAME() = N'master' AND SERVERPROPERTY('IsLocalDB') = 1 THEN 1 ELSE 0 END"
+            if ([int]($command.ExecuteScalar()) -ne 1) { throw "Unexpected LocalDB readiness response." }
+        } finally { $command.Dispose() }
+    } finally { $client.Dispose() }
+}
+function Start-PrivateInstance([bool]$AllowCreate) {
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            if (-not (Test-PrivateInstance)) {
+                if (-not $AllowCreate) { throw "Private instance disappeared; refusing to recreate a database during recovery." }
+                Invoke-LocalDb @("create",$instance) | Out-Null
+            }
+            Invoke-LocalDb @("start",$instance) | Out-Null
+            # A process reporting Running is not sufficient: make a real SQL connection.
+            Test-SqlReady
+            Write-Host "[PASS] Private LocalDB SQL readiness (attempt $attempt)"
+            return
+        } catch {
+            Write-Warning "Private LocalDB readiness attempt ${attempt}/3 failed: $($_.Exception.Message)"
+            Write-PrivateDiagnostics
+            if ($attempt -eq 3) { throw }
+            Start-Sleep -Seconds (3 * $attempt)
+        }
+    }
 }
 function Invoke-Probe([string]$Mode) {
     & $exe $Mode $token
@@ -130,6 +213,8 @@ function Get-IsolatedBindingRedirects([string]$Directory) {
 }
 
 New-Item -ItemType Directory -Path $work | Out-Null
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $diagnostics) | Out-Null
+Set-Content -LiteralPath $diagnostics -Value "Private LocalDB startup diagnostics" -Encoding UTF8
 try {
     # Copy binaries only. Do not load World.exe.config or any real settings.
     Get-ChildItem -LiteralPath $world -Filter "*.dll" -File | Copy-Item -Destination $work
@@ -175,31 +260,50 @@ $bindingRedirects
     & $csc @compilerArgs
     if ($LASTEXITCODE -ne 0) { throw "SQL integration harness compilation failed." }
 
-    Invoke-LocalDb @("create",$instance)
-    $created = $true
-    Invoke-LocalDb @("start",$instance)
+    $instanceAttempted = $true
+    Start-PrivateInstance $true
+    $databaseMayExist = $true
     Invoke-Probe "run"
     # Stop the actual database process after all client connections have closed.
-    Invoke-LocalDb @("stop",$instance)
-    Invoke-LocalDb @("start",$instance)
+    Invoke-LocalDb @("stop",$instance) | Out-Null
+    Start-PrivateInstance $false
     Invoke-Probe "verify"
     # Preserve all phase 6B checks before running independent 6C scenarios.
     Invoke-Probe "advanced"
     Write-Host "[PASS] SQL Server LocalDB integration and recovery"
 }
+catch {
+    $primaryFailure = $_
+    Write-PrivateDiagnostics
+    throw
+}
 finally {
-    # Only this run's unique private instance and temporary files are removed.
+    # Never act on an existing shared/default instance. Check our exact name,
+    # including instances partially created during a failed native command.
+    $cleanupFailure = $null
     try {
-        if ($created) {
+        if ($instanceAttempted -and (Test-PrivateInstance)) {
             try {
-                Invoke-LocalDb @("start",$instance)
-                if (Test-Path -LiteralPath $exe -PathType Leaf) { Invoke-Probe "cleanup" }
+                if ($databaseMayExist) {
+                    Start-PrivateInstance $false
+                    Invoke-Probe "cleanup"
+                }
             } finally {
-                try { Invoke-LocalDb @("stop",$instance,"-k") }
-                finally { Invoke-LocalDb @("delete",$instance) }
+                try { Invoke-LocalDb @("stop",$instance,"-k") | Out-Null }
+                finally { Invoke-LocalDb @("delete",$instance) | Out-Null }
             }
+            if (Test-PrivateInstance) { throw "Private LocalDB instance still exists after cleanup." }
         }
+    } catch {
+        $cleanupFailure = $_
+        Write-Warning "Private LocalDB cleanup failed: $($_.Exception.Message)"
     } finally {
-        if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+        try {
+            if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+        } catch {
+            if ($null -eq $cleanupFailure) { $cleanupFailure = $_ }
+            Write-Warning "Private test directory cleanup failed: $($_.Exception.Message)"
+        }
     }
+    if ($null -ne $cleanupFailure -and $null -eq $primaryFailure) { throw $cleanupFailure }
 }
