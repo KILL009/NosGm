@@ -178,6 +178,7 @@ namespace NosGm.Handler.Bazaar
                     OperationId = Guid.NewGuid(),
                     BazaarItemId = listing.BazaarItemId,
                     SellerCharacterId = Session.Character.CharacterId,
+                    SellerSessionEpoch = Session.Character.EconomySessionEpoch,
                     BazaarItemInstanceId = listing.ItemInstanceId,
                     ItemVNum = source.ItemVNum,
                     ListingAmount = listing.Amount,
