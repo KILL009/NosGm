@@ -58,7 +58,8 @@ namespace NosGm.DAL.DAO
                             return BazaarListingResult.AlreadyCommitted;
                         }
 
-                        if (!CharacterDAO.IsEconomySessionCurrent(context, request.SellerCharacterId, request.SellerSessionEpoch))
+                        if (!CharacterDAO.IsEconomySessionCurrent(context, request.SellerCharacterId, request.SellerSessionEpoch) ||
+                            (request.SellerSessionEpoch > 0 && !ItemInstanceMapper.HasBaseline(request.SourceBefore)))
                             return BazaarListingResult.StateChanged;
 
                         Character seller = context.Character
