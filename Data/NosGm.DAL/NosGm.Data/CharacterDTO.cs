@@ -55,6 +55,8 @@ namespace NosGm.Data
 
         public long? PersistedGoldBank { get; set; }
 
+        public long? PersistedWalletRevision { get; set; }
+
         public void MarkWalletPersisted(long gold, long bank)
         {
             PersistedGold = gold;
