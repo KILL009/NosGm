@@ -132,8 +132,12 @@ movement changes are introduced.
 ## Phase 5: Combat and BCard component scenarios
 
 The existing primary and secondary damage tables are compiled directly.
-Five playable classes and all 99 levels are checked, with 40 independent
-golden values at four levels. CombatRules extracts existing arithmetic
+Five playable classes and all 99 levels are checked against 990 closed-form
+primary/secondary reference values, with 40 fixed golden values at four
+levels. The independent oracle counts ten-level progressions directly
+rather than reusing the production recurrence. Archer/Martial Artist
+secondary bonuses occur at indices 4, 7, 11, 14, 17, 21, and so on;
+indices 1 and positive multiples of ten do not grant that extra point. CombatRules extracts existing arithmetic
 from DamageHelper and BattleEntity and the strict deadline comparison
 used by Skill and CharacterSkill. The same code is linked in TestKit.
 Tests cover player/nonplayer critical multipliers (including the existing

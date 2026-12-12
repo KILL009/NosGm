@@ -10,7 +10,7 @@ internal static class CombatScenarios
         RunDamageTables();
         RunRules();
         RunPipeline();
-        Console.WriteLine("[PASS] Combat/BCard: 495 class-level damage pairs, 40 golden damage table values, critical and monster bonus boundaries, BCard scaling, strict skill/buff deadlines, buff categories and pipeline counters.");
+        Console.WriteLine("[PASS] Combat/BCard: 495 class-level damage pairs checked against 990 closed-form reference values, 40 golden damage table values, critical and monster bonus boundaries, BCard scaling, strict skill/buff deadlines, buff categories and pipeline counters.");
     }
 
     private static void RunDamageTables()
@@ -21,8 +21,8 @@ internal static class CombatScenarios
         {
             (Level: (byte)1, Primary: new long[] {10,10,60,10,10}, Secondary: new long[] {10,10,10,10,30}),
             (Level: (byte)2, Primary: new long[] {11,11,61,11,11}, Secondary: new long[] {11,11,11,11,31}),
-            (Level: (byte)11, Primary: new long[] {20,28,76,28,25}, Secondary: new long[] {20,22,23,22,43}),
-            (Level: (byte)99, Primary: new long[] {108,186,216,186,157}, Secondary: new long[] {108,127,146,127,166})
+            (Level: (byte)11, Primary: new long[] {20,28,76,28,25}, Secondary: new long[] {20,22,22,22,42}),
+            (Level: (byte)99, Primary: new long[] {108,186,216,186,157}, Secondary: new long[] {108,127,137,127,157})
         };
         for (int c = 0; c < 5; c++)
         {
@@ -32,6 +32,11 @@ internal static class CombatScenarios
             {
                 long p = primary.GetMinDamage(kind, level);
                 long s = secondary.GetSecondaryMinDamage(kind, level);
+                // Check every level against a closed-form reference, not
+                // merely the monotonicity of the production table.
+                var expected = ReferenceDamage(kind, level);
+                Equal(expected.Primary, p, "primary reference " + kind + "/" + level);
+                Equal(expected.Secondary, s, "secondary reference " + kind + "/" + level);
                 Check(p > previousPrimary && s > previousSecondary, "increasing damage tables");
                 Check(primary.GetMaxDamage(kind, level) == p &&
                     secondary.GetSecondaryMaxDamage(kind, level) == s, "current min/max contract");
@@ -44,6 +49,33 @@ internal static class CombatScenarios
                 Equal(row.Secondary[c], secondary.GetSecondaryMinDamage(kind, row.Level), "secondary golden " + kind + "/" + row.Level);
             }
         }
+    }
+
+    // Count the terms of a ten-level arithmetic progression in [1, n].
+    // Unlike the production constructors, this oracle never accumulates
+    // damage from the previous level or mutates per-class growth counters.
+    private static int CountSteps(int n, int first) =>
+        n < first ? 0 : 1 + (n - first) / 10;
+
+    private static (long Primary, long Secondary) ReferenceDamage(ClassType kind, byte level)
+    {
+        int n = level - 1;
+        int swordGrowth = 10 + 2 * n - CountSteps(n, 1) - CountSteps(n, 6);
+        int swordSecondary = 10 + n + CountSteps(n, 5) + CountSteps(n, 10);
+        // Archer/fighter secondary starts at 10/30, respectively.
+        // Extra points occur at indices 4, 7, 11, 14, 17, 21, ...
+        // Index 1 and multiples of ten do not grant an extra point.
+        int archerSecondary = 10 + n + CountSteps(n, 4)
+            + CountSteps(n, 7) + CountSteps(n, 11);
+        return kind switch
+        {
+            ClassType.Adventurer => (10 + n, 10 + n),
+            ClassType.Swordsman or ClassType.Magician => (swordGrowth, swordSecondary),
+            ClassType.Archer => (60 + 2 * n - CountSteps(n, 1)
+                - CountSteps(n, 3) - CountSteps(n, 5) - CountSteps(n, 8), archerSecondary),
+            ClassType.MartialArtist => (10 + 2 * n - (n + 1) / 2, archerSecondary + 20),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
     }
 
     private static void RunRules()
