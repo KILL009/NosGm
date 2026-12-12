@@ -7893,6 +7893,12 @@ namespace NosGm.GameObject
                 var originals = Inventory.GetAllItems().Where(i => i.Type != InventoryType.Bazaar &&
                     i.Type != InventoryType.FamilyWareHouse).ToList();
                 var snapshots = originals.Select(i => (ItemInstanceDTO)i.DeepCopy()).ToList();
+                foreach (var snapshot in snapshots)
+                {
+                    if (string.IsNullOrEmpty(snapshot.PersistedVersion) &&
+                        _persistedInventory.TryGetValue(snapshot.Id, out var baseline))
+                        snapshot.PersistedVersion = baseline.PersistedVersion;
+                }
                 var ids = new HashSet<Guid>(snapshots.Select(i => i.Id));
                 var deletions = _persistedInventory.Values.Where(i => !ids.Contains(i.Id)).ToList();
                 var result = DAOFactory.CharacterDAO.SaveEconomyAsync(character, snapshots, deletions)
