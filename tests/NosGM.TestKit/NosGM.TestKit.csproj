@@ -45,6 +45,7 @@
     <Compile Include="../../Data/NosGm.GameObject/Plugin/BCard/BCardExecutionClassifier.cs" Link="Production/Combat/BCardExecutionClassifier.cs" />
     <Compile Include="../../Data/NosGm.GameObject/Plugin/BCard/BCardDispatch.cs" Link="Production/Combat/BCardDispatch.cs" />
     <Compile Include="../../Data/NosGm.GameObject/Helpers/BuffExpiration.cs" Link="Production/Combat/BuffExpiration.cs" />
+    <Compile Include="../../Data/NosGm.Domain/MapInstanceType.cs" Link="Production/Combat/MapInstanceType.cs" />
     <None Include="../fixtures/world-channel-lists.json" Link="Scenarios/world-channel-lists.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../fixtures/client-region-map.json" Link="Scenarios/client-region-map.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Scenarios/world-packet-replay.json" CopyToOutputDirectory="PreserveNewest" />

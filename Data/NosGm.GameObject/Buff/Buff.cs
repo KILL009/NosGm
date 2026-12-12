@@ -52,9 +52,15 @@ namespace NosGm.GameObject
             BuffCasterType = caster;
         }
 
-        public Buff(short id, int level)
+        public Buff(short id, int level) : this(ServerManager.GetCard(id), level)
         {
-            Card = ServerManager.GetCard(id);
+        }
+
+        // Allow callers in this assembly to supply an already resolved card.
+        // The public ID-based constructor keeps its original lookup behavior.
+        internal Buff(Card card, int level)
+        {
+            Card = card;
             Level = level;
             IsPermaBuff = false;
             BuffCasterType = BuffCasterType.Normal;

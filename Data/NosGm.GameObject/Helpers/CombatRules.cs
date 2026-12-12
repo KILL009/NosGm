@@ -1,4 +1,5 @@
 using System;
+using NosGm.Domain;
 
 namespace NosGm.GameObject.Helpers
 {
@@ -84,6 +85,39 @@ namespace NosGm.GameObject.Helpers
             bonus = current - 1;
             next = 1;
             return true;
+        }
+
+        // Shared by the actual player-versus-player eligibility gate.
+        internal static bool IsDedicatedPvpInstance(MapInstanceType type) =>
+            type == MapInstanceType.ArenaInstance ||
+            type == MapInstanceType.TalentArenaMapInstance ||
+            type == MapInstanceType.IceBreakerInstance ||
+            type == MapInstanceType.RainbowBattleInstance ||
+            type == MapInstanceType.PVPInstance ||
+            type == MapInstanceType.Act4Instance ||
+            type == MapInstanceType.CaligorInstance;
+
+        internal static bool BlocksPlayerCombat(bool pveWorld, bool allowDedicated, bool dedicated) =>
+            pveWorld && (!allowDedicated || !dedicated);
+
+        // Preserve the legacy double shield, integer conversion, comparison
+        // order and notification behavior. Do not clamp or rebalance values.
+        internal static int AbsorbAdditionalResource(int amount, Func<double> read,
+            Action<double> write, Action notify)
+        {
+            if (read() > amount)
+            {
+                write(read() - amount);
+                notify();
+                return 0;
+            }
+            if (read() > 0)
+            {
+                amount -= (int)read();
+                write(0);
+                notify();
+            }
+            return amount;
         }
 
         internal static bool HasElapsed(DateTime deadline, DateTime now)

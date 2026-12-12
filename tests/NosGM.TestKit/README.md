@@ -174,6 +174,35 @@ coverage, not an end-to-end battle: live entity eligibility, MP shield/HP
 conversion, all real BCard handler lifecycles, Rx cancellation in a live
 server, buff stacking, network output and PvP/PvE remain integration work.
 
+## Phase 5C: Combat v3 integration slice
+
+The .NET 10 TestKit exercises the production PvE-world player-combat gate
+for every declared map type and the shared HP/MP shield arithmetic,
+including fractional shield conversion, notification counts and a composed
+HP/MP consumption scenario. The existing safe-zone, faction, ownership,
+map and session checks remain in BattleEntity.
+
+The existing Windows solution-build job also runs
+`scripts/verify-combat-integration-runtime.ps1` against the actual compiled
+.NET Framework World assemblies. It constructs two synthetic MapMonster
+objects and their real BattleEntity wrappers, calls damage/MP methods,
+checks dead/self rejection, exercises HPMPHandler and Skill.CanBeUsed,
+checks shared cast/per-target hit state, real AddBuff/GetBuff/RemoveBuff,
+replacement timer disposal, and 64 concurrent invocations of the existing
+persistent-effect last-trigger gate. It never starts World or a map, or
+loads a database. The fixture supplies a resolved monster template/card;
+empty buff cards are applied before adding passive entries for aggregation,
+so no real asynchronous BCard dispatch is started by that test.
+
+The legacy PvP world-mode predicate and shield operations are extracted
+without intentionally changing behavior, including existing fractional
+shield truncation. Live player-vs-player eligibility beyond that gate,
+positive PvE attack selection and full CalculateDamage, packet handlers,
+actual player-session shield notifications, asynchronous buff expiration
+races, global handler registry and other executable BCard effects remain
+integration gaps. The trigger gate rejects only the last trigger ID;
+this is not a general replay cache or a claim of exactly-once delivery.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
