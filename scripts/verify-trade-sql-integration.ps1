@@ -251,6 +251,7 @@ try {
     # Copy binaries only. Do not load World.exe.config or any real settings.
     Get-ChildItem -LiteralPath $world -Filter "*.dll" -File | Copy-Item -Destination $work
     Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20260720_TradeOperation.sql") -Destination (Join-Path $work "TradeOperation.sql")
+    Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20260720_BazaarListingOperation.sql") -Destination (Join-Path $work "BazaarListingOperation.sql")
     $bindingRedirects = Get-IsolatedBindingRedirects $work
     $config = @"
 <?xml version="1.0" encoding="utf-8"?>
@@ -290,7 +291,8 @@ $bindingRedirects
     $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     if (-not (Test-Path -LiteralPath $csc -PathType Leaf)) { throw "Framework C# compiler missing." }
     $references = @("EntityFramework.dll","NosGm.DAL.EF.dll","NosGm.DAL.DAO.dll",
-        "NosGm.Data.dll","NosGm.Domain.dll","NosGm.Mapper.dll","NosGm.DAL.Interface.dll")
+        "NosGm.Data.dll","NosGm.Domain.dll","NosGm.Mapper.dll","NosGm.DAL.Interface.dll",
+        "NosGm.DAL.dll","Newtonsoft.Json.dll")
     $compilerArgs = @("/nologo","/target:exe","/platform:x64","/out:$exe",
         "/reference:System.Data.dll","/reference:System.Configuration.dll","/reference:System.Core.dll",
         "/reference:System.ComponentModel.DataAnnotations.dll")
