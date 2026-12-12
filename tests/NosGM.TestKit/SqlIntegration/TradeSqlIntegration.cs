@@ -890,7 +890,7 @@ END");
     {
         // Only synthetic rows in the isolated fixture: A and B share an
         // account, C remains a different account.
-        Execute("UPDATE dbo.[Character] SET AccountId=(SELECT AccountId FROM dbo.[Character] WHERE Name=N'TestKitA') WHERE Name=N'TestKitB'");
+        Execute("UPDATE dbo.[Character] SET Slot=1, AccountId=(SELECT AccountId FROM dbo.[Character] WHERE Name=N'TestKitA') WHERE Name=N'TestKitB'");
         Execute("UPDATE dbo.ItemInstance SET Type=10 WHERE Id='"+Id(2).ToString("D")+"' OR Id='"+Id(5).ToString("D")+"'");
         var characters = new CharacterDAO();
         var items = new ItemInstanceDAO();
