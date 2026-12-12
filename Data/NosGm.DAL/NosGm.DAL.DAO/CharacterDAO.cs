@@ -9,6 +9,8 @@ using NosGm.Mapper.Mappers;
 using System;
 using System.Collections.Generic;
 using System.Data.Entity;
+using System.Data;
+using System.Data.SqlClient;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -173,42 +175,9 @@ namespace NosGm.DAL.DAO
             }
         }
 
-        public async Task<SaveResult> InsertOrUpdate(CharacterDTO character)
+        public Task<SaveResult> InsertOrUpdate(CharacterDTO character)
         {
-            try
-            {
-                using (var context = DataAccessHelper.CreateContext())
-                {
-                    long characterId = character.CharacterId;
-                    Character entity = await context.Character.FirstOrDefaultAsync(c => c.CharacterId.Equals(characterId)).ConfigureAwait(false);
-
-                    if (entity == null)
-                    {
-                        character = await InsertAsync(character, context).ConfigureAwait(false);
-                        if (character == null)
-                        {
-                            await LoggerService.LogServer.Logger.LogAsync($"Error updating character. Updated character is null. ID: {characterId}", LogType.ERROR);
-                            return SaveResult.Error;
-                        }
-                        return SaveResult.Inserted;
-                    }
-
-                    character = await UpdateAsync(entity, character, context).ConfigureAwait(false);
-                    if (character == null)
-                    {
-                        await LoggerService.LogServer.Logger.LogAsync($"Error updating character. Updated character is null. ID: {characterId}", LogType.ERROR);
-                        return SaveResult.Error;
-                    }
-                    return SaveResult.Updated;
-                }
-            }
-            catch (Exception e)
-            {
-                Logger.Error(string.Format(Language.Instance.GetMessageFromKey("INSERT_ERROR"), character, e.Message),
-                    e);
-                await LoggerService.LogServer.Logger.LogAsync($"Error inserting/updating character with ID {character.CharacterId}. Message: {e.Message}", LogType.ERROR);
-                return SaveResult.Error;
-            }
+            return InsertOrUpdateAsync(character);
         }
 
         public IEnumerable<CharacterDTO> LoadAll()
@@ -350,42 +319,60 @@ namespace NosGm.DAL.DAO
 
         public async Task<SaveResult> InsertOrUpdateAsync(CharacterDTO character)
         {
+            if (character == null || character.Gold < 0 || character.GoldBank < 0)
+                return SaveResult.Error;
             try
             {
                 using (var context = DataAccessHelper.CreateContext())
+                using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
                     long characterId = character.CharacterId;
-                    Character entity = context.Character.FirstOrDefault(c => c.CharacterId.Equals(characterId));
-                    if (entity == null)
+                    if (characterId == 0)
                     {
-                        character = await InsertAsync(character, context).ConfigureAwait(false);
+                        var created = new Character();
+                        if (!CharacterMapper.ToCharacter(character, created))
+                            return SaveResult.Error;
+                        context.Character.Add(created);
+                        await context.SaveChangesAsync().ConfigureAwait(false);
+                        transaction.Commit();
+                        CharacterMapper.ToCharacterDTO(created, character);
                         return SaveResult.Inserted;
                     }
-                    character = await UpdateAsync(entity, character, context).ConfigureAwait(false);
+
+                    // Same update-lock protocol as atomic trades. The lock is held
+                    // until SaveChanges and commit, not just during snapshot checking.
+                    if (!context.Database.SqlQuery<long>(
+                        "SELECT CharacterId FROM dbo.[Character] WITH (UPDLOCK,HOLDLOCK) WHERE CharacterId=@id",
+                        new SqlParameter("@id", characterId)).Any())
+                        return SaveResult.Error;
+
+                    Character entity = await context.Character.FirstOrDefaultAsync(c =>
+                        c.CharacterId == characterId).ConfigureAwait(false);
+                    if (entity == null) return SaveResult.Error;
+
+                    bool unchanged = entity.Gold == character.Gold && entity.GoldBank == character.GoldBank;
+                    bool baselineMatches = character.PersistedGold == entity.Gold &&
+                        character.PersistedGoldBank == entity.GoldBank;
+                    if (!unchanged && !baselineMatches)
+                    {
+                        transaction.Rollback();
+                        Logger.Warn("Rejected stale character wallet save for " + characterId);
+                        return SaveResult.Error;
+                    }
+
+                    if (!CharacterMapper.ToCharacter(character, entity))
+                        return SaveResult.Error;
+                    await context.SaveChangesAsync().ConfigureAwait(false);
+                    transaction.Commit();
+                    CharacterMapper.ToCharacterDTO(entity, character);
                     return SaveResult.Updated;
                 }
             }
             catch (Exception e)
             {
-                Logger.Error(string.Format(Language.Instance.GetMessageFromKey("INSERT_ERROR"), character, e.Message), e);
+                Logger.Error("Character persistence failed for " + character.CharacterId, e);
                 return SaveResult.Error;
             }
-        }
-
-        private async Task<CharacterDTO> UpdateAsync(Character entity, CharacterDTO character, NosGmContext context)
-        {
-            if (entity != null && character != null)
-            {
-                CharacterMapper.ToCharacter(character, entity);
-                await context.SaveChangesAsync().ConfigureAwait(false);
-            }
-
-            if (CharacterMapper.ToCharacterDTO(entity, character))
-            {
-                return character;
-            }
-
-            return null;
         }
 
         private async Task<CharacterDTO> InsertAsync(CharacterDTO character, NosGmContext context)
