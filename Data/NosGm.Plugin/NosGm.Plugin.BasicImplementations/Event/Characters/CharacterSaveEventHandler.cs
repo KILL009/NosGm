@@ -62,38 +62,30 @@ namespace Plugins.BasicImplementations.Event.Characters
             {
                 #region Character Save
 
-                CharacterDTO characterDTO = character.DeepCopy();
-                long? previousGold = characterDTO.PersistedGold;
-                long? previousBank = characterDTO.PersistedGoldBank;
-
-                var saveResult = await DAOFactory.CharacterDAO.InsertOrUpdateAsync(characterDTO).ConfigureAwait(false);
-                if (saveResult != NosGm.Data.Enums.SaveResult.Updated &&
-                    saveResult != NosGm.Data.Enums.SaveResult.Inserted)
+                if (character.Inventory != null)
                 {
-                    Logger.Warn("Character save rejected; skipping dependent inventory writes for " + character.CharacterId);
-                    return;
+                    if (!character.TrySaveEconomicCheckpoint())
+                    {
+                        Logger.Warn("Atomic economic checkpoint rejected for " + character.CharacterId);
+                        return;
+                    }
                 }
-
-                // Do not overwrite live gold: gameplay may have changed it while
-                // the detached DTO was being saved. Only advance the baseline
-                // if another committed operation has not already advanced it.
-                if (character.PersistedGold == previousGold && character.PersistedGoldBank == previousBank)
+                else
+                {
+                    var characterDTO = character.DeepCopy();
+                    var result = await DAOFactory.CharacterDAO.InsertOrUpdateAsync(characterDTO).ConfigureAwait(false);
+                    if (result != NosGm.Data.Enums.SaveResult.Updated &&
+                        result != NosGm.Data.Enums.SaveResult.Inserted) return;
                     character.MarkWalletPersisted(characterDTO.Gold, characterDTO.GoldBank);
+                }
 
                 #endregion
 
                 #region Inventory Save
                 if (character.Inventory != null)
                 {
-                    // load and concat inventory with equipment
+                    // The wallet and inventory rows have already committed together.
                     List<ItemInstance> inventories = character.Inventory.GetAllItems();
-                    IEnumerable<Guid> currentlySavedInventoryIds = DAOFactory.ItemInstanceDAO.LoadSlotAndTypeByCharacterId(character.CharacterId);
-                    IEnumerable<CharacterDTO> characters = DAOFactory.CharacterDAO.LoadAllByAccount(character.Session.Account.AccountId);
-                    foreach (CharacterDTO characteraccount in characters.Where(s => s.CharacterId != character.CharacterId))
-                    {
-                        currentlySavedInventoryIds = currentlySavedInventoryIds.Concat(DAOFactory.ItemInstanceDAO.LoadByCharacterId(characteraccount.CharacterId).Where(s => s.Type == InventoryType.Warehouse).Select(i => i.Id).ToList());
-                    }
-
                     IEnumerable<MinilandObjectDTO> currentlySavedMinilandObjectEntries = DAOFactory.MinilandObjectDAO.LoadByCharacterId(character.CharacterId).ToList();
                     foreach (MinilandObjectDTO mobjToDelete in currentlySavedMinilandObjectEntries.Except(
                         character.MinilandObjects))
@@ -108,12 +100,7 @@ namespace Plugins.BasicImplementations.Event.Characters
                         }
                     }
 
-                    DAOFactory.ItemInstanceDAO.DeleteGuidList(currentlySavedInventoryIds.Except(inventories.Select(i => i.Id)));
-
-                    // create or update all which are new or do still exist
                     List<ItemInstance> saveInventory = inventories.Where(s => s.Type != InventoryType.Bazaar && s.Type != InventoryType.FamilyWareHouse).ToList();
-
-                    await DAOFactory.ItemInstanceDAO.InsertOrUpdateFromListAsync(saveInventory).ConfigureAwait(false);
 
                     foreach (ItemInstance itemInstance in saveInventory)
                     {
