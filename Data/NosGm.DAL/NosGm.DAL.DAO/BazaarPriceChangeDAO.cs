@@ -3,6 +3,7 @@ using NosGm.DAL.EF;
 using NosGm.DAL.EF.Helpers;
 using NosGm.Data;
 using NosGm.Domain;
+using NosGm.Mapper.Mappers;
 using System;
 using System.Data;
 using System.Data.SqlClient;
@@ -50,6 +51,9 @@ namespace NosGm.DAL.DAO
                             return BazaarPriceChangeResult.AlreadyCommitted;
                         }
 
+                        if (!CharacterDAO.IsEconomySessionCurrent(context, request.SellerCharacterId, request.SellerSessionEpoch))
+                            return BazaarPriceChangeResult.StateChanged;
+
                         BazaarItem listing = context.BazaarItem
                             .FirstOrDefault(item => item.BazaarItemId == request.BazaarItemId);
                         Character seller = context.Character
@@ -69,6 +73,9 @@ namespace NosGm.DAL.DAO
                         ItemInstance bazaarItem = context.ItemInstance
                             .FirstOrDefault(item => item.Id == listing.ItemInstanceId);
                         if (bazaarItem == null ||
+                            (request.SellerSessionEpoch > 0 && string.IsNullOrEmpty(request.ExpectedItemVersion)) ||
+                            (!string.IsNullOrEmpty(request.ExpectedItemVersion) &&
+                             request.ExpectedItemVersion != ItemInstanceMapper.CaptureVersion(bazaarItem)) ||
                             bazaarItem.CharacterId != request.SellerCharacterId ||
                             bazaarItem.Type != InventoryType.Bazaar ||
                             bazaarItem.ItemVNum != request.ItemVNum ||
@@ -100,7 +107,7 @@ namespace NosGm.DAL.DAO
             }
             catch (SqlException exception) when (exception.Number == 2601 || exception.Number == 2627)
             {
-                return BazaarPriceChangeResult.AlreadyCommitted;
+                return BazaarPriceChangeResult.StateChanged;
             }
             catch (Exception exception)
             {
