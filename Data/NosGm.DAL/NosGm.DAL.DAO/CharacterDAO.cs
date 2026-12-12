@@ -351,6 +351,9 @@ namespace NosGm.DAL.DAO
                     if (entity == null) return SaveResult.Error;
 
                     bool unchanged = entity.Gold == character.Gold && entity.GoldBank == character.GoldBank;
+                    if ((!unchanged || character.EconomySessionEpoch != 0) &&
+                        !IsEconomySessionCurrent(context, characterId, character.EconomySessionEpoch))
+                        return SaveResult.Error;
                     bool baselineMatches = character.PersistedGold == entity.Gold &&
                         character.PersistedGoldBank == entity.GoldBank;
                     if (!unchanged && !baselineMatches)
@@ -372,6 +375,59 @@ namespace NosGm.DAL.DAO
             {
                 Logger.Error("Character persistence failed for " + character.CharacterId, e);
                 return SaveResult.Error;
+            }
+        }
+
+        // Account epoch is a fence, not a timeout or an authentication credential.
+        // A zero generation is supported only for accounts never activated by
+        // a fenced World. Never copy the current epoch into a generic DTO load.
+        internal static bool IsEconomySessionCurrent(NosGmContext context, long characterId, long epoch)
+        {
+            if (characterId <= 0 || epoch < 0) return false;
+            return context.Database.SqlQuery<int>(
+                @"SELECT CASE WHEN a.EconomySessionEpoch = @epoch
+                    AND (@epoch = 0 OR a.EconomySessionCharacterId = @character)
+                    THEN 1 ELSE 0 END
+                  FROM dbo.Account a WITH (UPDLOCK,HOLDLOCK)
+                  INNER JOIN dbo.[Character] c ON c.AccountId=a.AccountId
+                  WHERE c.CharacterId=@character",
+                new SqlParameter("@epoch", epoch),
+                new SqlParameter("@character", characterId)).SingleOrDefault() == 1;
+        }
+
+        public CharacterDTO BeginEconomySession(long accountId, long characterId)
+        {
+            if (accountId <= 0 || characterId <= 0) return null;
+            try
+            {
+                using (var context = DataAccessHelper.CreateContext())
+                using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
+                {
+                    if (!context.Database.SqlQuery<long>(
+                        "SELECT AccountId FROM dbo.Account WITH (UPDLOCK,HOLDLOCK) WHERE AccountId=@id",
+                        new SqlParameter("@id", accountId)).Any()) return null;
+                    var entity = context.Character.SingleOrDefault(c =>
+                        c.CharacterId == characterId && c.AccountId == accountId);
+                    if (entity == null) return null;
+                    var epochs = context.Database.SqlQuery<long>(
+                        @"UPDATE dbo.Account SET EconomySessionEpoch=EconomySessionEpoch+1,
+                          EconomySessionCharacterId=@character
+                          OUTPUT INSERTED.EconomySessionEpoch
+                          WHERE AccountId=@id AND EconomySessionEpoch>=0 AND EconomySessionEpoch<9223372036854775807",
+                        new SqlParameter("@character", characterId),
+                        new SqlParameter("@id", accountId)).ToList();
+                    if (epochs.Count != 1 || epochs[0] <= 0) return null;
+                    var dto = new CharacterDTO();
+                    if (!CharacterMapper.ToCharacterDTO(entity, dto)) return null;
+                    dto.EconomySessionEpoch = epochs[0];
+                    transaction.Commit();
+                    return dto;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Economic session acquisition failed for character " + characterId, ex);
+                return null;
             }
         }
 
@@ -403,6 +459,8 @@ namespace NosGm.DAL.DAO
                             "SELECT CharacterId FROM dbo.[Character] WITH (UPDLOCK,HOLDLOCK) WHERE CharacterId=@id",
                             new SqlParameter("@id", id)).Any()) return SaveResult.Error;
                     }
+                    if (!IsEconomySessionCurrent(context, character.CharacterId, character.EconomySessionEpoch))
+                        return SaveResult.Error;
                     var entity = context.Character.FirstOrDefault(c => c.CharacterId == character.CharacterId);
                     if (entity == null || entity.AccountId != character.AccountId ||
                         ((entity.Gold != character.Gold || entity.GoldBank != character.GoldBank) &&
