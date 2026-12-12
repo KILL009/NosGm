@@ -136,6 +136,7 @@ internal static class TradeSqlIntegration
             Check(actual.EquivalentTo(expected), "EF connection matches validated private database");
             ((IObjectContextAdapter)ctx).ObjectContext.CreateDatabase();
             Check(ctx.Database.Exists(), "isolated EF schema created");
+            Execute(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"WalletRevision.sql")));
             Equal(0, Convert.ToInt32(Scalar("SELECT CASE WHEN OBJECT_ID(N'dbo.TradeOperation', N'U') IS NULL THEN 0 ELSE 1 END")),
                 "ledger absent before explicit SQL migration");
             ctx.Map.Add(new Map { MapId = 1, GridMapId = 1, Name = "TestKit", Data = new byte[0] });
@@ -961,6 +962,7 @@ END");
         var oldItem = items.LoadById(Id(1));
         var staleTrade = First();
         staleTrade.FirstSessionEpoch = old.EconomySessionEpoch;
+        staleTrade.FirstWalletRevisionBefore = old.PersistedWalletRevision;
         foreach (var before in staleTrade.BeforeItems)
             before.PersistedVersion = items.LoadById(before.Id).PersistedVersion;
         var marker = ChannelMarker("session-epoch");
@@ -1014,6 +1016,7 @@ END");
                 new[] {items.LoadById(Id(1)),items.LoadById(Id(2))},
                 new[] {Row(1,0,0,91),Row(2,1,0,30)});
             valid.FirstSessionEpoch = newEpoch;
+            valid.FirstWalletRevisionBefore = active.PersistedWalletRevision;
             Equal(TradeCommitResult.Success,Commit(valid),"new session can execute legitimate versioned trade");
             Wallet(0,1000,2000); Wallet(1,1025,2000);
             Equal(91,Quantity(1),"valid new channel trade decrements source");
