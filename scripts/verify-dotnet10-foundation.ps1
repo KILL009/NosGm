@@ -212,17 +212,17 @@ try {
             Sort-Object FullName
         foreach ($toolProject in $toolProjects) {
             Invoke-DotNet -Arguments @("build", $toolProject.FullName, "-c", "Release", "--disable-build-servers", "--nologo")
-    }
+        }
 
-    Invoke-DotNet -Arguments @(
-        "run",
-        "--project",
-        "Tools\NosGM.LoadTest\NosGM.LoadTest.csproj",
-        "-c",
-        "Release",
-        "--no-build",
-        "--",
-        "--self-test")
+        Invoke-DotNet -Arguments @(
+            "run",
+            "--project",
+            "Tools\NosGM.LoadTest\NosGM.LoadTest.csproj",
+            "-c",
+            "Release",
+            "--no-build",
+            "--",
+            "--self-test")
     }
 
     if ($BuildPhase -eq 'All' -or $BuildPhase -eq 'Bridges') {
