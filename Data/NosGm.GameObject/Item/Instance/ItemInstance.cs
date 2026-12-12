@@ -77,6 +77,7 @@ namespace NosGm.GameObject
             HoldingVNum = input.HoldingVNum;
             HP = input.HP;
             Id = input.Id;
+            PersistedVersion = input.PersistedVersion;
             IsEmpty = input.IsEmpty;
             IsFixed = input.IsFixed;
             IsPartnerEquipment = input.IsPartnerEquipment;
