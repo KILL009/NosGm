@@ -162,6 +162,12 @@ namespace NosGm.DAL.DAO
 
                         context.SaveChanges();
                         InsertOperation(context, request, afterById.Keys.Except(beforeById.Keys).Count());
+                        foreach (var after in afterById.Values)
+                        {
+                            var persisted = context.ItemInstance.First(item => item.Id == after.Id);
+                            context.Entry(persisted).Reload();
+                            after.PersistedVersion = ItemInstanceMapper.CaptureVersion(persisted);
+                        }
                         transaction.Commit();
                         return BazaarPurchaseResult.Success;
                     }
