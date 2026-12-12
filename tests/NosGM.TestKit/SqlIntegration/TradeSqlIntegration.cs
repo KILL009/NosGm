@@ -451,6 +451,13 @@ internal static class TradeSqlIntegration
     private static void CheckCharacterSave(bool concurrent)
     {
         var dao = new CharacterDAO();
+        var control = dao.LoadById(ids[0]);
+        Check(control != null, "load character for fresh-save control");
+        control.Hp = 98;
+        Equal(SaveResult.Updated, dao.InsertOrUpdateAsync(control).GetAwaiter().GetResult(), "fresh character save succeeds");
+        Equal(98, Convert.ToInt32(Scalar("SELECT Hp FROM dbo.[Character] WHERE CharacterId=@id",
+            new SqlParameter("@id",ids[0]))), "fresh HP persists");
+        InitialState();
         var snapshot = dao.LoadById(ids[0]);
         Check(snapshot != null, "load pre-trade character snapshot");
         snapshot.Hp = 99;
@@ -480,6 +487,9 @@ internal static class TradeSqlIntegration
         if (save == SaveResult.Updated)
             Equal(99, Convert.ToInt32(Scalar("SELECT Hp FROM dbo.[Character] WHERE CharacterId=@id",
                 new SqlParameter("@id", ids[0]))), "unrelated HP update");
+        else
+            Equal(98, Convert.ToInt32(Scalar("SELECT Hp FROM dbo.[Character] WHERE CharacterId=@id",
+                new SqlParameter("@id",ids[0]))), "rejected save has no partial HP write");
         FirstState();
         Equal(1, Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.TradeOperation")), "trade ledger retained after save");
     }
