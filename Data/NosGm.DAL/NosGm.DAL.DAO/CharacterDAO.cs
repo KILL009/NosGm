@@ -354,6 +354,10 @@ namespace NosGm.DAL.DAO
                     if ((!unchanged || character.EconomySessionEpoch != 0) &&
                         !IsEconomySessionCurrent(context, characterId, character.EconomySessionEpoch))
                         return SaveResult.Error;
+                    if ((character.PersistedWalletRevision.HasValue &&
+                         character.PersistedWalletRevision.Value != entity.EconomyWalletRevision) ||
+                        (!character.PersistedWalletRevision.HasValue && !unchanged))
+                        return SaveResult.Error;
                     bool baselineMatches = character.PersistedGold == entity.Gold &&
                         character.PersistedGoldBank == entity.GoldBank;
                     if (!unchanged && !baselineMatches)
@@ -366,6 +370,7 @@ namespace NosGm.DAL.DAO
                     if (!CharacterMapper.ToCharacter(character, entity))
                         return SaveResult.Error;
                     await context.SaveChangesAsync().ConfigureAwait(false);
+                    context.Entry(entity).Reload();
                     transaction.Commit();
                     CharacterMapper.ToCharacterDTO(entity, character);
                     return SaveResult.Updated;
@@ -463,6 +468,7 @@ namespace NosGm.DAL.DAO
                         return SaveResult.Error;
                     var entity = context.Character.FirstOrDefault(c => c.CharacterId == character.CharacterId);
                     if (entity == null || entity.AccountId != character.AccountId ||
+                        character.PersistedWalletRevision != entity.EconomyWalletRevision ||
                         ((entity.Gold != character.Gold || entity.GoldBank != character.GoldBank) &&
                          (character.PersistedGold != entity.Gold || character.PersistedGoldBank != entity.GoldBank)))
                         return SaveResult.Error;
@@ -473,6 +479,7 @@ namespace NosGm.DAL.DAO
                     if (!CharacterMapper.ToCharacter(character, entity)) return SaveResult.Error;
                     await context.SaveChangesAsync().ConfigureAwait(false);
                     ItemInstanceDAO.RefreshVersions(context, batch, written);
+                    context.Entry(entity).Reload();
                     transaction.Commit();
                     ItemInstanceDAO.PublishVersions(batch, written);
                     CharacterMapper.ToCharacterDTO(entity, character);
