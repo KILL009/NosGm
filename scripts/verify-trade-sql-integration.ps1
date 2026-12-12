@@ -162,7 +162,7 @@ $bindingRedirects
     $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     if (-not (Test-Path -LiteralPath $csc -PathType Leaf)) { throw "Framework C# compiler missing." }
     $references = @("EntityFramework.dll","NosGm.DAL.EF.dll","NosGm.DAL.DAO.dll",
-        "NosGm.Data.dll","NosGm.Domain.dll","NosGm.Mapper.dll")
+        "NosGm.Data.dll","NosGm.Domain.dll","NosGm.Mapper.dll","NosGm.DAL.Interface.dll")
     $compilerArgs = @("/nologo","/target:exe","/platform:x64","/out:$exe",
         "/reference:System.Data.dll","/reference:System.Configuration.dll","/reference:System.Core.dll",
         "/reference:System.ComponentModel.DataAnnotations.dll")
@@ -183,6 +183,8 @@ $bindingRedirects
     Invoke-LocalDb @("stop",$instance)
     Invoke-LocalDb @("start",$instance)
     Invoke-Probe "verify"
+    # Preserve all phase 6B checks before running independent 6C scenarios.
+    Invoke-Probe "advanced"
     Write-Host "[PASS] SQL Server LocalDB integration and recovery"
 }
 finally {
