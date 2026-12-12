@@ -1,0 +1,185 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "canonical-0577",
+      "variant": "canonical",
+      "expected": "accepted:NoS0577:5:0.9.3.3256:es"
+    },
+    {
+      "id": "canonical-0576",
+      "variant": "header-0576",
+      "expected": "accepted:NoS0576:5:0.9.3.3256:es"
+    },
+    {
+      "id": "terminal-nul",
+      "variant": "terminal-nul",
+      "expected": "accepted:NoS0577:5:0.9.3.3256:es"
+    },
+    {
+      "id": "terminal-cr",
+      "variant": "terminal-cr",
+      "expected": "accepted:NoS0577:5:0.9.3.3256:es"
+    },
+    {
+      "id": "terminal-lf",
+      "variant": "terminal-lf",
+      "expected": "accepted:NoS0577:5:0.9.3.3256:es"
+    },
+    {
+      "id": "embedded-nul",
+      "variant": "embedded-nul",
+      "expected": "rejected:UnexpectedControlCharacter"
+    },
+    {
+      "id": "embedded-cr",
+      "variant": "embedded-cr",
+      "expected": "rejected:UnexpectedControlCharacter"
+    },
+    {
+      "id": "embedded-lf",
+      "variant": "embedded-lf",
+      "expected": "rejected:UnexpectedControlCharacter"
+    },
+    {
+      "id": "double-nul",
+      "variant": "double-nul",
+      "expected": "rejected:UnexpectedControlCharacter"
+    },
+    {
+      "id": "terminal-crlf",
+      "variant": "terminal-crlf",
+      "expected": "rejected:UnexpectedControlCharacter"
+    },
+    {
+      "id": "terminal-lfcr",
+      "variant": "terminal-lfcr",
+      "expected": "rejected:UnexpectedControlCharacter"
+    },
+    {
+      "id": "missing-double-space",
+      "variant": "single-separator",
+      "expected": "rejected:MissingDoubleSpace"
+    },
+    {
+      "id": "triple-space",
+      "variant": "triple-separator",
+      "expected": "rejected:MissingDoubleSpace"
+    },
+    {
+      "id": "unsupported-header",
+      "variant": "unsupported-header",
+      "expected": "rejected:UnsupportedHeader"
+    },
+    {
+      "id": "invalid-token",
+      "variant": "invalid-token",
+      "expected": "rejected:InvalidAuthToken"
+    },
+    {
+      "id": "invalid-installation",
+      "variant": "invalid-installation",
+      "expected": "rejected:InvalidInstallationId"
+    },
+    {
+      "id": "invalid-random-hex",
+      "variant": "invalid-random-hex",
+      "expected": "rejected:InvalidRandomHex"
+    },
+    {
+      "id": "missing-vertical-tab",
+      "variant": "missing-vertical-tab",
+      "expected": "rejected:MissingVerticalTab"
+    },
+    {
+      "id": "out-of-range-country",
+      "variant": "invalid-country",
+      "expected": "rejected:InvalidCountryId"
+    },
+    {
+      "id": "invalid-version",
+      "variant": "invalid-version",
+      "expected": "rejected:InvalidClientVersion"
+    },
+    {
+      "id": "invalid-constant",
+      "variant": "invalid-constant",
+      "expected": "rejected:InvalidConstant"
+    },
+    {
+      "id": "invalid-client-md5",
+      "variant": "invalid-client-md5",
+      "expected": "rejected:InvalidClientMd5"
+    },
+    {
+      "id": "missing-field",
+      "variant": "missing-field",
+      "expected": "rejected:InvalidFieldCount"
+    },
+    {
+      "id": "trailing-space",
+      "variant": "trailing-space",
+      "expected": "rejected:UnexpectedSpacing"
+    },
+    {
+      "id": "empty",
+      "variant": "empty",
+      "expected": "rejected:InvalidLength"
+    },
+    {
+      "id": "oversized",
+      "variant": "oversized",
+      "expected": "rejected:InvalidLength"
+    },
+    {
+      "id": "country-0",
+      "variant": "country-0",
+      "expected": "accepted:NoS0577:0:0.9.3.3256:en"
+    },
+    {
+      "id": "country-1",
+      "variant": "country-1",
+      "expected": "accepted:NoS0577:1:0.9.3.3256:de"
+    },
+    {
+      "id": "country-2",
+      "variant": "country-2",
+      "expected": "accepted:NoS0577:2:0.9.3.3256:fr"
+    },
+    {
+      "id": "country-3",
+      "variant": "country-3",
+      "expected": "accepted:NoS0577:3:0.9.3.3256:it"
+    },
+    {
+      "id": "country-4",
+      "variant": "country-4",
+      "expected": "accepted:NoS0577:4:0.9.3.3256:pl"
+    },
+    {
+      "id": "country-5",
+      "variant": "country-5",
+      "expected": "accepted:NoS0577:5:0.9.3.3256:es"
+    },
+    {
+      "id": "country-6",
+      "variant": "country-6",
+      "expected": "accepted:NoS0577:6:0.9.3.3256:cs"
+    },
+    {
+      "id": "country-7",
+      "variant": "country-7",
+      "expected": "accepted:NoS0577:7:0.9.3.3256:ru"
+    },
+    {
+      "id": "country-8",
+      "variant": "country-8",
+      "expected": "accepted:NoS0577:8:0.9.3.3256:ja"
+    },
+    {
+      "id": "country-9",
+      "variant": "country-9",
+      "expected": "accepted:NoS0577:9:0.9.3.3256:zh"
+    }
+  ]
+}

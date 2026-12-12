@@ -1,4 +1,4 @@
-# NosGM TestKit (phase 1)
+# NosGM TestKit (phases 1–2)
 
 A standalone .NET 10 executable for repeatable, offline regression scenarios.
 It compiles the existing production ticket store, permit store and parser
@@ -31,6 +31,28 @@ These are component-level scenarios of the legacy store implementation,
 not end-to-end character reselection, socket reconnect, gRPC/SCS parity,
 or production-capacity claims. They run in an isolated process; never
 clear singleton stores in a running game server.
+
+## Phase 2: packet replay (initial Login slice)
+
+The same command now also runs the versioned
+`Scenarios/login-packet-replay.json` fixture. The replay engine invokes the
+linked production Login parser for NoS0576/NoS0577, comparing parsed
+non-secret metadata or rejection codes against explicitly reviewed expected
+results. It runs every case in both forward and reverse order, checks the
+synthetic token and installation binding, and fails on the first mismatch.
+
+The 36 cases include the terminal/embedded control-character regressions
+from `scripts/verify-gameforge-login-parser-runtime.ps1`, malformed fields,
+size and spacing boundaries, both supported headers, and all ten modern
+parser country mappings. Existing production assembly checks remain in
+place. The fixture is bounded and rejects unknown JSON properties,
+duplicate IDs and unknown transformations.
+
+Fixtures store named synthetic transformations only, not raw packet dumps.
+No sockets, credentials, database, or server process are required. This is
+parser-level replay, not encrypted TCP framing, world packet dispatch,
+session replay, or a live client compatibility test. World packet replay
+(c_info, ncif, st, movement, map entry) is a subsequent slice.
 
 ## Reuse existing checks
 

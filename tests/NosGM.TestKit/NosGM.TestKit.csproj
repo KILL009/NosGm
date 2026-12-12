@@ -13,5 +13,6 @@
     <Compile Include="../../Data/NosGm.Master.Library/Security/GameforgeLoginPacketParser.cs" Link="Production/GameforgeLoginPacketParser.cs" />
     <Compile Include="../../Data/NosGm.Master.Library/Security/GameforgeLoginPayload.cs" Link="Production/GameforgeLoginPayload.cs" />
     <None Update="Scenarios/session-lifecycle.expected.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Scenarios/login-packet-replay.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
