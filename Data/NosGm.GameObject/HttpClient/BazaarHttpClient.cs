@@ -287,6 +287,8 @@ namespace NosGm.GameObject.HttpClients
                 SellerAccountId = source.SellerAccountId,
                 SellerCharacterId = source.SellerCharacterId,
                 SellerSessionEpoch = source.SellerSessionEpoch,
+                SellerWalletRevisionBefore = source.SellerWalletRevisionBefore,
+                SellerWalletRevisionAfter = source.SellerWalletRevisionAfter,
                 GoldBefore = source.GoldBefore,
                 GoldAfter = source.GoldAfter,
                 Tax = source.Tax,
