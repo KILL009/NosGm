@@ -193,6 +193,7 @@ namespace NosGm.Handler.Bazaar
                 BuyerAccountId = Session.Account.AccountId,
                 BuyerCharacterId = Session.Character.CharacterId,
                 BuyerSessionEpoch = Session.Character.EconomySessionEpoch,
+                BuyerWalletRevisionBefore = Session.Character.PersistedWalletRevision,
                 SellerCharacterId = listing.SellerId,
                 BazaarItemInstanceId = listing.ItemInstanceId,
                 ItemVNum = source.ItemVNum,
@@ -334,6 +335,7 @@ namespace NosGm.Handler.Bazaar
             Session.Character.Gold = plan.Commit.BuyerGoldAfter;
             Session.Character.GoldBank = plan.Commit.BuyerGoldBankAfter;
             Session.Character.MarkWalletPersisted(plan.Commit.BuyerGoldAfter, plan.Commit.BuyerGoldBankAfter);
+            Session.Character.PersistedWalletRevision = plan.Commit.BuyerWalletRevisionAfter;
             Session.SendPacket(Session.Character.GenerateGold());
             Session.SendPacket($"rc_buy 1 {plan.Commit.ItemVNum} {sellerName} " +
                                $"{plan.Commit.Amount} {plan.Commit.UnitPrice} 0 0 0");
