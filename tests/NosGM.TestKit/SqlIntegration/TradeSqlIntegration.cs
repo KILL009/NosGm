@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Configuration;
 using System.Data;
 using System.Data.Entity;
+using System.Data.Entity.Infrastructure;
 using System.Data.SqlClient;
 using System.IO;
 using System.Linq;
@@ -118,7 +119,16 @@ internal static class TradeSqlIntegration
         {
             // Uses the real EF model, not a hand-built approximation of the item table.
             Check(!ctx.Database.Exists(), "fresh database must not exist");
-            ctx.Database.Create();
+            // ObjectContext creates the current production EF store model directly.
+            // DbContext.Database.Create instead discovers production migrations,
+            // which deliberately forbid automatic migration. Never change that policy.
+            var actual = new SqlConnectionStringBuilder(ctx.Database.Connection.ConnectionString);
+            var expected = new SqlConnectionStringBuilder(connection);
+            Check(actual.EquivalentTo(expected), "EF connection matches validated private database");
+            ((IObjectContextAdapter)ctx).ObjectContext.CreateDatabase();
+            Check(ctx.Database.Exists(), "isolated EF schema created");
+            Equal(0, Convert.ToInt32(Scalar("SELECT CASE WHEN OBJECT_ID(N'dbo.TradeOperation', N'U') IS NULL THEN 0 ELSE 1 END")),
+                "ledger absent before explicit SQL migration");
             ctx.Map.Add(new Map { MapId = 1, GridMapId = 1, Name = "TestKit", Data = new byte[0] });
             ctx.Item.Add(new Item { VNum = 30000, Name = "TestKit stack",
                 Type = (byte)InventoryType.Main, ItemType = (byte)ItemType.Main, IsTradable = true });
@@ -324,7 +334,10 @@ internal static class TradeSqlIntegration
         Wallet(0,1000,2000); Wallet(1,1000,2000);
         Items(Row(1,0,0,100),Row(2,1,0,20),Row(3,0,1,5),Row(4,0,2,10),Row(5,2,0,50),Row(6,3,0,50));
         Pass("missing schema does not mutate state");
-        Execute(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TradeOperation.sql")));
+        var migration = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TradeOperation.sql"));
+        Execute(migration);
+        Execute(migration); // The original migration must be safe to reapply.
+        Equal(0, Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.TradeOperation")), "fresh ledger after migration and reapply");
         Equal(TradeCommitResult.Success, Commit(First()), "real commit");
         FirstState();
         var serial = Serial(7);
