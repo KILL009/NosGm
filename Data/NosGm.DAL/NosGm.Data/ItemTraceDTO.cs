@@ -138,6 +138,10 @@ namespace NosGm.Data
         public long FirstCharacterId { get; set; }
 
         public long FirstSessionEpoch { get; set; }
+        public long? FirstWalletRevisionBefore { get; set; }
+        public long? FirstWalletRevisionAfter { get; set; }
+        public long? SecondWalletRevisionBefore { get; set; }
+        public long? SecondWalletRevisionAfter { get; set; }
         public long SecondSessionEpoch { get; set; }
 
         public long SecondCharacterId { get; set; }
