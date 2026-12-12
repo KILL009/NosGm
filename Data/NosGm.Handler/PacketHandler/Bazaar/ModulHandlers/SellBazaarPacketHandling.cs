@@ -223,6 +223,7 @@ namespace NosGm.Handler.Bazaar
                 OperationId = Guid.NewGuid(),
                 SellerAccountId = Session.Account.AccountId,
                 SellerCharacterId = Session.Character.CharacterId,
+                SellerSessionEpoch = Session.Character.EconomySessionEpoch,
                 GoldBefore = Session.Character.Gold,
                 GoldAfter = Session.Character.Gold,
                 MaximumGold = ServerManager.Instance.Configuration.MaxGold,
