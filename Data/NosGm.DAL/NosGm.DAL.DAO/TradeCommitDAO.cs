@@ -207,7 +207,9 @@ namespace NosGm.DAL.DAO
 
         private static bool SameState(EfItemInstance entity, ItemInstanceDTO before)
         {
-            return entity != null && entity.CharacterId == before.CharacterId &&
+            return entity != null &&
+                (!ItemInstanceMapper.HasBaseline(before) || before.PersistedVersion == ItemInstanceMapper.CaptureVersion(entity)) &&
+                entity.CharacterId == before.CharacterId &&
                 entity.ItemVNum == before.ItemVNum && entity.Amount == before.Amount &&
                 entity.Type == before.Type && entity.Slot == before.Slot &&
                 (entity.EquipmentSerialId ?? Guid.Empty) == before.EquipmentSerialId;
