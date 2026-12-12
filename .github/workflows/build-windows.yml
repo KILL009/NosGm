@@ -162,6 +162,11 @@ jobs:
         timeout-minutes: 5
         run: ./scripts/verify-combat-integration-runtime.ps1
 
+      - name: Exercise compiled inventory, exchange and persistence contracts
+        shell: powershell
+        timeout-minutes: 5
+        run: ./scripts/verify-inventory-persistence-runtime.ps1
+
       - name: Verify Master callback mirror interface dispatch
         shell: powershell
         run: ./scripts/verify-master-callback-mirror-interface-map.ps1

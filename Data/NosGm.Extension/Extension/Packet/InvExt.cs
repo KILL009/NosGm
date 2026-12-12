@@ -112,7 +112,7 @@ namespace NosGm.Extension.Extension.Packet
 
             try
             {
-                if (!TryBuildPlan(sourceSession, targetSession, sourceInfo, targetInfo, out var plan))
+                if (!TryBuildPlan(source, target, sourceInfo, targetInfo, GameConfiguration.MaxGold, out var plan))
                 {
                     commitResult = TradeCommitResult.Conflict;
                     return false;
@@ -156,15 +156,14 @@ namespace NosGm.Extension.Extension.Packet
         }
 
         private static bool TryBuildPlan(
-            ClientSession sourceSession,
-            ClientSession targetSession,
+            Character source,
+            Character target,
             ExchangeInfo sourceInfo,
             ExchangeInfo targetInfo,
+            long maxGold,
             out TradePlan plan)
         {
             plan = null;
-            var source = sourceSession.Character;
-            var target = targetSession.Character;
 
             if (sourceInfo.Gold < 0 || targetInfo.Gold < 0 ||
                 sourceInfo.GoldBank < 0 || targetInfo.GoldBank < 0 ||
@@ -180,7 +179,7 @@ namespace NosGm.Extension.Extension.Packet
             var targetGoldBankAfter = target.GoldBank - targetInfo.GoldBank + sourceInfo.GoldBank;
             if (sourceGoldAfter < 0 || targetGoldAfter < 0 ||
                 sourceGoldBankAfter < 0 || targetGoldBankAfter < 0 ||
-                sourceGoldAfter > GameConfiguration.MaxGold || targetGoldAfter > GameConfiguration.MaxGold ||
+                sourceGoldAfter > maxGold || targetGoldAfter > maxGold ||
                 sourceGoldBankAfter > InventoryConfigrationExtension.MaxGoldBank ||
                 targetGoldBankAfter > InventoryConfigrationExtension.MaxGoldBank)
             {
