@@ -24,15 +24,19 @@ namespace NosGm.DAL.DAO
             try
             {
                 using (var context = DataAccessHelper.CreateContext())
+                using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
+                    context.Database.SqlQuery<Guid>(
+                        "SELECT Id FROM dbo.ItemInstance WITH (UPDLOCK,HOLDLOCK) WHERE Id=@id",
+                        new SqlParameter("@id",id)).ToList();
                     var entity = context.Set<ItemInstance>().FirstOrDefault(i => i.Id == id);
-                    if (entity == null)
-                    {
-                        return DeleteResult.NotFound;
-                    }
-                    if (entity.Type == InventoryType.FamilyWareHouse) return DeleteResult.Error;
+                    if (entity == null) return DeleteResult.NotFound;
+                    if (entity.Type == InventoryType.FamilyWareHouse || entity.Type == InventoryType.Bazaar ||
+                        !CharacterDAO.IsEconomySessionCurrent(context, entity.CharacterId, 0))
+                        return DeleteResult.Error;
                     context.Set<ItemInstance>().Remove(entity);
                     context.SaveChanges();
+                    transaction.Commit();
                     return DeleteResult.Deleted;
                 }
             }
@@ -61,42 +65,33 @@ namespace NosGm.DAL.DAO
 
         public DeleteResult DeleteGuidList(IEnumerable<Guid> guids)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            if (guids == null) return DeleteResult.Error;
+            try
             {
-                Guid[] enumerable = guids as Guid[] ?? guids.ToArray();
-                try
+                using (var context = DataAccessHelper.CreateContext())
+                using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
-                    foreach (var id in enumerable)
+                    foreach (var id in guids.Distinct().OrderBy(x => x))
                     {
+                        context.Database.SqlQuery<Guid>(
+                            "SELECT Id FROM dbo.ItemInstance WITH (UPDLOCK,HOLDLOCK) WHERE Id=@id",
+                            new SqlParameter("@id",id)).ToList();
                         var entity = context.ItemInstance.FirstOrDefault(i => i.Id == id);
-                        if (entity != null && entity.Type != InventoryType.FamilyWareHouse)
-                        {
-                            context.ItemInstance.Remove(entity);
-                        }
+                        if (entity == null) continue;
+                        if (entity.Type == InventoryType.FamilyWareHouse || entity.Type == InventoryType.Bazaar ||
+                            !CharacterDAO.IsEconomySessionCurrent(context, entity.CharacterId, 0))
+                            return DeleteResult.Error;
+                        context.ItemInstance.Remove(entity);
                     }
-
                     context.SaveChanges();
+                    transaction.Commit();
+                    return DeleteResult.Deleted;
                 }
-                catch (Exception ex)
-                {
-                    Logger.LogUserEventError("DELETEGUIDLIST_EXCEPTION", "Saving Process", "Items were not deleted!", ex);
-                    foreach (var id in enumerable)
-                    {
-                        try
-                        {
-                            Delete(id);
-                        }
-                        catch (Exception exc)
-                        {
-                            // TODO: Work on: statement conflicted with the REFERENCE constraint
-                            // "FK_dbo.BazaarItem_dbo.ItemInstance_ItemInstanceId". The conflict
-                            // occurred in database "NosGm", table "dbo.BazaarItem", column 'ItemInstanceId'.
-                            Logger.LogUserEventError("ONSAVEDELETION_EXCEPTION", "Saving Process",
-                                $"FALLBACK FUNCTION FAILED! Detailed Item Information: Item ID = {id}", exc);
-                        }
-                    }
-                }
-                return DeleteResult.Deleted;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Atomic legacy item deletion rejected.",ex);
+                return DeleteResult.Error;
             }
         }
 
@@ -254,7 +249,9 @@ namespace NosGm.DAL.DAO
                     }
                     else
                     {
-                        if (entity.Type == InventoryType.FamilyWareHouse) return null;
+                        if (entity.Type == InventoryType.FamilyWareHouse || entity.Type == InventoryType.Bazaar ||
+                            !CharacterDAO.IsEconomySessionCurrent(context, entity.CharacterId, 0) ||
+                            !CharacterDAO.IsEconomySessionCurrent(context, dto.CharacterId, 0)) return null;
                         string actual = ItemInstanceMapper.CaptureVersion(entity);
                         if (!string.Equals(dto.PersistedVersion, actual, StringComparison.Ordinal) &&
                             (ItemInstanceMapper.HasBaseline(dto) || !string.Equals(ItemInstanceMapper.CaptureVersion(dto), ItemInstanceMapper.CaptureContentVersion(entity), StringComparison.Ordinal)))
@@ -352,6 +349,8 @@ namespace NosGm.DAL.DAO
                     if (ItemInstanceMapper.HasBaseline(dto)) return false;
                     continue;
                 }
+                if (!ownerId.HasValue && (!CharacterDAO.IsEconomySessionCurrent(context, row.CharacterId, 0) ||
+                    !CharacterDAO.IsEconomySessionCurrent(context, dto.CharacterId, 0))) return false;
                 string current = ItemInstanceMapper.CaptureVersion(row);
                 bool matches = string.Equals(dto.PersistedVersion, current, StringComparison.Ordinal);
                 bool unchanged = !ItemInstanceMapper.HasBaseline(dto) &&
