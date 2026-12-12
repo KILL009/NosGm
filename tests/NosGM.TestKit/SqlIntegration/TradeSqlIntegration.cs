@@ -58,6 +58,7 @@ internal static class TradeSqlIntegration
             else if (args[0] == "advanced") RunAdvanced(args[1]);
             else if (args[0] == "crash-before" || args[0] == "crash-after") CrashWorker(args[0]);
             else if (args[0] == "channel-a" || args[0] == "channel-b") ChannelWorker(args[0]);
+            else if (args[0] == "session-rollover") SessionRolloverWorker();
             else throw new InvalidOperationException("Unknown test mode.");
             return 0;
         }
@@ -914,6 +915,197 @@ END");
         Equal(235L,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance")),"warehouse total conserved");
     }
 
+
+    private static void SqlRowVersionAba()
+    {
+        string migration = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"EconomicConcurrency.sql"));
+        // Fresh production EF schema already has the columns. Re-applying the
+        // migration twice must be harmless and validate the column definitions.
+        Execute(migration);
+        Execute(migration);
+        var dao = new ItemInstanceDAO();
+        var stale = dao.LoadById(Id(1));
+        var original = stale.PersistedVersion;
+        Execute("UPDATE dbo.ItemInstance SET Amount=99 WHERE Id='"+Id(1).ToString("D")+"'");
+        Execute("UPDATE dbo.ItemInstance SET Amount=100 WHERE Id='"+Id(1).ToString("D")+"'");
+        var current = dao.LoadById(Id(1));
+        Check(current.PersistedVersion != original,"SQL rowversion changes despite identical content");
+        Equal(SaveResult.Error,dao.InsertOrUpdateFromListAsync(new[] {stale}).GetAwaiter().GetResult(),
+            "old identical-content snapshot rejected");
+        stale.Amount++;
+        Equal(SaveResult.Error,dao.InsertOrUpdateFromListAsync(new[] {stale}).GetAwaiter().GetResult(),
+            "ABA snapshot cannot mutate");
+        InitialState();
+        current.Amount++;
+        Equal(SaveResult.Updated,dao.InsertOrUpdateFromListAsync(new[] {current}).GetAwaiter().GetResult(),
+            "fresh SQL rowversion permits legitimate change");
+        Equal(101,Quantity(1),"fresh change durable");
+    }
+
+    private static void SessionRolloverWorker()
+    {
+        ReadIds();
+        var dao = new CharacterDAO();
+        var loaded = dao.LoadById(ids[0]);
+        var active = dao.BeginEconomySession(loaded.AccountId,ids[0]);
+        Check(active != null && active.EconomySessionEpoch > 0,"new independent channel acquires epoch");
+        File.WriteAllText(ChannelMarker("session-epoch"),active.EconomySessionEpoch.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private static void DistributedSessionFence(string token)
+    {
+        var dao = new CharacterDAO();
+        var items = new ItemInstanceDAO();
+        var old = dao.BeginEconomySession(dao.LoadById(ids[0]).AccountId,ids[0]);
+        Check(old != null && old.EconomySessionEpoch > 0,"first channel session");
+        var oldItem = items.LoadById(Id(1));
+        var staleTrade = First();
+        staleTrade.FirstSessionEpoch = old.EconomySessionEpoch;
+        foreach (var before in staleTrade.BeforeItems)
+            before.PersistedVersion = items.LoadById(before.Id).PersistedVersion;
+        var marker = ChannelMarker("session-epoch");
+        if (File.Exists(marker)) File.Delete(marker);
+        Process child = null;
+        try
+        {
+            child = Process.Start(new ProcessStartInfo(typeof(TradeSqlIntegration).Assembly.Location,
+                "session-rollover "+token) { UseShellExecute=false, WorkingDirectory=AppDomain.CurrentDomain.BaseDirectory });
+            Check(child != null && child.WaitForExit(60000),"independent channel rollover completes");
+            Equal(0,child.ExitCode,"rollover worker succeeds");
+            long newEpoch = long.Parse(File.ReadAllText(marker),System.Globalization.CultureInfo.InvariantCulture);
+            Check(newEpoch > old.EconomySessionEpoch,"new channel has larger durable generation");
+            old.Gold += 25;
+            oldItem.Amount++;
+            Equal(SaveResult.Error,dao.SaveEconomyAsync(old,new[] {oldItem},new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
+                "superseded channel cannot checkpoint");
+            Equal(SaveResult.Error,dao.InsertOrUpdateAsync(old).GetAwaiter().GetResult(),"superseded wallet save rejected");
+            Equal(TradeCommitResult.Conflict,Commit(staleTrade),"superseded trade rejected");
+            var untracked = dao.LoadById(ids[0]);
+            Equal(0L,untracked.EconomySessionEpoch,"generic load does not acquire session");
+            untracked.Gold += 25;
+            Equal(SaveResult.Error,dao.SaveEconomyAsync(untracked,new ItemInstanceDTO[0],new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
+                "zero epoch cannot bypass fence");
+            Execute(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"BazaarListingOperation.sql")));
+            var listing = Listing(51,1,100,10,1000,51);
+            listing.SellerSessionEpoch = old.EconomySessionEpoch;
+            listing.SourceBefore.PersistedVersion = items.LoadById(Id(1)).PersistedVersion;
+            Equal(BazaarListingResult.StateChanged,SerializedListing(listing),"superseded serialized bazaar request rejected");
+            InitialState();
+            // A test worker's exact committed epoch is read from its private
+            // marker, never by upgrading an arbitrary stale runtime DTO.
+            var active = dao.LoadById(ids[0]);
+            active.EconomySessionEpoch = newEpoch;
+            var fresh = items.LoadById(Id(1));
+            active.Gold += 25;
+            fresh.Amount++;
+            Equal(SaveResult.Updated,dao.SaveEconomyAsync(active,new[] {fresh},new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
+                "new channel can persist legitimate changes");
+            Wallet(0,1025,2000);
+            Equal(101,Quantity(1),"new channel change durable");
+        }
+        finally
+        {
+            if (child != null)
+            {
+                try { if (!child.HasExited) { child.Kill(); Check(child.WaitForExit(10000),"session worker cleanup"); } }
+                finally { child.Dispose(); }
+            }
+            if (File.Exists(marker)) File.Delete(marker);
+        }
+    }
+
+    private static void AtomicFamilyWarehouse()
+    {
+        long familyId;
+        using (var ctx = DataAccessHelper.CreateContext())
+        {
+            var family = new Family { Name="TestKitFamily", WarehouseSize=10,
+                MemberAuthorityType=FamilyAuthorityType.PUT, ManagerAuthorityType=FamilyAuthorityType.PUT };
+            ctx.Family.Add(family);
+            ctx.SaveChanges();
+            familyId = family.FamilyId;
+            ctx.FamilyCharacter.Add(new FamilyCharacter { FamilyId=familyId,CharacterId=ids[0],Authority=FamilyAuthority.Head });
+            ctx.FamilyCharacter.Add(new FamilyCharacter { FamilyId=familyId,CharacterId=ids[1],Authority=FamilyAuthority.Familydeputy });
+            ctx.FamilyCharacter.Add(new FamilyCharacter { FamilyId=familyId,CharacterId=ids[2],Authority=FamilyAuthority.Member });
+            ctx.SaveChanges();
+        }
+        var dao = new FamilyCharacterDAO();
+        var items = new ItemInstanceDAO();
+        var source = items.LoadById(Id(1));
+        var before = source.PersistedVersion;
+        Check(dao.DepositWarehouse(familyId,ids[3],0,Id(6),items.LoadById(Id(6)).PersistedVersion,5,0)==null,
+            "nonmember cannot deposit");
+        Check(dao.DepositWarehouse(familyId,ids[1],0,Id(1),before,5,0)==null,
+            "member cannot deposit another member's source");
+        Execute("CREATE TRIGGER dbo.TestKitFamilyFault ON dbo.ItemInstance AFTER INSERT,UPDATE AS BEGIN SET NOCOUNT ON; THROW 51004, 'TestKit family fault', 1; END");
+        try
+        {
+            Check(dao.DepositWarehouse(familyId,ids[0],0,Id(1),before,10,0)==null,"family SQL failure rejects deposit");
+            Equal(100,Quantity(1),"failed deposit keeps source");
+            Equal(0,Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.ItemInstance WHERE Type=11")),"failed deposit leaves no stash row");
+        }
+        finally { Execute("DROP TRIGGER dbo.TestKitFamilyFault"); }
+        var result = dao.DepositWarehouse(familyId,ids[0],0,Id(1),before,10,0);
+        Check(result != null && result.Count==2,"valid partial deposit");
+        Equal(90,Quantity(1),"source decremented");
+        var stash = result.Single(i=>i.Type==InventoryType.FamilyWareHouse);
+        Equal((short)10,stash.Amount,"stash amount");
+        Equal(ids[0],stash.CharacterId,"stash owner is head");
+        Check(stash.EquipmentSerialId!=source.EquipmentSerialId,"new split identity");
+        Check(dao.DepositWarehouse(familyId,ids[0],0,Id(1),before,10,1)==null,"stale deposit rejected");
+        Check(dao.DepositWarehouse(familyId,ids[0],0,Id(1),items.LoadById(Id(1)).PersistedVersion,10,0)==null,"occupied family slot rejected");
+        Check(!dao.TransferHeadAndWarehouse(familyId,ids[2],0,ids[1]),"member cannot transfer leadership");
+        Execute("CREATE TRIGGER dbo.TestKitFamilyHeadFault ON dbo.FamilyCharacter AFTER UPDATE AS BEGIN SET NOCOUNT ON; THROW 51005, 'TestKit family head fault', 1; END");
+        try
+        {
+            Check(!dao.TransferHeadAndWarehouse(familyId,ids[0],0,ids[1]),"role-write SQL failure rolls back ownership");
+            Equal(ids[0],items.LoadById(stash.Id).CharacterId,"failed transfer preserves stash owner");
+            Equal(FamilyAuthority.Head,dao.LoadByCharacterId(ids[0]).Authority,"failed transfer preserves head");
+        }
+        finally { Execute("DROP TRIGGER dbo.TestKitFamilyHeadFault"); }
+        Check(dao.TransferHeadAndWarehouse(familyId,ids[0],0,ids[1]),"atomic leadership transfer");
+        Equal(ids[1],items.LoadById(stash.Id).CharacterId,"new head owns durable warehouse");
+        Equal(FamilyAuthority.Head,dao.LoadByCharacterId(ids[1]).Authority,"new head role");
+        Equal(FamilyAuthority.Familydeputy,dao.LoadByCharacterId(ids[0]).Authority,"old head demoted");
+        Check(!dao.TransferHeadAndWarehouse(familyId,ids[0],0,ids[2]),"old head cannot replay");
+        Equal(235L,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance")),"family items conserved");
+    }
+
+    private static void CheckpointPerformance()
+    {
+        var dao = new CharacterDAO();
+        var items = new ItemInstanceDAO();
+        var owner = dao.LoadById(ids[0]);
+        var batch = items.LoadByCharacterId(ids[0]).ToList();
+        foreach (int size in new[] {3,40,100})
+        {
+            while (batch.Count<size)
+            {
+                var row = Row(100+batch.Count,0,(short)batch.Count,1);
+                Check(items.InsertOrUpdate(row,ids[0])!=null,"synthetic performance row saved");
+                batch.Add(row);
+            }
+            // Warm-up excluded from the timing sample.
+            Equal(SaveResult.Updated,dao.SaveEconomyAsync(owner,batch,new ItemInstanceDTO[0]).GetAwaiter().GetResult(),"checkpoint warm-up");
+            var times = new List<double>();
+            for (int run=0;run<8;run++)
+            {
+                owner.Gold++;
+                batch[0].Amount++;
+                var watch=Stopwatch.StartNew();
+                Equal(SaveResult.Updated,dao.SaveEconomyAsync(owner,batch,new ItemInstanceDTO[0]).GetAwaiter().GetResult(),"timed checkpoint");
+                watch.Stop();
+                times.Add(watch.Elapsed.TotalMilliseconds);
+            }
+            var ordered=times.OrderBy(x=>x).ToArray();
+            Console.WriteLine("[SQL performance] checkpoint rows={0} samples={1} p50_ms={2:F2} max_ms={3:F2}",
+                size,ordered.Length,(ordered[3]+ordered[4])/2,ordered[ordered.Length-1]);
+            Equal(size,items.LoadByCharacterId(ids[0]).Count(),"timed checkpoint exact inventory count");
+        }
+        Wallet(0,1024,2000);
+        // This is a small single-runner latency baseline, not a 250-player load test.
+    }
+
     private static void RunAdvanced(string token)
     {
         var failures = new List<string>();
@@ -931,7 +1123,11 @@ END");
             new KeyValuePair<string,Action>("compatibility serialized bazaar service", BazaarCompatibility),
             new KeyValuePair<string,Action>("compatibility independent channel processes", () => CrossProcessTrade(token)),
             new KeyValuePair<string,Action>("atomic wallet inventory checkpoint and rollback", AtomicCheckpointRegression),
-            new KeyValuePair<string,Action>("shared warehouse ownership and stale checkpoint", SharedWarehouseCheckpoint)
+            new KeyValuePair<string,Action>("shared warehouse ownership and stale checkpoint", SharedWarehouseCheckpoint),
+            new KeyValuePair<string,Action>("SQL rowversion ABA and migration idempotence", SqlRowVersionAba),
+            new KeyValuePair<string,Action>("distributed session generation across processes", () => DistributedSessionFence(token)),
+            new KeyValuePair<string,Action>("atomic family warehouse and leadership rollback", AtomicFamilyWarehouse),
+            new KeyValuePair<string,Action>("checkpoint performance synthetic baseline", CheckpointPerformance)
         };
         foreach (var scenario in cases)
         {
