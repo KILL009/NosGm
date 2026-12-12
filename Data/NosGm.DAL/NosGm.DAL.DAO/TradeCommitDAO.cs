@@ -36,95 +36,92 @@ namespace NosGm.DAL.DAO
 
                     using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
                     {
-                        var lockResult = AcquireOperationLock(context, request.OperationId);
-                        if (lockResult < 0)
+                        return TradeTransaction.Run(() =>
                         {
-                            transaction.Rollback();
-                            return TradeCommitResult.Error;
-                        }
-
-                        if (IsCompleted(context, request.OperationId))
-                        {
-                            transaction.Commit();
-                            return TradeCommitResult.AlreadyCommitted;
-                        }
-
-                        var firstCharacter = context.Character.FirstOrDefault(c => c.CharacterId == request.FirstCharacterId);
-                        var secondCharacter = context.Character.FirstOrDefault(c => c.CharacterId == request.SecondCharacterId);
-                        if (firstCharacter == null || secondCharacter == null)
-                        {
-                            transaction.Rollback();
-                            return TradeCommitResult.Conflict;
-                        }
-
-                        var beforeById = request.BeforeItems
-                            .Where(item => item != null && item.Id != Guid.Empty)
-                            .GroupBy(item => item.Id)
-                            .ToDictionary(group => group.Key, group => group.First());
-                        var afterById = request.AfterItems
-                            .Where(item => item != null && item.Id != Guid.Empty)
-                            .GroupBy(item => item.Id)
-                            .ToDictionary(group => group.Key, group => group.First());
-
-                        foreach (var before in beforeById.Values)
-                        {
-                            var entity = context.ItemInstance.FirstOrDefault(item => item.Id == before.Id);
-                            if (entity == null)
+                            var lockResult = AcquireOperationLock(context, request.OperationId);
+                            if (lockResult < 0)
                             {
-                                continue;
+                                return TradeCommitResult.Error;
                             }
 
-                            if (entity.ItemVNum != before.ItemVNum ||
-                                (entity.CharacterId != request.FirstCharacterId &&
-                                 entity.CharacterId != request.SecondCharacterId))
+                            if (IsCompleted(context, request.OperationId))
                             {
-                                transaction.Rollback();
-                                return TradeCommitResult.Conflict;
+                                return TradeCommitResult.AlreadyCommitted;
                             }
-                        }
 
-                        foreach (var removedId in beforeById.Keys.Except(afterById.Keys).ToList())
-                        {
-                            var entity = context.ItemInstance.FirstOrDefault(item => item.Id == removedId);
-                            if (entity != null)
+                            var firstCharacter = context.Character.FirstOrDefault(c => c.CharacterId == request.FirstCharacterId);
+                            var secondCharacter = context.Character.FirstOrDefault(c => c.CharacterId == request.SecondCharacterId);
+                            if (firstCharacter == null || secondCharacter == null)
                             {
-                                context.ItemInstance.Remove(entity);
-                            }
-                        }
-
-                        foreach (var after in afterById.Values)
-                        {
-                            var entity = context.ItemInstance.FirstOrDefault(item => item.Id == after.Id);
-                            if (entity == null)
-                            {
-                                entity = new EfItemInstance();
-                                context.ItemInstance.Add(entity);
-                            }
-                            else if (!beforeById.ContainsKey(after.Id) &&
-                                     entity.CharacterId != request.FirstCharacterId &&
-                                     entity.CharacterId != request.SecondCharacterId)
-                            {
-                                transaction.Rollback();
                                 return TradeCommitResult.Conflict;
                             }
 
-                            ItemInstanceMapper.ToItemInstance(after, entity);
-                            if (!entity.EquipmentSerialId.HasValue || entity.EquipmentSerialId == Guid.Empty)
+                            var beforeById = request.BeforeItems
+                                .Where(item => item != null && item.Id != Guid.Empty)
+                                .GroupBy(item => item.Id)
+                                .ToDictionary(group => group.Key, group => group.First());
+                            var afterById = request.AfterItems
+                                .Where(item => item != null && item.Id != Guid.Empty)
+                                .GroupBy(item => item.Id)
+                                .ToDictionary(group => group.Key, group => group.First());
+
+                            foreach (var before in beforeById.Values)
                             {
-                                entity.EquipmentSerialId = Guid.NewGuid();
-                                after.EquipmentSerialId = entity.EquipmentSerialId.Value;
+                                var entity = context.ItemInstance.FirstOrDefault(item => item.Id == before.Id);
+                                if (entity == null)
+                                {
+                                    continue;
+                                }
+
+                                if (entity.ItemVNum != before.ItemVNum ||
+                                    (entity.CharacterId != request.FirstCharacterId &&
+                                     entity.CharacterId != request.SecondCharacterId))
+                                {
+                                    return TradeCommitResult.Conflict;
+                                }
                             }
-                        }
 
-                        firstCharacter.Gold = request.FirstGoldAfter;
-                        firstCharacter.GoldBank = request.FirstGoldBankAfter;
-                        secondCharacter.Gold = request.SecondGoldAfter;
-                        secondCharacter.GoldBank = request.SecondGoldBankAfter;
+                            foreach (var removedId in beforeById.Keys.Except(afterById.Keys).ToList())
+                            {
+                                var entity = context.ItemInstance.FirstOrDefault(item => item.Id == removedId);
+                                if (entity != null)
+                                {
+                                    context.ItemInstance.Remove(entity);
+                                }
+                            }
 
-                        context.SaveChanges();
-                        InsertOperation(context, request);
-                        transaction.Commit();
-                        return TradeCommitResult.Success;
+                            foreach (var after in afterById.Values)
+                            {
+                                var entity = context.ItemInstance.FirstOrDefault(item => item.Id == after.Id);
+                                if (entity == null)
+                                {
+                                    entity = new EfItemInstance();
+                                    context.ItemInstance.Add(entity);
+                                }
+                                else if (!beforeById.ContainsKey(after.Id) &&
+                                         entity.CharacterId != request.FirstCharacterId &&
+                                         entity.CharacterId != request.SecondCharacterId)
+                                {
+                                    return TradeCommitResult.Conflict;
+                                }
+
+                                ItemInstanceMapper.ToItemInstance(after, entity);
+                                if (!entity.EquipmentSerialId.HasValue || entity.EquipmentSerialId == Guid.Empty)
+                                {
+                                    entity.EquipmentSerialId = Guid.NewGuid();
+                                    after.EquipmentSerialId = entity.EquipmentSerialId.Value;
+                                }
+                            }
+
+                            firstCharacter.Gold = request.FirstGoldAfter;
+                            firstCharacter.GoldBank = request.FirstGoldBankAfter;
+                            secondCharacter.Gold = request.SecondGoldAfter;
+                            secondCharacter.GoldBank = request.SecondGoldBankAfter;
+
+                            context.SaveChanges();
+                            InsertOperation(context, request);
+                            return TradeCommitResult.Success;
+                        }, transaction.Commit, transaction.Rollback);
                     }
                 }
             }

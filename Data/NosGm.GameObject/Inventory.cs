@@ -365,24 +365,21 @@ namespace NosGm.GameObject
                 return null;
             }
 
-            itemInstance.Slot = slot;
-            itemInstance.Type = type;
-            itemInstance.CharacterId = Owner.CharacterId;
-
-            if (ContainsKey(itemInstance.Id))
+            // Use the same monitor as packet handlers and trade commits.
+            // A rejected duplicate must not mutate an existing live instance.
+            lock (this)
             {
-                return null;
-            }
+                if (ContainsKey(itemInstance.Id) ||
+                    Any(item => item.Slot == slot && item.Type == type))
+                {
+                    return null;
+                }
 
-            if (Any(item =>
-                item.Slot == slot &&
-                item.Type == type))
-            {
-                return null;
+                itemInstance.Slot = slot;
+                itemInstance.Type = type;
+                itemInstance.CharacterId = Owner.CharacterId;
+                this[itemInstance.Id] = itemInstance;
             }
-
-            // Primero se añade al inventario real.
-            this[itemInstance.Id] = itemInstance;
 
             // Raid debe enviarse siempre como lista completa.
             if (type == InventoryType.Raid)

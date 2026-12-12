@@ -203,6 +203,32 @@ races, global handler registry and other executable BCard effects remain
 integration gaps. The trigger gate rejects only the last trigger ID;
 this is not a general replay cache or a claim of exactly-once delivery.
 
+## Phase 6: Inventory and persistence, initial regression slice
+
+TestKit links the real transaction outcome enum and the completion helper
+used by TradeCommitDAO, checking all five results plus write/commit exception
+propagation. The DAO retains its serializable transaction, application lock,
+schema and ownership checks, operation ledger and disposal behavior.
+
+The Windows build runs `scripts/verify-inventory-persistence-runtime.ps1`
+against compiled game objects and mappers: duplicate UUID/slot rejection,
+split/partial merge/full move, 64 competing inserts into one slot, real
+trade planning with overflow stacks and gold/bank conservation, invalid
+offers and full-inventory rejection without mutating live state, and
+item/character DTO-to-EF-to-DTO round trips. The trade planner takes
+characters and the configured gold limit instead of sessions; the live
+caller still supplies the original values. Direct insertion now holds the
+inventory monitor across the duplicate checks and insertion, and does not
+mutate an existing item on a rejected insert. Packet notification stays
+outside that newly introduced critical section.
+
+No SQL server is contacted. The rollback tests cover rejected in-memory
+plans and transaction completion decisions, not database durability or
+actual SQL rollback, cross-process idempotency, crash recovery, or the
+entire network exchange/character save pipeline. Direct concurrent
+insertion is covered; general multi-operation inventory races remain
+separate work. Only selected persisted fields are checked.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
