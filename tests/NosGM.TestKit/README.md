@@ -259,6 +259,43 @@ instructions, or 250-player performance. Restart is controlled, not a
 forced crash. CI must actually run the suite; static review is not proof
 of a successful SQL transaction test.
 
+## Phase 6C: overlapping trades, character saves and abrupt client death
+
+The Windows SQL harness first completes all Phase 6B checks, including the
+controlled LocalDB restart, then runs five independent Phase 6C scenarios.
+Each creates a fresh production EF schema and synthetic fixture in the
+same validated, randomly named private LocalDB database. Failures are
+collected across scenarios and make the job fail; they are not skipped
+or converted into successes.
+
+- Two distinct OperationIds attempt to split the same 100-unit stack
+  into different recipients (60 and 70 units). Only one may commit.
+  A stale retry must return Conflict; exact wallets, items and ledger
+  cardinality are checked.
+- Actual CharacterDAO.LoadById and InsertOrUpdateAsync are exercised
+  with a fresh-save control, a concurrent trade/save race and a
+  deterministic stale save after a trade. Accepted HP changes must not
+  overwrite committed gold or bank balances; a rejected save must not
+  partially update HP.
+- Before commit, a test-only SQL trigger holds a transaction-owned
+  application lock after item/wallet writes and ledger insertion. A
+  separate connection observes the gate and the parent terminates only
+  its own child process. The original state must recover and a retry
+  must commit exactly once.
+- After commit, the parent terminates its child after a local checkpoint
+  but before the child returns. A retry must preserve the ledger,
+  balances, items and generated serial.
+
+These are strict regression tests, not fixes to the production DAO.
+The current DAO does not compare all before-state fields and stale
+character writes may overwrite balances; the corresponding checks may
+intentionally expose real failures. A green run is required before
+merging. A generic save Error with no mutation is treated as a rejected
+save, not evidence of an explicit optimistic concurrency protocol.
+Process termination is abrupt client death, not a SQL engine crash,
+power loss or full server/network recovery. No production settings,
+migrations, packages, real data or security guards are modified.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
