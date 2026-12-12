@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
-    [switch]$InventoryOnly
+    [switch]$InventoryOnly,
+    [ValidateSet('All', 'Tools', 'Bridges', 'Runtime')]
+    [string]$BuildPhase = 'All'
 )
 
 $ErrorActionPreference = "Stop"
@@ -40,10 +42,18 @@ function Invoke-DotNet {
         [string[]]$Arguments
     )
 
-    Write-Host ("[dotnet] " + ($Arguments -join " ")) -ForegroundColor Cyan
-    & $script:dotnetHost @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "dotnet failed with exit code $LASTEXITCODE."
+    $command = $Arguments -join " "
+    Write-Host ("[dotnet] " + $command) -ForegroundColor Cyan
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        & $script:dotnetHost @Arguments
+        if ($LASTEXITCODE -ne 0) {
+            throw "dotnet failed with exit code $LASTEXITCODE while executing: $command"
+        }
+    }
+    finally {
+        $timer.Stop()
+        Write-Host ("[TIMING] {0:N1}s {1}" -f $timer.Elapsed.TotalSeconds, $command)
     }
 }
 
@@ -189,15 +199,19 @@ Stop-DotNetBuildServers
 
 Push-Location $repositoryRoot
 $previousUseSharedCompilation = $env:UseSharedCompilation
+$previousDisableNodeReuse = $env:MSBUILDDISABLENODEREUSE
 try {
     $env:UseSharedCompilation = "false"
+    $env:MSBUILDDISABLENODEREUSE = "1"
+    Write-Host "[PHASE] $BuildPhase" -ForegroundColor Cyan
 
-    Invoke-DotNet -Arguments @("build", "Web\NosGM.Web.sln", "-c", "Release", "--nologo")
+    if ($BuildPhase -eq 'All' -or $BuildPhase -eq 'Tools') {
+        Invoke-DotNet -Arguments @("build", "Web\NosGM.Web.sln", "-c", "Release", "--disable-build-servers", "--nologo")
 
-    $toolProjects = Get-ChildItem -LiteralPath (Join-Path $repositoryRoot "Tools") -Filter *.csproj -File -Recurse |
-        Sort-Object FullName
-    foreach ($toolProject in $toolProjects) {
-        Invoke-DotNet -Arguments @("build", $toolProject.FullName, "-c", "Release", "--nologo")
+        $toolProjects = Get-ChildItem -LiteralPath (Join-Path $repositoryRoot "Tools") -Filter *.csproj -File -Recurse |
+            Sort-Object FullName
+        foreach ($toolProject in $toolProjects) {
+            Invoke-DotNet -Arguments @("build", $toolProject.FullName, "-c", "Release", "--disable-build-servers", "--nologo")
     }
 
     Invoke-DotNet -Arguments @(
@@ -206,46 +220,58 @@ try {
         "Tools\NosGM.LoadTest\NosGM.LoadTest.csproj",
         "-c",
         "Release",
+        "--no-build",
         "--",
         "--self-test")
-
-    foreach ($bridgeProject in $bridgeProjects) {
-        Invoke-DotNet -Arguments @("build", $bridgeProject, "-c", "Release", "-f", "net481", "--nologo", "-m:1", "-nodeReuse:false")
-        Invoke-DotNet -Arguments @("build", $bridgeProject, "-c", "Release", "-f", "net10.0", "--nologo", "-m:1", "-nodeReuse:false")
     }
 
-    Invoke-DotNet -Arguments @(
-        "run",
-        "--project",
-        "tests\NosGm.Cluster.Contracts.SelfTest\NosGm.Cluster.Contracts.SelfTest.csproj",
-        "-c",
-        "Release")
-
-    Invoke-DotNet -Arguments @(
-        "build",
-        "Data\NosGm.Program\NosGm.Authentication.Server\NosGm.Authentication.Server.csproj",
-        "-c",
-        "Release",
-        "--nologo")
-
-    Invoke-DotNet -Arguments @(
-        "run",
-        "--project",
-        "tests\NosGm.Authentication.Runtime.SelfTest\NosGm.Authentication.Runtime.SelfTest.csproj",
-        "-c",
-        "Release")
-
-    if ($env:OS -eq "Windows_NT") {
-        Invoke-DotNet -Arguments @("build", "Launcher\NosGM.Launcher.sln", "-c", "Release", "--nologo")
+    if ($BuildPhase -eq 'All' -or $BuildPhase -eq 'Bridges') {
+        foreach ($bridgeProject in $bridgeProjects) {
+            # Restore the complete dual-target graph once per project, not once
+            # per target. Keep NuGet audit and all configured sources enabled.
+            Invoke-DotNet -Arguments @("restore", $bridgeProject, "--disable-build-servers", "--verbosity", "normal")
+            foreach ($framework in @("net481", "net10.0")) {
+                Invoke-DotNet -Arguments @("build", $bridgeProject, "-c", "Release", "-f", $framework,
+                    "--no-restore", "--disable-build-servers", "--nologo", "-m:1", "-nodeReuse:false", "--verbosity", "normal")
+            }
+        }
     }
-    else {
-        Write-Host "[SKIP] Launcher build requires Windows and its NativeAOT x86 toolchain." -ForegroundColor Yellow
+
+    if ($BuildPhase -eq 'All' -or $BuildPhase -eq 'Runtime') {
+        Invoke-DotNet -Arguments @(
+            "run",
+            "--project",
+            "tests\NosGm.Cluster.Contracts.SelfTest\NosGm.Cluster.Contracts.SelfTest.csproj",
+            "-c",
+            "Release")
+
+        Invoke-DotNet -Arguments @(
+            "build",
+            "Data\NosGm.Program\NosGm.Authentication.Server\NosGm.Authentication.Server.csproj",
+            "-c",
+            "Release",
+            "--nologo")
+
+        Invoke-DotNet -Arguments @(
+            "run",
+            "--project",
+            "tests\NosGm.Authentication.Runtime.SelfTest\NosGm.Authentication.Runtime.SelfTest.csproj",
+            "-c",
+            "Release")
+
+        if ($env:OS -eq "Windows_NT") {
+            Invoke-DotNet -Arguments @("build", "Launcher\NosGM.Launcher.sln", "-c", "Release", "--nologo")
+        }
+        else {
+            Write-Host "[SKIP] Launcher build requires Windows and its NativeAOT x86 toolchain." -ForegroundColor Yellow
+        }
     }
 }
 finally {
+    $env:MSBUILDDISABLENODEREUSE = $previousDisableNodeReuse
     $env:UseSharedCompilation = $previousUseSharedCompilation
     Pop-Location
     Stop-DotNetBuildServers
 }
 
-Write-Host "NosGM .NET 10 foundation and waves 1-2B contract bridge build passed." -ForegroundColor Green
+Write-Host "NosGM .NET 10 foundation phase $BuildPhase passed." -ForegroundColor Green

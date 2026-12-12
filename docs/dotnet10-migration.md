@@ -159,7 +159,16 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 ```
 
 Use `-InventoryOnly` to validate SDK discovery and project targets without
-building.
+building. The default build still executes all phases in order. CI runs
+`-BuildPhase Tools`, `-BuildPhase Bridges`, and `-BuildPhase Runtime` as
+separate bounded steps in the same checkout. Each phase retains inventory
+and contract guards. The bridge phase restores each dual-target project
+once and builds both frameworks with no implicit restore, with persistent
+build servers and MSBuild node reuse disabled. Command timings and normal
+bridge build verbosity identify the last active operation if a runner
+stalls. The final certificate and mTLS acceptance tests remain mandatory.
+The longer job budget accommodates all phases; individual step timeouts
+still fail the workflow instead of treating an incomplete build as green.
 
 ## Acceptance order for every server wave
 
