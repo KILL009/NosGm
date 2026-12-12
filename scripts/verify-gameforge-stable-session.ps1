@@ -9,7 +9,8 @@ param(
     [string]$CommunicationInterfacePath = "Data/NosGm.Master.Library/Interface/ICommunicationService.cs",
     [string]$CommunicationServicePath = "Data/NosGm.Program/NosGm.Master.Server/CommunicationService.cs",
     [string]$CommunicationClientPath = "Data/NosGm.Master.Library/Client/CommunicationServiceClient.cs",
-    [string]$ScsCommunicationAdapterPath = "Data/NosGm.Master.Library/Client/ScsClusterCommunicationTransport.cs"
+    [string]$ScsCommunicationAdapterPath = "Data/NosGm.Master.Library/Client/ScsClusterCommunicationTransport.cs",
+    [string]$WorldFormatterPath = "Data/NosGm.Program/NosGm.Master.Server/WorldChannelList.cs"
 )
 
 $ErrorActionPreference = "Stop"
@@ -52,6 +53,7 @@ $authInterface = Read-RequiredText $AuthInterfacePath
 $authService = Read-RequiredText $AuthServicePath
 $communicationInterface = Read-RequiredText $CommunicationInterfacePath
 $communicationService = Read-RequiredText $CommunicationServicePath
+$worldFormatter = Read-RequiredText $WorldFormatterPath
 $communicationClient = Read-RequiredText $CommunicationClientPath
 $scsCommunicationAdapter = Read-RequiredText $ScsCommunicationAdapterPath
 
@@ -77,7 +79,9 @@ Assert-Regex $communicationService 'RegisterAccountLogin\s*\(long accountId, int
 Assert-Regex $communicationService 'DisconnectAccount\s*\(\s*long accountId,\s*int sessionId = 0,\s*bool preserveSessionRegistration = false\s*\).*?preserveSessionRegistration && sessionId > 0.*?AccountId\.Equals\(accountId\).*?SessionId\.Equals\(sessionId\).*?CharacterId = 0;.*?ConnectedWorld = null;.*?LastPulse = DateTime\.Now;.*?return;' "World disconnect does not preserve and detach only the exact Gameforge account/session tuple."
 Assert-Contains $communicationClient "_communicationTransport.DisconnectAccountAsync(" "The communication client drops the Gameforge preservation flag before transport dispatch."
 Assert-Regex $scsCommunicationAdapter '_serviceProxy\(\)\.DisconnectAccount\(\s*accountId,\s*sessionId,\s*preserveSessionRegistration\s*\)' "The selected SCS transport drops the Gameforge preservation flag."
-Assert-Contains $communicationService "private const int NsTeSTPadding = 56;" "The fixed NsTeST padding changed."
+Assert-Contains $communicationService 'WorldChannelList.Build(' 'Master must use the shared World list formatter.'
+Assert-Contains $worldFormatter 'private const int NsTeSTPadding = 56;' 'The fixed NsTeST padding changed.'
+Assert-Contains $worldFormatter 'Enumerable.Repeat("-99 0 ", NsTeSTPadding)' 'The fixed NsTeST padding must be emitted by the production formatter.'
 Assert-Contains $communicationClient 'return $"{header}  {region} {account} 2 {remainder}";' "Login does not add the required modern NsTeST header and single mode field."
 Assert-Regex $communicationClient 'NormalizeNsTeSTPacketLayout.*?return \$"\{header\}\s\s\{region\} \{account\} 2 \{remainder\}";' "The NsTeST normalizer can no longer prove the modern packet layout."
 if ($communicationClient.IndexOf(
