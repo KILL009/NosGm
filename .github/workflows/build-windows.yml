@@ -531,7 +531,36 @@ jobs:
         env:
           PROFILE_EXPERIMENT: ${{ matrix.variable }}
         run: |
-          ./scripts/verify-trade-sql-integration.ps1 -ForcePrivateVhdx -StartupOnly -ProfileExperiment $env:PROFILE_EXPERIMENT
+          $ErrorActionPreference = "Stop"
+          $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+          if (-not (Test-Path -LiteralPath $powershell -PathType Leaf)) { throw "Windows PowerShell 5.1 is required." }
+          $script = (Resolve-Path ./scripts/verify-trade-sql-integration.ps1).Path
+          $output = Join-Path $PWD "artifacts/profile-experiment"
+          New-Item -ItemType Directory -Force -Path $output | Out-Null
+          $modes = @("baseline")
+          if ($env:PROFILE_EXPERIMENT -ne "baseline") { $modes += $env:PROFILE_EXPERIMENT }
+          $failed = @()
+          foreach ($mode in $modes) {
+              $log = Join-Path $output ($mode + ".log")
+              $savedPreference = $ErrorActionPreference
+              try {
+                  $ErrorActionPreference = "Continue"
+                  & $powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -ForcePrivateVhdx -StartupOnly -ProfileExperiment $mode 2>&1 | Tee-Object -FilePath $log | ForEach-Object { Write-Host $_ }
+                  $childExit = $LASTEXITCODE
+              } finally { $ErrorActionPreference = $savedPreference }
+              if (Test-Path -LiteralPath "artifacts/localdb-startup.log") {
+                  Copy-Item -LiteralPath "artifacts/localdb-startup.log" -Destination (Join-Path $output ($mode + "-startup.log"))
+              }
+              $lines = Get-Content -LiteralPath $log
+              $released = ($lines -match '\[PASS\] Private storage released') -and ($lines -match '\[PASS\] Original process profile and temporary environment restored')
+              if (-not $released) {
+                  throw "Experiment $mode did not prove safe cleanup; no further invocation on this runner."
+              }
+              $ready = $lines -match ([regex]::Escape("[PASS] Private VHDX startup-only lifecycle: $mode, readiness and removal."))
+              Write-Host "[Profile comparison] mode=$mode exit=$childExit readiness=$([bool]$ready) cleanup=$([bool]$released)"
+              if ($childExit -ne 0 -or -not $ready) { $failed += $mode }
+          }
+          if ($failed.Count -ne 0) { throw "Failed startup experiments: $($failed -join ', ')" }
       - name: Upload startup experiment diagnostics
         if: always()
         uses: actions/upload-artifact@v7
