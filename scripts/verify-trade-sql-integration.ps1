@@ -59,6 +59,7 @@ $privateSqlDirectory = $null
 $privatePipe = $null
 $privateEnginePid = 0
 $privateEndpointValidated = $false
+$privateReadinessStage = "not-started"
 $local = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
 if ($null -ne $local) {
     $localdb = $local.Source
@@ -769,14 +770,17 @@ function Test-SqlReady {
     $script:privateSqlDirectory = $null
     $script:privatePipe = $null
     $script:privateEnginePid = 0
+    $script:privateReadinessStage = "pipe-resolution"
     if ($privateProfileActive) {
         $endpoint = Get-PrivatePipeEndpoint
         $script:privatePipe = $endpoint.Pipe
         $script:privateEnginePid = $endpoint.ProcessId
     }
+    $script:privateReadinessStage = "client-connect"
     $client = [System.Data.SqlClient.SqlConnection]::new((New-PrivateConnectionString "master" 5))
     try {
         $client.Open()
+        $script:privateReadinessStage = "sql-identity-and-file-placement"
         $command = $client.CreateCommand()
         try {
             $command.CommandTimeout = 5
@@ -797,7 +801,7 @@ function Test-SqlReady {
             $allowedDirectories = @($allowedDirectories | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd([char]92) })
             foreach ($file in $paths) {
                 $directory = [IO.Path]::GetFullPath((Split-Path -Parent $file)).TrimEnd([char]92)
-                if ($allowedDirectories -notcontains $directory) { throw "SQL system file escaped the private instance directory." }
+                if ($allowedDirectories -notcontains $directory) { $script:identityMismatch = $true; throw "SQL system file escaped the private instance directory." }
                 Assert-CompatibleStorage (Split-Path -Parent $file)
             }
             $command.CommandText = "SELECT physical_name FROM sys.master_files WHERE database_id=1 AND file_id=1"
@@ -833,6 +837,7 @@ function Test-SqlReady {
                 }
             } finally { $reader.Dispose() }
             $script:privateEndpointValidated = $true
+            $script:privateReadinessStage = "validated"
             Write-Host "[PASS] Private SQL system files and default data/log storage validated"
             if ($privateProfileActive) { Write-Host "[PASS] Private named pipe SQL identity and physical file placement validated" }
 
@@ -879,6 +884,8 @@ function Start-PrivateInstance([bool]$AllowCreate) {
                     return
                 } catch {
                     Write-Warning "Private SQL readiness probe ${probe}/3 failed: $($_.Exception.Message)"
+                    Write-Host "[LocalDB readiness failure] stage=$privateReadinessStage probe=$probe"
+                    Add-Content -LiteralPath $diagnostics -Value "[LocalDB readiness failure] stage=$privateReadinessStage probe=$probe"
                     if ($identityMismatch -or $probe -eq 3) { throw }
                     Start-Sleep -Seconds (2 * $probe)
                 }
