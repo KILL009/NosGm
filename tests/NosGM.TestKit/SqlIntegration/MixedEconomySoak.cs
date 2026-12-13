@@ -1,0 +1,364 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Data.Common;
+using System.Data.Entity.Infrastructure.Interception;
+using System.Data.SqlClient;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Newtonsoft.Json;
+using NosGm.DAL.DAO;
+using NosGm.Data;
+using NosGm.Data.Enums;
+using NosGm.Domain;
+
+internal static partial class TradeSqlIntegration
+{
+    private sealed class SoakPlayer
+    {
+        public CharacterDTO Wallet;
+        public List<ItemInstanceDTO> Items;
+        public long Gold, Bank, Quantity, Revision;
+        public ItemInstanceDTO Stack { get { return Items.Single(x=>x.Type==InventoryType.Main && x.Slot==0); } }
+        public void Replace(ItemInstanceDTO item)
+        {
+            int index=Items.FindIndex(x=>x.Id==item.Id);
+            Check(index>=0,"soak existing item identity");
+            Items[index]=item;
+        }
+    }
+
+    private sealed class SoakMetrics
+    {
+        public readonly List<double> Dispatch=new List<double>();
+        public readonly List<double> Admission=new List<double>();
+        public readonly List<double> Transaction=new List<double>();
+        public readonly List<double> Service=new List<double>();
+        public readonly List<double> Due=new List<double>();
+        public readonly List<double> Submit=new List<double>();
+        public readonly List<double> Trade=new List<double>();
+        public readonly List<double> Listing=new List<double>();
+        public readonly List<double> Purchase=new List<double>();
+        public readonly List<double> Recollect=new List<double>();
+        public int Checkpoints, Attempts;
+    }
+
+    private sealed class PrivateConnectionCounter : DbConnectionInterceptor
+    {
+        private long opened;
+        private readonly ConcurrentDictionary<Guid,byte> connectionIds=new ConcurrentDictionary<Guid,byte>();
+        public long OpenedCount { get { return Interlocked.Read(ref opened); } }
+        public int DistinctIds { get { return connectionIds.Count; } }
+        public override void Opened(DbConnection connection,DbConnectionInterceptionContext context)
+        {
+            var sql=connection as SqlConnection;
+            if(sql==null || context.Exception!=null) return;
+            Interlocked.Increment(ref opened);
+            if(sql.ClientConnectionId!=Guid.Empty) connectionIds.TryAdd(sql.ClientConnectionId,0);
+        }
+    }
+
+    private static ItemInstanceDTO CopySoakItem(ItemInstanceDTO item)
+    {
+        return JsonConvert.DeserializeObject<ItemInstanceDTO>(JsonConvert.SerializeObject(item));
+    }
+
+    private static async Task SoakCheckpoint(SoakPlayer player,SoakMetrics metrics,Stopwatch clock,long due)
+    {
+        metrics.Dispatch.Add(Math.Max(0,clock.Elapsed.TotalMilliseconds-due));
+        // Explicit synthetic faucets: the independently computed conservation
+        // ledger accounts for every minted unit and all bazaar taxes.
+        player.Wallet.Gold+=1000;
+        player.Stack.Amount++;
+        var timing=new CharacterDAO.CheckpointTiming();
+        var watch=Stopwatch.StartNew();
+        Equal(SaveResult.Updated,await new CharacterDAO().SaveEconomyAsync(player.Wallet,player.Items,
+            new ItemInstanceDTO[0],timing).ConfigureAwait(false),"soak checkpoint");
+        metrics.Submit.Add(watch.Elapsed.TotalMilliseconds);
+        metrics.Due.Add(Math.Max(0,clock.Elapsed.TotalMilliseconds-due));
+        metrics.Admission.Add(timing.AdmissionWaitMs);
+        metrics.Transaction.Add(timing.TransactionAttemptsMs);
+        metrics.Service.Add(timing.ServiceMs);
+        metrics.Attempts+=timing.Attempts;
+        metrics.Checkpoints++;
+        player.Gold+=1000; player.Quantity++; player.Revision++;
+        Equal(player.Revision,player.Wallet.PersistedWalletRevision.Value,"checkpoint revision");
+    }
+
+    private static void SoakTrade(SoakPlayer left,SoakPlayer right,SoakMetrics metrics)
+    {
+        var a=left.Stack; var b=right.Stack;
+        var aa=CopySoakItem(a); var bb=CopySoakItem(b);
+        aa.Amount--; bb.Amount++;
+        var plan=new TradeCommitDTO {
+            OperationId=Guid.NewGuid(),FirstCharacterId=left.Wallet.CharacterId,SecondCharacterId=right.Wallet.CharacterId,
+            FirstSessionEpoch=left.Wallet.EconomySessionEpoch,SecondSessionEpoch=right.Wallet.EconomySessionEpoch,
+            FirstWalletRevisionBefore=left.Wallet.PersistedWalletRevision,SecondWalletRevisionBefore=right.Wallet.PersistedWalletRevision,
+            FirstGoldBefore=left.Wallet.Gold,SecondGoldBefore=right.Wallet.Gold,
+            FirstGoldAfter=left.Wallet.Gold-5,SecondGoldAfter=right.Wallet.Gold+5,
+            FirstGoldBankBefore=left.Wallet.GoldBank,SecondGoldBankBefore=right.Wallet.GoldBank,
+            FirstGoldBankAfter=left.Wallet.GoldBank,SecondGoldBankAfter=right.Wallet.GoldBank
+        };
+        plan.BeforeItems.AddRange(new[] {a,b}); plan.AfterItems.AddRange(new[] {aa,bb});
+        var watch=Stopwatch.StartNew();
+        Equal(TradeCommitResult.Success,new TradeCommitDAO().Commit(plan),"soak trade commit");
+        metrics.Trade.Add(watch.Elapsed.TotalMilliseconds);
+        left.Replace(aa); right.Replace(bb);
+        left.Wallet.MarkWalletPersisted(plan.FirstGoldAfter,plan.FirstGoldBankAfter);
+        right.Wallet.MarkWalletPersisted(plan.SecondGoldAfter,plan.SecondGoldBankAfter);
+        left.Wallet.Gold=plan.FirstGoldAfter; right.Wallet.Gold=plan.SecondGoldAfter;
+        left.Wallet.PersistedWalletRevision=plan.FirstWalletRevisionAfter;
+        right.Wallet.PersistedWalletRevision=plan.SecondWalletRevisionAfter;
+        left.Gold-=5; right.Gold+=5; left.Quantity--; right.Quantity++;
+        left.Revision++; right.Revision++;
+    }
+
+    private static void SoakBazaar(SoakPlayer seller,SoakPlayer buyer,SoakMetrics metrics)
+    {
+        var source=seller.Stack;
+        var remaining=CopySoakItem(source); remaining.Amount--;
+        var listed=CopySoakItem(source);
+        listed.Id=Guid.NewGuid(); listed.EquipmentSerialId=Guid.NewGuid(); listed.PersistedVersion=null;
+        listed.Amount=1; listed.Type=InventoryType.Bazaar;
+        var list=new BazaarListingDTO {
+            OperationId=Guid.NewGuid(),SellerAccountId=seller.Wallet.AccountId,SellerCharacterId=seller.Wallet.CharacterId,
+            SellerSessionEpoch=seller.Wallet.EconomySessionEpoch,SellerWalletRevisionBefore=seller.Wallet.PersistedWalletRevision,
+            GoldBefore=seller.Wallet.Gold,GoldAfter=seller.Wallet.Gold,MaximumGold=1000000000,
+            SourceBefore=source,SourceAfter=remaining,BazaarItemAfter=listed,
+            Listing=new BazaarItemDTO {Price=100,Amount=1,Duration=24,ItemInstanceId=listed.Id,
+                SellerId=seller.Wallet.CharacterId,RegistrationIP="127.0.0.1",CurrentIp="127.0.0.1"}
+        };
+        var watch=Stopwatch.StartNew();
+        Equal(BazaarListingResult.Success,new BazaarListingLiveStateDAO().Commit(list),"soak bazaar listing");
+        metrics.Listing.Add(watch.Elapsed.TotalMilliseconds);
+        Equal(500L,list.Tax,"known standard listing tax");
+        seller.Replace(list.SourceAfter);
+        seller.Wallet.Gold=list.GoldAfter;
+        seller.Wallet.MarkWalletPersisted(list.GoldAfter,seller.Wallet.GoldBank);
+        seller.Wallet.PersistedWalletRevision=list.SellerWalletRevisionAfter;
+        seller.Gold-=500; seller.Quantity--; seller.Revision++;
+
+        var before=buyer.Stack; var after=CopySoakItem(before); after.Amount++;
+        var purchase=new BazaarPurchaseDTO {
+            OperationId=Guid.NewGuid(),BazaarItemId=list.Listing.BazaarItemId,
+            BuyerAccountId=buyer.Wallet.AccountId,BuyerCharacterId=buyer.Wallet.CharacterId,
+            BuyerSessionEpoch=buyer.Wallet.EconomySessionEpoch,BuyerWalletRevisionBefore=buyer.Wallet.PersistedWalletRevision,
+            SellerCharacterId=seller.Wallet.CharacterId,BazaarItemInstanceId=listed.Id,
+            ItemVNum=listed.ItemVNum,Amount=1,UnitPrice=100,BazaarAmountBefore=1,BazaarAmountAfter=0,
+            BuyerGoldBefore=buyer.Wallet.Gold,BuyerGoldAfter=buyer.Wallet.Gold-100,
+            BuyerGoldBankBefore=buyer.Wallet.GoldBank,BuyerGoldBankAfter=buyer.Wallet.GoldBank
+        };
+        purchase.BuyerItemsBefore.Add(before); purchase.BuyerItemsAfter.Add(after);
+        watch.Restart();
+        Equal(BazaarPurchaseResult.Success,new BazaarPurchaseDAO().Commit(purchase),"soak bazaar purchase");
+        metrics.Purchase.Add(watch.Elapsed.TotalMilliseconds);
+        buyer.Replace(after); buyer.Wallet.Gold=purchase.BuyerGoldAfter;
+        buyer.Wallet.MarkWalletPersisted(purchase.BuyerGoldAfter,purchase.BuyerGoldBankAfter);
+        buyer.Wallet.PersistedWalletRevision=purchase.BuyerWalletRevisionAfter;
+        buyer.Gold-=100; buyer.Quantity++; buyer.Revision++;
+
+        var collect=new BazaarRecollectDTO {
+            OperationId=Guid.NewGuid(),BazaarItemId=list.Listing.BazaarItemId,
+            SellerCharacterId=seller.Wallet.CharacterId,SellerSessionEpoch=seller.Wallet.EconomySessionEpoch,
+            SellerWalletRevisionBefore=seller.Wallet.PersistedWalletRevision,BazaarItemInstanceId=listed.Id,
+            ItemVNum=listed.ItemVNum,ListingAmount=1,RemainingAmount=0,SoldAmount=1,UnitPrice=100,
+            Tax=10,Proceeds=90,GoldBefore=seller.Wallet.Gold,GoldAfter=seller.Wallet.Gold+90
+        };
+        watch.Restart();
+        Equal(BazaarRecollectResult.Success,new BazaarRecollectDAO().Commit(collect),"soak bazaar recollect");
+        metrics.Recollect.Add(watch.Elapsed.TotalMilliseconds);
+        Equal(10L,collect.Tax,"known sale tax");
+        Equal(90L,collect.Proceeds,"known seller proceeds");
+        seller.Wallet.Gold=collect.GoldAfter;
+        seller.Wallet.MarkWalletPersisted(collect.GoldAfter,seller.Wallet.GoldBank);
+        seller.Wallet.PersistedWalletRevision=collect.SellerWalletRevisionAfter;
+        seller.Gold+=90; seller.Revision++;
+    }
+
+    private static void ReportSoakLatency(string phase,IEnumerable<double> samples)
+    {
+        var sorted=samples.OrderBy(x=>x).ToArray();
+        Check(sorted.Length>0,"soak "+phase+" samples");
+        Console.WriteLine("[SQL soak latency] phase={0} samples={1} p50_ms={2:F2} p95_ms={3:F2} p99_ms={4:F2} max_ms={5:F2}",
+            phase,sorted.Length,Percentile(sorted,0.5),Percentile(sorted,0.95),Percentile(sorted,0.99),sorted.Last());
+    }
+
+    private static void RunMixedEconomySoak(int minutes,bool pooled)
+    {
+        Check(minutes==5 || minutes==15 || minutes==30,"allowed soak duration");
+        FreshFixture();
+        foreach(string migration in new[] {"BazaarListingOperation.sql","BazaarPurchaseOperation.sql","BazaarRecollectOperation.sql"})
+            Execute(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,migration)));
+        const int count=250, rows=40, period=30000;
+        int rounds=minutes*60000/period;
+        var owners=SeedConcurrentOwners(count,rows);
+        var dao=new CharacterDAO(); var itemDao=new ItemInstanceDAO();
+        var players=owners.Select(id=>{
+            var loaded=dao.LoadById(id);
+            var session=dao.BeginEconomySession(loaded.AccountId,id);
+            Check(session!=null && session.EconomySessionEpoch>0,"soak session");
+            var items=itemDao.LoadByCharacterId(id).OrderBy(i=>i.Id).ToList();
+            Equal(rows,items.Count,"soak rows");
+            return new SoakPlayer {Wallet=session,Items=items,Gold=session.Gold,Bank=session.GoldBank,
+                Quantity=items.Sum(i=>(long)i.Amount),Revision=session.PersistedWalletRevision.Value};
+        }).ToArray();
+        long gold=players.Sum(p=>p.Gold), bank=players.Sum(p=>p.Bank), qty=players.Sum(p=>p.Quantity);
+        var commands=new PrivateCommandCounter(); var connections=new PrivateConnectionCounter();
+        var metrics=Enumerable.Range(0,count/2).Select(_=>new SoakMetrics()).ToArray();
+        int samples=0,maxBlocked=0,maxSessions=0,maxActive=0,maxQueued=0;
+        var before=CharacterDAO.ReadCheckpointPressure();
+        var clock=new Stopwatch();
+        var start=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        StartCheckpointDiagnostics();
+        try
+        {
+            using(var stop=new CancellationTokenSource())
+            using(var monitorStop=new CancellationTokenSource())
+            // Bound non-checkpoint workload independently; the production
+            // checkpoint gate still decides how many checkpoint SQL contexts open.
+            using(var market=new SemaphoreSlim(2,2))
+            {
+                DbInterception.Add(commands); DbInterception.Add(connections);
+                var monitor=Task.Factory.StartNew(()=>{
+                    using(var client=Open())
+                    using(var cmd=client.CreateCommand())
+                    {
+                        cmd.CommandTimeout=5;
+                        cmd.CommandText=@"SELECT
+                        (SELECT COUNT(*) FROM sys.dm_exec_requests WHERE database_id=DB_ID()
+                            AND session_id<>@@SPID AND (blocking_session_id>0 OR wait_type LIKE N'LCK_M_%')),
+                        (SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE database_id=DB_ID()
+                            AND is_user_process=1 AND session_id<>@@SPID)";
+                        while(!monitorStop.IsCancellationRequested)
+                        {
+                            using(var reader=cmd.ExecuteReader())
+                            {
+                                Check(reader.Read(),"soak SQL sample");
+                                samples++;
+                                maxBlocked=Math.Max(maxBlocked,reader.GetInt32(0));
+                                maxSessions=Math.Max(maxSessions,reader.GetInt32(1));
+                            }
+                            var state=CharacterDAO.ReadCheckpointPressure();
+                            maxActive=Math.Max(maxActive,state.Active); maxQueued=Math.Max(maxQueued,state.Waiting);
+                            if(monitorStop.Token.WaitHandle.WaitOne(1000)) break;
+                        }
+                    }
+                },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+                var workers=Enumerable.Range(0,count/2).Select(async pair=>{
+                    var m=metrics[pair]; var left=players[pair*2]; var right=players[pair*2+1];
+                    await start.Task.ConfigureAwait(false);
+                    for(int round=0;round<rounds;round++)
+                    {
+                        long due=round*(long)period+NosGm.Core.Threading.CheckpointSchedule.DueOffsetMs(pair,count/2,period,0);
+                        int delay=(int)Math.Max(0,due-clock.ElapsedMilliseconds);
+                        if(delay>0) await Task.Delay(delay,stop.Token).ConfigureAwait(false);
+                        stop.Token.ThrowIfCancellationRequested();
+                        // One in-flight mutation per synthetic player, no
+                        // shared DTOs across pairs or unsafe external retries.
+                        await SoakCheckpoint(left,m,clock,due).ConfigureAwait(false);
+                        await SoakCheckpoint(right,m,clock,due).ConfigureAwait(false);
+                        if((pair+round)%10==0 || (pair+round)%5==0)
+                        {
+                            await market.WaitAsync(stop.Token).ConfigureAwait(false);
+                            try
+                            {
+                                if((pair+round)%10==0) SoakBazaar(left,right,m);
+                                else SoakTrade(left,right,m);
+                            }
+                            finally { market.Release(); }
+                        }
+                    }
+                }).ToArray();
+                try
+                {
+                    clock.Start(); start.SetResult(true);
+                    // The extra bound permits final draining, not extra rounds.
+                    Check(Task.WaitAll(workers,minutes*60000+180000),"soak bounded completion");
+                    int remainder=(int)Math.Max(0,minutes*60000L-clock.ElapsedMilliseconds);
+                    if(remainder>0) Thread.Sleep(remainder);
+                    clock.Stop();
+                    monitorStop.Cancel();
+                    Check(monitor.Wait(10000),"soak monitor stopped");
+                }
+                finally
+                {
+                    stop.Cancel();
+                    try
+                    {
+                        if(workers.Any(t=>!t.IsCompleted))
+                            Check(Task.WaitAll(workers,180000),"soak outstanding operations drained");
+                    }
+                    finally
+                    {
+                        monitorStop.Cancel();
+                        try { Check(monitor.Wait(10000),"soak monitor drained"); }
+                        finally { DbInterception.Remove(commands); DbInterception.Remove(connections); }
+                    }
+                }
+            }
+            int checkpoints=metrics.Sum(m=>m.Checkpoints), trades=metrics.Sum(m=>m.Trade.Count), listings=metrics.Sum(m=>m.Listing.Count);
+            int purchases=metrics.Sum(m=>m.Purchase.Count), collects=metrics.Sum(m=>m.Recollect.Count);
+            int expectedTrades=0, expectedListings=0;
+            for(int round=0;round<rounds;round++)
+                for(int pair=0;pair<count/2;pair++)
+                    if((pair+round)%10==0) expectedListings++;
+                    else if((pair+round)%5==0) expectedTrades++;
+            Equal(count*rounds,checkpoints,"all scheduled checkpoints committed");
+            Equal(expectedTrades,trades,"all scheduled trades committed");
+            Equal(expectedListings,listings,"all scheduled listings committed");
+            Equal(listings,purchases,"every listing purchased");
+            Equal(listings,collects,"every listing recollected");
+            Equal(trades,Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.TradeOperation")),"trade ledger exact");
+            Equal(listings,Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.BazaarListingOperation")),"listing ledger exact");
+            Equal(purchases,Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.BazaarPurchaseOperation")),"purchase ledger exact");
+            Equal(collects,Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.BazaarRecollectOperation")),"recollect ledger exact");
+            Equal(0,Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.BazaarItem")),"no orphan listings");
+            Equal(0,Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.ItemInstance WHERE Type=@type",new SqlParameter("@type",(byte)InventoryType.Bazaar))),"no orphan bazaar items");
+            foreach(var player in players)
+            {
+                var durable=dao.LoadById(player.Wallet.CharacterId);
+                Equal(player.Gold,durable.Gold,"soak owner gold");
+                Equal(player.Bank,durable.GoldBank,"soak owner bank");
+                Equal(player.Revision,durable.PersistedWalletRevision.Value,"soak owner wallet revision");
+                var durableItems=itemDao.LoadByCharacterId(player.Wallet.CharacterId).ToList();
+                Equal(rows,durableItems.Count,"soak owner rows");
+                Equal(player.Quantity,durableItems.Sum(i=>(long)i.Amount),"soak owner quantity");
+                Check(durableItems.Select(x=>x.Id).OrderBy(x=>x).SequenceEqual(player.Items.Select(x=>x.Id).OrderBy(x=>x)),"soak item identities");
+            }
+            Equal(gold+1000L*checkpoints-510L*listings,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Gold)) FROM dbo.[Character]")),"soak gold faucet/sink conservation");
+            Equal(bank,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,GoldBank)) FROM dbo.[Character]")),"soak bank conservation");
+            Equal(qty+checkpoints,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance")),"soak item faucet conservation");
+            var after=CharacterDAO.ReadCheckpointPressure();
+            Equal((long)checkpoints,after.Completed-before.Completed,"gate completed exact");
+            Equal(0L,after.Failed-before.Failed,"no failed checkpoints");
+            Equal(0,after.Active,"no active checkpoint remains");
+            Equal(0,after.Waiting,"no pending checkpoint remains");
+            int operations=checkpoints+trades+listings+purchases+collects;
+            Check(commands.Total>0 && connections.OpenedCount>0,"EF command and connection observations");
+            Console.WriteLine("[SQL soak] minutes={0} pooled={1} players={2} rounds={3} elapsed_s={4:F2} checkpoints={5} trades={6} listings={7} purchases={8} collects={9} total={10} tps={11:F2}",
+                minutes,pooled,count,rounds,clock.Elapsed.TotalSeconds,checkpoints,trades,listings,purchases,collects,operations,operations/clock.Elapsed.TotalSeconds);
+            Console.WriteLine("[SQL soak diagnostics] commands={0} commands_per_operation={1:F2} ef_opens={2} distinct_client_connection_ids={3} samples={4} max_blocked={5} max_sql_sessions={6} max_active={7} max_queued={8} attempts={9} increases={10} decreases={11}",
+                commands.Total,commands.Total/(double)operations,connections.OpenedCount,connections.DistinctIds,samples,maxBlocked,maxSessions,maxActive,maxQueued,
+                metrics.Sum(m=>m.Attempts),after.Increases-before.Increases,after.Decreases-before.Decreases);
+            ReportSoakLatency("dispatch",metrics.SelectMany(m=>m.Dispatch));
+            ReportSoakLatency("admission",metrics.SelectMany(m=>m.Admission));
+            ReportSoakLatency("transaction_attempts",metrics.SelectMany(m=>m.Transaction));
+            ReportSoakLatency("service",metrics.SelectMany(m=>m.Service));
+            ReportSoakLatency("submit_to_commit",metrics.SelectMany(m=>m.Submit));
+            ReportSoakLatency("due_to_commit",metrics.SelectMany(m=>m.Due));
+            ReportSoakLatency("trade",metrics.SelectMany(m=>m.Trade));
+            ReportSoakLatency("listing",metrics.SelectMany(m=>m.Listing));
+            ReportSoakLatency("purchase",metrics.SelectMany(m=>m.Purchase));
+            ReportSoakLatency("recollect",metrics.SelectMany(m=>m.Recollect));
+            Pass("mixed economy soak exact conservation "+minutes+" minutes pooled="+pooled);
+        }
+        finally
+        {
+            try { ReportCheckpointDiagnostics(); }
+            finally { StopCheckpointDiagnostics(); SqlConnection.ClearAllPools(); }
+        }
+    }
+}
