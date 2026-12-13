@@ -28,7 +28,8 @@ namespace NosGm.Core.Threading
         private readonly Queue<TaskCompletionSource<Lease>> waiting = new Queue<TaskCompletionSource<Lease>>();
         private readonly int minimum, maximum;
         private readonly double targetMs;
-        private int limit, active, peak, highWater, healthy;
+        private int limit, active, peak, highWater, healthy, slow, cooldown;
+        private long lastReleaseTimestamp;
         private long admitted, completed, failures, pressure, increases, decreases;
         private double totalWaitMs, maxWaitMs, totalServiceMs, maxServiceMs, ewma;
 
@@ -44,6 +45,16 @@ namespace NosGm.Core.Threading
         {
             lock (sync)
             {
+                // A cold burst should not inherit an indefinitely depressed
+                // limit from an unrelated earlier workload. Recover only
+                // after the previous workload fully drained and was idle.
+                if (active==0 && waiting.Count==0 && lastReleaseTimestamp!=0 &&
+                    (Stopwatch.GetTimestamp()-lastReleaseTimestamp)/(double)Stopwatch.Frequency>=5)
+                {
+                    int next=Math.Min(maximum,Math.Max(limit,Math.Min(4,maximum)));
+                    if(next>limit) { limit=next; increases++; }
+                    ewma=0; healthy=0; slow=0; cooldown=0;
+                }
                 var waiter = new TaskCompletionSource<Lease>(TaskCreationOptions.RunContinuationsAsynchronously);
                 // Store enqueue time in the lease, not in a SQL context.
                 var lease = new Lease(this);
@@ -79,31 +90,41 @@ namespace NosGm.Core.Threading
         {
             lock (sync)
             {
+                bool demand = waiting.Count>0 || active>=limit;
                 active--;
                 completed++;
+                lastReleaseTimestamp=Stopwatch.GetTimestamp();
                 if (!success) failures++;
                 double ms = lease.ServiceMs;
                 totalServiceMs += ms;
                 maxServiceMs = Math.Max(maxServiceMs, ms);
-                ewma = completed == 1 ? ms : 0.125 * ms + 0.875 * ewma;
-                // AIMD with hysteresis: slow/failing transactions lower the
-                // ceiling; 24 healthy completions under demand allow +1.
-                if (pressured || ms > targetMs * 2 || ewma > targetMs)
+                ewma = ewma==0 ? ms : 0.125 * ms + 0.875 * ewma;
+                if(cooldown>0) cooldown--;
+                // Explicit SQL pressure reacts immediately; latency alone
+                // needs sustained slow completions, not a single cold open.
+                slow = success && (ms>targetMs*2 || ewma>targetMs) ? slow+1 : 0;
+                if (pressured || slow>=3)
                 {
                     pressure++;
-                    healthy = 0;
-                    int next = Math.Max(minimum, limit / 2);
-                    if (next < limit) { limit = next; decreases++; }
-                }
-                else if (success && ewma < targetMs * 0.65 && waiting.Count > 0)
-                {
-                    if (++healthy >= 24)
+                    healthy=0; slow=0;
+                    if(pressured || cooldown==0)
                     {
-                        healthy = 0;
-                        if (limit < maximum) { limit++; increases++; }
+                        int next=Math.Max(minimum,limit/2);
+                        if(next<limit) { limit=next; decreases++; }
+                        cooldown=8;
                     }
                 }
-                else healthy = 0;
+                else if(success && !pressured && ms<targetMs && ewma<targetMs && demand)
+                {
+                    // Include saturated active workers, not just an already
+                    // accumulated queue; allow recovery before a backlog forms.
+                    if(++healthy>=12 && cooldown==0)
+                    {
+                        healthy=0;
+                        if(limit<maximum) { limit++; increases++; cooldown=8; }
+                    }
+                }
+                else healthy=0;
                 Drain();
             }
         }
