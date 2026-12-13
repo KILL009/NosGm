@@ -334,6 +334,25 @@ function Remove-PrivateStorage {
         if ($instanceAttempted -and (Test-PrivateInstance)) {
             throw "Private instance remains registered; refusing to release its storage."
         }
+        # Check the original process environment too. An implementation that
+        # ignores the overrides must not leave a registered native instance
+        # unnoticed. This is a read-only name enumeration, never an alias action.
+        try {
+            [Environment]::SetEnvironmentVariable("USERPROFILE",$originalProfile,"Process")
+            [Environment]::SetEnvironmentVariable("LOCALAPPDATA",$originalLocalAppData,"Process")
+            if (Test-PrivateInstance) {
+                throw "Private name remains registered in the native profile; refusing to release its storage."
+            }
+            if (Test-Path -LiteralPath $nativeInstancePath) {
+                throw "Unexpected native private instance directory remains; refusing storage release."
+            }
+        } finally {
+            [Environment]::SetEnvironmentVariable("USERPROFILE",$privateProfile,"Process")
+            [Environment]::SetEnvironmentVariable("LOCALAPPDATA",$privateLocalAppData,"Process")
+        }
+        if ($identityMismatch) {
+            throw "Unexpected LocalDB identity: retain the disposable image for runner teardown rather than risk detaching storage from an unidentified instance."
+        }
         if (Test-Path -LiteralPath $instancePath) {
             $entry = Get-Item -LiteralPath $instancePath -Force
             if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
