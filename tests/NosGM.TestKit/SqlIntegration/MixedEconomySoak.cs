@@ -138,9 +138,54 @@ internal static partial class TradeSqlIntegration
         }
     }
 
+    // EF6 callbacks observe Commit(), not the entire DAO operation.
+    // Transactions performed directly through ADO.NET are not counted here.
+    private sealed class PrivateCommitTiming : IDbTransactionInterceptor
+    {
+        private const string Key="NosGM.TestKit.CommitStart";
+        private readonly ConcurrentQueue<double> times=new ConcurrentQueue<double>();
+        private readonly ConcurrentQueue<string> details=new ConcurrentQueue<string>();
+        private long started,errors,slow;
+        private readonly Stopwatch clock;
+        public PrivateCommitTiming(Stopwatch clock) { this.clock=clock; }
+        public void Committing(DbTransaction transaction,DbTransactionInterceptionContext context)
+        { Interlocked.Increment(ref started); context.SetUserState(Key,Stopwatch.GetTimestamp()); }
+        public void Committed(DbTransaction transaction,DbTransactionInterceptionContext context)
+        {
+            object value=context.FindUserState(Key);
+            if(!(value is long)) return;
+            double ms=(Stopwatch.GetTimestamp()-(long)value)*1000.0/Stopwatch.Frequency;
+            times.Enqueue(ms);
+            if(context.Exception!=null) Interlocked.Increment(ref errors);
+            if(ms>=250 && Interlocked.Increment(ref slow)<=64)
+                details.Enqueue(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "[SQL soak slow commit] elapsed_ms={0} duration_ms={1:F2} error={2}",clock.ElapsedMilliseconds,ms,context.Exception!=null));
+        }
+        public void ConnectionGetting(DbTransaction t,DbTransactionInterceptionContext<DbConnection> c) { }
+        public void ConnectionGot(DbTransaction t,DbTransactionInterceptionContext<DbConnection> c) { }
+        public void Disposed(DbTransaction t,DbTransactionInterceptionContext c) { }
+        public void Disposing(DbTransaction t,DbTransactionInterceptionContext c) { }
+        public void IsolationLevelGetting(DbTransaction t,DbTransactionInterceptionContext<System.Data.IsolationLevel> c) { }
+        public void IsolationLevelGot(DbTransaction t,DbTransactionInterceptionContext<System.Data.IsolationLevel> c) { }
+        public void RolledBack(DbTransaction t,DbTransactionInterceptionContext c) { }
+        public void RollingBack(DbTransaction t,DbTransactionInterceptionContext c) { }
+        public void Report()
+        {
+            var sorted=times.OrderBy(v=>v).ToArray();
+            Equal(started,(long)sorted.Length,"EF commit callback count");
+            Console.WriteLine("[SQL soak commit coverage] count={0} errors={1} over_250={2}",sorted.Length,errors,slow);
+            if(sorted.Length>0)
+                Console.WriteLine("[SQL soak commit] count={0} p50_ms={1:F2} p95_ms={2:F2} p99_ms={3:F2} max_ms={4:F2}",
+                    sorted.Length,Percentile(sorted,0.5),Percentile(sorted,0.95),Percentile(sorted,0.99),sorted.Last());
+            foreach(var detail in details) Console.WriteLine(detail);
+        }
+    }
+
     private sealed class SoakPressureSample
     {
         public long Elapsed,Reads,Writes,ReadStall,WriteStall,ReadBytes,WriteBytes;
+        public long LogWrites,LogWriteStall,LogBytesWritten,DataPages,LogPages,LogUsedBytes;
+        public int DataGrowth,LogGrowth,DataPercentGrowth,LogPercentGrowth,Durability;
         public int Active,Waiting,Limit,WorkerUsed,IoUsed,Blocked,Sessions;
         public string Waits;
         public long WaitMax;
@@ -155,6 +200,24 @@ internal static partial class TradeSqlIntegration
             samples.Min(s=>s.Limit),samples.Max(s=>s.Limit),samples.Max(s=>s.WaitMax),
             last.Reads-first.Reads,last.Writes-first.Writes,last.ReadStall-first.ReadStall,last.WriteStall-first.WriteStall,
             last.ReadBytes-first.ReadBytes,last.WriteBytes-first.WriteBytes);
+        Check(samples.All(s=>s.Durability==0),"full SQL durability throughout soak");
+        Check(samples.Zip(samples.Skip(1),(a,b)=>b.LogWrites>=a.LogWrites && b.LogWriteStall>=a.LogWriteStall &&
+            b.LogBytesWritten>=a.LogBytesWritten).All(x=>x),"monotonic log file IO counters");
+        long logWrites=last.LogWrites-first.LogWrites, logStall=last.LogWriteStall-first.LogWriteStall;
+        Console.WriteLine("[SQL soak log IO] writes_delta={0} write_stall_ms_delta={1} avg_write_stall_ms={2:F4} bytes_written_delta={3} data_pages_start={4} data_pages_end={5} log_pages_start={6} log_pages_end={7} log_used_bytes_max={8} data_growth={9} data_percent_growth={10} log_growth={11} log_percent_growth={12} delayed_durability=DISABLED",
+            logWrites,logStall,logWrites==0?0:logStall/(double)logWrites,last.LogBytesWritten-first.LogBytesWritten,
+            first.DataPages,last.DataPages,first.LogPages,last.LogPages,samples.Max(s=>s.LogUsedBytes),
+            first.DataGrowth,first.DataPercentGrowth,first.LogGrowth,first.LogPercentGrowth);
+        int growthWindows=0;
+        for(int i=1;i<samples.Count;i++)
+        {
+            var a=samples[i-1]; var b=samples[i];
+            if(a.DataPages==b.DataPages && a.LogPages==b.LogPages) continue;
+            growthWindows++;
+            Console.WriteLine("[SQL soak file size change] elapsed_ms={0} interval_ms={1} data_pages_delta={2} log_pages_delta={3} log_write_stall_ms_delta={4} waits={5} waiting={6}",
+                b.Elapsed,b.Elapsed-a.Elapsed,b.DataPages-a.DataPages,b.LogPages-a.LogPages,b.LogWriteStall-a.LogWriteStall,b.Waits,b.Waiting);
+        }
+        Console.WriteLine("[SQL soak growth summary] size_change_windows={0}",growthWindows);
         // Rank sampled windows, not individual operations. IO counters are
         // cumulative and sampled deltas cannot prove an individual wait cause.
         var windows=samples.Skip(1).Select((s,i)=>new {Sample=s,Previous=samples[i],
@@ -167,6 +230,10 @@ internal static partial class TradeSqlIntegration
                 s.Elapsed,s.Elapsed-w.Previous.Elapsed,s.Elapsed/30000+1,s.Active,s.Waiting,s.Limit,s.WorkerUsed,s.IoUsed,s.Blocked,s.Sessions,s.WaitMax,s.Waits,
                 s.Reads-w.Previous.Reads,s.Writes-w.Previous.Writes,w.ReadStall,w.WriteStall);
         }
+        foreach(var w in windows.OrderByDescending(x=>x.Sample.LogWriteStall-x.Previous.LogWriteStall).Take(10))
+            Console.WriteLine("[SQL soak log IO window] elapsed_ms={0} interval_ms={1} log_writes={2} log_write_stall_ms={3} log_bytes={4} waiting={5} waits={6}",
+                w.Sample.Elapsed,w.Sample.Elapsed-w.Previous.Elapsed,w.Sample.LogWrites-w.Previous.LogWrites,
+                w.Sample.LogWriteStall-w.Previous.LogWriteStall,w.Sample.LogBytesWritten-w.Previous.LogBytesWritten,w.Sample.Waiting,w.Sample.Waits);
         foreach(var w in windows.OrderByDescending(x=>x.ReadStall+x.WriteStall).Take(5))
             Console.WriteLine("[SQL soak IO window] elapsed_ms={0} read_stall_ms={1} write_stall_ms={2} reads={3} writes={4}",
                 w.Sample.Elapsed,w.ReadStall,w.WriteStall,w.Sample.Reads-w.Previous.Reads,w.Sample.Writes-w.Previous.Writes);
@@ -409,6 +476,7 @@ internal static partial class TradeSqlIntegration
         var before=CharacterDAO.ReadCheckpointPressure();
         var clock=new Stopwatch();
         var commandTiming=new PrivateSoakCommandTiming(clock);
+        var commitTiming=new PrivateCommitTiming(clock);
         var pressureSamples=new List<SoakPressureSample>();
         var start=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         StartCheckpointDiagnostics();
@@ -420,7 +488,7 @@ internal static partial class TradeSqlIntegration
             // checkpoint gate still decides how many checkpoint SQL contexts open.
             using(var market=new SemaphoreSlim(2,2))
             {
-                DbInterception.Add(commands); DbInterception.Add(connections); DbInterception.Add(commandTiming);
+                DbInterception.Add(commands); DbInterception.Add(connections); DbInterception.Add(commandTiming); DbInterception.Add(commitTiming);
                 var monitor=Task.Factory.StartNew(()=>{
                     using(var client=Open())
                     using(var cmd=client.CreateCommand())
@@ -437,7 +505,17 @@ internal static partial class TradeSqlIntegration
                         SELECT COALESCE(SUM(num_of_reads),0),COALESCE(SUM(num_of_writes),0),
                             COALESCE(SUM(io_stall_read_ms),0),COALESCE(SUM(io_stall_write_ms),0),
                             COALESCE(SUM(num_of_bytes_read),0),COALESCE(SUM(num_of_bytes_written),0)
-                        FROM sys.dm_io_virtual_file_stats(DB_ID(),NULL);";
+                        FROM sys.dm_io_virtual_file_stats(DB_ID(),NULL);
+                        SELECT v.num_of_writes,v.io_stall_write_ms,v.num_of_bytes_written
+                        FROM sys.dm_io_virtual_file_stats(DB_ID(),NULL) v
+                        JOIN sys.database_files f ON f.file_id=v.file_id WHERE f.type=1;
+                        SELECT CONVERT(bigint,d.size),CONVERT(bigint,l.size),d.growth,l.growth,
+                            CONVERT(int,d.is_percent_growth),CONVERT(int,l.is_percent_growth),
+                            CONVERT(int,s.delayed_durability),u.used_log_space_in_bytes
+                        FROM sys.database_files d CROSS JOIN sys.database_files l
+                        CROSS JOIN sys.dm_db_log_space_usage u
+                        CROSS JOIN sys.databases s
+                        WHERE d.type=0 AND l.type=1 AND s.database_id=DB_ID();";
                         while(!monitorStop.IsCancellationRequested)
                         {
                             var sample=new SoakPressureSample {Elapsed=clock.ElapsedMilliseconds};
@@ -460,6 +538,17 @@ internal static partial class TradeSqlIntegration
                                 sample.Reads=reader.GetInt64(0); sample.Writes=reader.GetInt64(1);
                                 sample.ReadStall=reader.GetInt64(2); sample.WriteStall=reader.GetInt64(3);
                                 sample.ReadBytes=reader.GetInt64(4); sample.WriteBytes=reader.GetInt64(5);
+                                Check(reader.NextResult() && reader.Read(),"private log file IO sample");
+                                sample.LogWrites=reader.GetInt64(0); sample.LogWriteStall=reader.GetInt64(1);
+                                sample.LogBytesWritten=reader.GetInt64(2);
+                                Check(!reader.Read(),"single private log file");
+                                Check(reader.NextResult() && reader.Read(),"private file growth and durability sample");
+                                sample.DataPages=reader.GetInt64(0); sample.LogPages=reader.GetInt64(1);
+                                sample.DataGrowth=reader.GetInt32(2); sample.LogGrowth=reader.GetInt32(3);
+                                sample.DataPercentGrowth=reader.GetInt32(4); sample.LogPercentGrowth=reader.GetInt32(5);
+                                sample.Durability=reader.GetInt32(6); sample.LogUsedBytes=reader.GetInt64(7);
+                                Check(sample.Durability==0,"private database delayed durability disabled");
+                                Check(!reader.Read(),"exactly one data and log file");
                             }
                             var state=CharacterDAO.ReadCheckpointPressure();
                             sample.Active=state.Active; sample.Waiting=state.Waiting; sample.Limit=state.Limit;
@@ -521,7 +610,7 @@ internal static partial class TradeSqlIntegration
                     {
                         monitorStop.Cancel();
                         try { Check(monitor.Wait(10000),"soak monitor drained"); }
-                        finally { DbInterception.Remove(commandTiming); DbInterception.Remove(commands); DbInterception.Remove(connections); }
+                        finally { DbInterception.Remove(commitTiming); DbInterception.Remove(commandTiming); DbInterception.Remove(commands); DbInterception.Remove(connections); }
                         Console.WriteLine("[SQL soak progress] minutes={0} pooled={1} checkpoints={2}/{3} trades={4} listings={5} purchases={6} collects={7}",
                             minutes,pooled,metrics.Sum(m=>m.Checkpoints),count*rounds,metrics.Sum(m=>m.Trade.Count),metrics.Sum(m=>m.Listing.Count),metrics.Sum(m=>m.Purchase.Count),metrics.Sum(m=>m.Recollect.Count));
                     }
@@ -576,6 +665,7 @@ internal static partial class TradeSqlIntegration
             ReportSoakLatency("recollect",metrics.SelectMany(m=>m.Recollect));
             ReportSoakTailCorrelation(metrics);
             commandTiming.Report(commands.Total);
+            commitTiming.Report();
             ReportSoakPressureSamples(pressureSamples);
             Pass("mixed economy soak exact conservation "+minutes+" minutes pooled="+pooled);
         }
