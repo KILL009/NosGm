@@ -60,6 +60,9 @@ docker image inspect -f '{{.Id}} {{json .RepoDigests}}' "$image" | tee "$out/ima
 uname -srmo | tee "$out/host.txt"
 docker version --format '{{.Server.Version}}' | tee -a "$out/host.txt"
 # No host port, no network access, no privileged mode, no host filesystem bind.
+if docker volume inspect "$volume" >/dev/null 2>&1 || docker container inspect "$name" >/dev/null 2>&1; then
+    echo "Unexpected existing private resource"; exit 1
+fi
 docker volume create --label "$label=$token" "$volume" >/dev/null
 start_container() {
     cid=$(docker run -d --name "$name" --hostname "$name" \
@@ -83,7 +86,7 @@ sql() {
 }
 ready() {
     for attempt in $(seq 1 36); do
-        if sql master 10 <<<"SET NOCOUNT ON; SELECT 1;" >"$out/readiness.log" 2>&1; then
+        if printf 'SET NOCOUNT ON; SELECT 1;\nGO\n' | sql master 10 >"$out/readiness.log" 2>&1; then
             echo "[PASS] Developer SQL readiness attempt=$attempt"; return
         fi
         sleep 5
@@ -104,6 +107,7 @@ IF EXISTS (SELECT 1 FROM sys.master_files WHERE physical_name NOT LIKE N'/var/op
 SELECT SERVERPROPERTY('ProductVersion') AS version, SERVERPROPERTY('Edition') AS edition;
 SELECT name,physical_name FROM sys.master_files;
 IF DB_ID(N'$db') IS NOT NULL THROW 51002, 'Unexpected existing fixture', 1;
+GO
 CREATE DATABASE [$db] ON PRIMARY (NAME=N'$db',FILENAME=N'/var/opt/mssql/data/$db.mdf')
  LOG ON (NAME=N'$logname',FILENAME=N'/var/opt/mssql/data/$logname.ldf');
 GO
@@ -162,6 +166,7 @@ done
 grep -q NOSGM_UNCOMMITTED_READY "$out/uncommitted.log"
 assert_owned
 docker kill --signal KILL "$cid" >/dev/null
+[[ "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" == 137 ]]
 if wait "$worker"; then echo "Uncommitted client unexpectedly exited successfully"; exit 1; fi
 worker=""
 docker logs "$cid" >"$out/engine-before-recreate.log" 2>&1
