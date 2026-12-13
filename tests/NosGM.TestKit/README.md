@@ -1736,6 +1736,84 @@ smoke test, not an EF6/Antidupe replacement or economic performance
 measurement. Its new recovery path requires CI validation before
 adapting the production harness.
 
+
+#### Developer Recovery 6.2: deterministic private lock barrier
+
+[Run 49171238297](https://github.com/KILL009/NosGm/actions/runs/49171238297)
+completed 14/15 workflows. Ordinary SQL integration passed all 24
+advanced scenarios. The 30-minute soak failed before workload
+execution: native atomic/performance sectors 8192, private VHDX
+512/4096, four failed LocalDB startup attempts, event 528 and
+successful storage release. No operations from that job are counted.
+The forced VHDX integration/soak, both paired comparisons and all
+eight profile experiment jobs failed. The native-first comparison
+completed its native arm.
+
+| Completed workload | Operations | Commit p50/p95/p99 (ms) | Commit max (ms) | Mean log write stall (ms) | Checkpoint submit p99 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [5 min unpooled](https://github.com/KILL009/NosGm/actions/runs/49171238297/job/151263471840) | 3000 | 2.38/5.22/10.53 | 165.77 | 2.9411 | 81.75 |
+| [5 min pooled](https://github.com/KILL009/NosGm/actions/runs/49171238297/job/151263471825) | 3000 | 3.02/4.87/13.62 | 250.15 | 3.5897 | 79.64 |
+| [15 min pooled](https://github.com/KILL009/NosGm/actions/runs/49171238297/job/151263471921) | 9000 | 2.03/4.82/51.08 | 1180.91 | 5.4067 | 427.56 |
+| [Native-first comparison arm](https://github.com/KILL009/NosGm/actions/runs/49171238297/job/151263471794) | 3000 | 1.78/22.29/186.94 | 1408.47 | 8.5386 | 503.84 |
+
+All four completed workloads passed exact conservation, 10 scheduled
+TPS, zero commit errors, zero soak deadlocks/1205 events, delayed
+durability DISABLED and zero sampled file-size-change windows.
+Historical totals: **348,000 operations / 580 cumulative minutes /
+46 successful independent workloads**, 290,000 checkpoints and
+14,500 each of trades, listings, purchases and recollections.
+Count the native comparison arm only once. This is synthetic workload
+evidence, not a real-player capacity certification.
+
+[Developer job 151262289324](https://github.com/KILL009/NosGm/actions/runs/49171238297/job/151262289324)
+started 16.0.4335.5 Developer at attempt 2, validated system-file
+paths and passed commit/rollback/unique-key checks. It then timed
+out in observe-uncommitted-transaction. The last observer output
+contained no qualifying row; the console did not identify which
+predicate failed. No abrupt termination or recovery was validated.
+Do not attribute the failure definitively to CONTEXT_INFO or WAITFOR.
+
+6.2 preserves the pinned official image, private container/volume
+and network isolation. A separate SQL session acquires an exclusive
+session-owned sp_getapplock on the unique fixture resource. The
+observer verifies the granted lock and APPLOCK_TEST confirms that
+another session cannot obtain it. Only then launch the writer,
+which inserts operation 3 and debits wallet 1 inside a transaction,
+then requests the same exclusive lock with transaction ownership.
+Separate token-derived 128-byte context tags distinguish the holder
+and writer. Both worker scripts are explicit input files. A writer
+that escapes the lock always rolls back and throws, never commits.
+
+Read-only diagnostics capture session ID, complete CONTEXT_INFO and
+length, session/request state, command and wait type (including
+WAITFOR for the holder), blocking SPID, both open-transaction counts,
+transaction ID/type/state, database state, log record count and lock
+resource/mode/status/owner. LEFT JOIN snapshots expose failed
+predicates instead of hiding them behind a filtered result. Failed
+attempt snapshots and both client logs are retained. The positive
+gate requires the exact tagged writer, same private lock resource
+and granted holder, suspended request blocked by the verified
+holder, pending transaction-owned exclusive lock, active read/write
+user transaction and positive database log records. A second
+observation of the same session and transaction is mandatory
+immediately before the owned container is abruptly terminated.
+Both clients must fail after termination. The old container must
+be stopped with exit 137, a new container ID must reuse the same
+verified volume/image, and post-recovery checks must prove wallet
+balances 900/1100, only committed ledger operation 1, absence of
+operations 2/3, exact file paths and delayed durability DISABLED.
+Resource cleanup remains mandatory.
+
+Microsoft documentation:
+https://learn.microsoft.com/en-us/sql/relational-databases/system-stored-procedures/sp-getapplock-transact-sql
+https://learn.microsoft.com/en-us/sql/t-sql/functions/applock-test-transact-sql
+https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-tran-locks-transact-sql
+
+No change to LocalDB, Named Pipes, VHDX, EF6 scenarios, economic
+production code, CI failure semantics or global Windows settings.
+Developer remains a distinct infrastructure feasibility test; its
+recovery must pass in CI before full harness adaptation. No merge.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
