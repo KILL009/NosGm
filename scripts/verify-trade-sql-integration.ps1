@@ -311,7 +311,6 @@ function Initialize-PrivateStorage {
     $partition = Get-PrivateVolumePartition
     Add-PartitionAccessPath -DiskNumber $partition.DiskNumber -PartitionNumber $partition.PartitionNumber -AccessPath ($instancePath + "\") -ErrorAction Stop
     Assert-PrivateStartupStorage
-    Set-Content -LiteralPath (Join-Path $privateVolumeRoot ("NosGM-private-" + $token + ".marker")) -Value $token -Encoding ASCII
     Write-Host "[PASS] Private LocalDB volume mount verified: $privateVolumeGuid"
     if ($ForcePrivateVhdx -and (-not $privateDiskCreated -or -not $privateMountAttempted -or [IO.Path]::GetExtension($privateDiskPath) -cne ".vhdx")) {
         throw "Controlled VHDX validation did not establish private redirection."
@@ -389,6 +388,14 @@ function Write-PrivateDiagnostics {
         $heading = "[LocalDB diagnostic] time=$([DateTime]::UtcNow.ToString('o')) expected_instance=$instance"
         Write-Host $heading
         Add-Content -LiteralPath $diagnostics -Value $heading
+        if ($privateDiskCreated -and $null -ne $privateVolumeGuid) {
+            try {
+                $partition = Get-PrivateVolumePartition
+                $message = "Private image volume=$privateVolumeGuid access_paths=" + ($partition.AccessPaths -join ";")
+                Write-Host $message
+                Add-Content -LiteralPath $diagnostics -Value $message
+            } catch { Add-Content -LiteralPath $diagnostics -Value ("Private volume diagnostic: " + $_.Exception.Message) }
+        }
         $directories = @($instancePath)
         if ($privateStorageCreated -and -not [string]::IsNullOrEmpty($privateStorageTarget)) {
             $directories += $privateStorageTarget
@@ -400,7 +407,11 @@ function Write-PrivateDiagnostics {
             }
             $entry = Get-Item -LiteralPath $directory -Force
             Add-Content -LiteralPath $diagnostics -Value ("Private directory: " + $entry.FullName + " attributes=" + $entry.Attributes)
-            foreach ($log in @(Get-ChildItem -LiteralPath $directory -File -Force |
+            $files = @(Get-ChildItem -LiteralPath $directory -File -Force)
+            foreach ($file in $files | Select-Object -First 30) {
+                Add-Content -LiteralPath $diagnostics -Value ("Private file: " + $file.Name + " bytes=" + $file.Length + " attributes=" + $file.Attributes)
+            }
+            foreach ($log in @($files |
                     Where-Object { $_.Name -match '^(error\.log|ERRORLOG)(\.\d+)?$' } |
                     Sort-Object LastWriteTime -Descending | Select-Object -First 3)) {
                 $tail = @(Get-Content -LiteralPath $log.FullName -Tail 100)
@@ -409,13 +420,26 @@ function Write-PrivateDiagnostics {
                 $tail | ForEach-Object { Write-Host $_ }
             }
         }
+        # Read-only instance metadata and API output; never change registry keys.
+        try { if (Test-PrivateInstance) { Invoke-LocalDb @("info",$instance) | Out-Null } } catch { Add-Content -LiteralPath $diagnostics -Value ("Private instance info unavailable: " + $_.Exception.Message) }
         # Native startup can fail before creating an engine log. Include only
         # recent application events explicitly referencing this private name.
         try {
-            $events = @(Get-WinEvent -FilterHashtable @{LogName="Application"; StartTime=(Get-Date).AddMinutes(-10)} -MaxEvents 150 -ErrorAction Stop |
+            $events = @(Get-WinEvent -FilterHashtable @{LogName="Application"; StartTime=$privateStartupStarted.ToLocalTime()} -MaxEvents 500 -ErrorAction Stop |
                 Where-Object { $_.Message -and $_.Message.IndexOf($instance,[StringComparison]::OrdinalIgnoreCase) -ge 0 })
-            foreach ($event in $events) {
-                Add-Content -LiteralPath $diagnostics -Value ("Private event " + $event.Id + " " + $event.ProviderName + ": " + $event.Message)
+            foreach ($event in $events | Select-Object -First 30) {
+                $line = "Private event " + $event.Id + " " + $event.ProviderName + ": " + $event.Message
+                Add-Content -LiteralPath $diagnostics -Value $line
+                Write-Host $line
+            }
+            # LocalDB API errors may omit the private token. Record only
+            # provider, ID and timestamp for unattributed events, not messages.
+            $apiEvents = @(Get-WinEvent -FilterHashtable @{LogName="Application"; StartTime=$privateStartupStarted.ToLocalTime()} -MaxEvents 500 -ErrorAction Stop |
+                Where-Object { $_.ProviderName -match 'SQLLocalDB|SQL Server Local DB' })
+            foreach ($event in $apiEvents | Select-Object -First 30) {
+                $line = "LocalDB API event (unattributed) id=$($event.Id) provider=$($event.ProviderName) time=$($event.TimeCreated)"
+                Add-Content -LiteralPath $diagnostics -Value $line
+                Write-Host $line
             }
         } catch {
             Add-Content -LiteralPath $diagnostics -Value ("Private event diagnostics unavailable: " + $_.Exception.Message)
@@ -507,6 +531,14 @@ function Test-SqlReady {
             if ($privateMountAttempted) { Assert-PrivateStartupStorage }
             $script:privateSqlDirectory = [IO.Path]::GetFullPath((Split-Path -Parent $masterFile))
             Assert-CompatibleStorage $privateSqlDirectory
+            if ($privateMountAttempted) {
+                $marker = Join-Path $privateVolumeRoot ("NosGM-private-" + $token + ".marker")
+                if (Test-Path -LiteralPath $marker) {
+                    if ((Get-Content -LiteralPath $marker -Raw).Trim() -cne $token) {
+                        throw "Unexpected private volume token."
+                    }
+                } else { Set-Content -LiteralPath $marker -Value $token -Encoding ASCII }
+            }
             $command.CommandText = "SELECT CONVERT(nvarchar(4000),SERVERPROPERTY('InstanceDefaultDataPath')), CONVERT(nvarchar(4000),SERVERPROPERTY('InstanceDefaultLogPath'))"
             $reader = $command.ExecuteReader()
             try {
@@ -530,6 +562,7 @@ function Test-SqlReady {
 }
 function Start-PrivateInstance([bool]$AllowCreate) {
     $maximumAttempts = 4
+    $script:privateStartupStarted = [DateTime]::UtcNow
     for ($attempt = 1; $attempt -le $maximumAttempts; $attempt++) {
         try {
             Assert-PrivateStartupStorage
