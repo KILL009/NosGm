@@ -30,7 +30,11 @@ $privateDiskPath = Join-Path $privateStorageRoot "LocalDB.vhdx"
 $privateStorageTarget = $null
 $privateStorageCreated = $false
 $privateDiskCreated = $false
-$privateJunctionAttempted = $false
+$privateMountAttempted = $false
+$privateVolumeGuid = $null
+$privatePartitionNumber = $null
+$privateVolumeRoot = $null
+$privateStartupStarted = [DateTime]::UtcNow
 $privateSqlDirectory = $null
 $local = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
 if ($null -ne $local) {
@@ -49,6 +53,7 @@ function Initialize-StorageProbe {
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 public static class NosGMPrivateStorageProbe {
@@ -69,6 +74,15 @@ public static class NosGMPrivateStorageProbe {
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle,
         int infoClass, out StorageInfo info, uint size);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetVolumeNameForVolumeMountPointW(string path, StringBuilder name, uint length);
+    public static string VolumeName(string path) {
+        var name = new StringBuilder(1024);
+        if (!GetVolumeNameForVolumeMountPointW(path, name, (uint)name.Capacity))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        return name.ToString();
+    }
     public static StorageInfo Query(string path) {
         using (var h = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
             if (h.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -108,10 +122,11 @@ function Assert-CompatibleStorage([string]$Path) {
 function Set-PrivateSqlFileAccess([bool]$RepairFiles) {
     if (-not $privateStorageCreated -or [string]::IsNullOrEmpty($privateStorageTarget) -or
         $instance -cne "NosGMTestKit_$token" -or $token -cnotmatch '^[0-9a-f]{32}$' -or
-        (Split-Path -Leaf $privateStorageTarget) -cne $instance -or
+        $privateStorageTarget -cne $privateVolumeRoot -or
         $env:GITHUB_ACTIONS -ne "true" -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") {
         throw "Refusing non-private SQL file access changes."
     }
+    Assert-PrivateVolumeIdentity
     $target = Get-Item -LiteralPath $privateStorageTarget -Force
     if (-not $target.PSIsContainer -or ($target.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
         throw "Private backing directory is not an ordinary directory."
@@ -155,6 +170,30 @@ function Set-PrivateSqlFileAccess([bool]$RepairFiles) {
             $handle.Dispose()
             Write-Host "[Private SQL access] Verified read/write access to $($file.Name)"
         }
+    }
+}
+# Resolve only the partition belonging to the newly created image.
+function Get-PrivateVolumePartition {
+    if (-not $privateDiskCreated -or [string]::IsNullOrEmpty($privateVolumeGuid) -or
+        (Split-Path -Parent $privateDiskPath) -cne $privateStorageRoot -or
+        (Split-Path -Leaf $privateStorageRoot) -cne "NosGMStorage-$token") {
+        throw "Private volume identity missing."
+    }
+    $image = Get-DiskImage -ImagePath $privateDiskPath -ErrorAction Stop
+    $disks = @($image | Get-Disk -ErrorAction Stop)
+    if (-not $image.Attached -or $disks.Count -ne 1 -or $disks[0].IsBoot -or $disks[0].IsSystem) {
+        throw "Private volume image identity mismatch."
+    }
+    $parts = @($disks[0] | Get-Partition -ErrorAction Stop | Where-Object { $_.PartitionNumber -eq $privatePartitionNumber })
+    if ($parts.Count -ne 1 -or -not (@($parts[0].AccessPaths) -contains $privateVolumeGuid)) {
+        throw "Private volume partition identity mismatch."
+    }
+    return $parts[0]
+}
+function Assert-PrivateVolumeIdentity {
+    $null = Get-PrivateVolumePartition
+    if ([NosGMPrivateStorageProbe]::VolumeName($privateVolumeRoot) -cne $privateVolumeGuid) {
+        throw "Private drive letter no longer identifies the owned image."
     }
 }
 function Initialize-PrivateStorage {
@@ -255,31 +294,47 @@ function Initialize-PrivateStorage {
         if ($volumes.Count -ne 1) { throw "Private formatted volume was not found." }
         $volumeRoot = ([string]$volumes[0].DriveLetter) + ":\"
         Assert-CompatibleStorage $volumeRoot
-        $script:privateStorageTarget = Join-Path $volumeRoot ("NosGMTestKit_" + $token)
+        $script:privateVolumeRoot = $volumeRoot
+        $script:privateStorageTarget = $volumeRoot
+        $script:privateVolumeGuid = [NosGMPrivateStorageProbe]::VolumeName($volumeRoot)
+        $partitions = @(Get-DiskImage -ImagePath $privateDiskPath | Get-Disk | Get-Partition | Where-Object { $_.DriveLetter -eq $volumes[0].DriveLetter })
+        if ($partitions.Count -ne 1) { throw "Private partition not found." }
+        $script:privatePartitionNumber = $partitions[0].PartitionNumber
     }
-    New-Item -ItemType Directory -Path $privateStorageTarget | Out-Null
+    Assert-PrivateVolumeIdentity
     Assert-CompatibleStorage $privateStorageTarget
     Set-PrivateSqlFileAccess $false
-    $script:privateJunctionAttempted = $true
-    New-Item -ItemType Junction -Path $instancePath -Target $privateStorageTarget | Out-Null
-    # Verify the actual redirected directory, not just the backing volume.
-    Assert-CompatibleStorage $instancePath
-    Write-Host "[PASS] Private LocalDB instance redirected to compatible disposable storage."
-    if ($ForcePrivateVhdx -and (-not $privateDiskCreated -or -not $privateJunctionAttempted -or [IO.Path]::GetExtension($privateDiskPath) -cne ".vhdx")) {
+    # A volume mount point, unlike a directory junction, maps the volume
+    # itself into the exact instance directory. No shared profile path moves.
+    New-Item -ItemType Directory -Path $instancePath | Out-Null
+    $script:privateMountAttempted = $true
+    $partition = Get-PrivateVolumePartition
+    Add-PartitionAccessPath -DiskNumber $partition.DiskNumber -PartitionNumber $partition.PartitionNumber -AccessPath ($instancePath + "\") -ErrorAction Stop
+    Assert-PrivateStartupStorage
+    Set-Content -LiteralPath (Join-Path $privateVolumeRoot ("NosGM-private-" + $token + ".marker")) -Value $token -Encoding ASCII
+    Write-Host "[PASS] Private LocalDB volume mount verified: $privateVolumeGuid"
+    if ($ForcePrivateVhdx -and (-not $privateDiskCreated -or -not $privateMountAttempted -or [IO.Path]::GetExtension($privateDiskPath) -cne ".vhdx")) {
         throw "Controlled VHDX validation did not establish private redirection."
     }
 }
 function Remove-PrivateStorage {
-    if ($privateJunctionAttempted -and (Test-Path -LiteralPath $instancePath)) {
-        if ($instance -cne "NosGMTestKit_$token") { throw "Unexpected private junction name." }
-        $junction = Get-Item -LiteralPath $instancePath -Force
-        if (($junction.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -or
-            $junction.LinkType -ne "Junction" -or
-            -not (@($junction.Target | ForEach-Object { ([string]$_).TrimEnd([char]92) }) -contains $privateStorageTarget.TrimEnd([char]92))) {
-            throw "Refusing to remove an unexpected directory or junction."
+    if ($privateMountAttempted) {
+        $partition = Get-PrivateVolumePartition
+        $mountPath = $instancePath + "\"
+        if (@($partition.AccessPaths) -contains $mountPath) {
+            if ([NosGMPrivateStorageProbe]::VolumeName($mountPath) -cne $privateVolumeGuid) {
+                throw "Refusing to remove an unexpected volume mount."
+            }
+            Remove-PartitionAccessPath -DiskNumber $partition.DiskNumber -PartitionNumber $partition.PartitionNumber -AccessPath $mountPath -ErrorAction Stop
         }
-        # Nonrecursive deletion removes the junction, never follows its target.
-        [IO.Directory]::Delete($instancePath, $false)
+        if (Test-Path -LiteralPath $instancePath) {
+            $entry = Get-Item -LiteralPath $instancePath -Force
+            if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+                @(Get-ChildItem -LiteralPath $instancePath -Force).Count -ne 0) {
+                throw "Refusing to remove unexpected nonempty private mount directory."
+            }
+            [IO.Directory]::Delete($instancePath,$false)
+        }
     }
     if ($privateDiskCreated -and (Test-Path -LiteralPath $privateDiskPath -PathType Leaf)) {
         $image = Get-DiskImage -ImagePath $privateDiskPath -ErrorAction Stop
@@ -370,20 +425,15 @@ function Write-PrivateDiagnostics {
     }
 }
 function Assert-PrivateStartupStorage {
-    if ($privateJunctionAttempted) {
-        if ((Split-Path -Leaf $privateStorageTarget) -cne $instance) {
-            throw "Private storage target must preserve the exact instance name."
+    if ($privateMountAttempted) {
+        Assert-PrivateVolumeIdentity
+        $mountPath = $instancePath + "\"
+        $partition = Get-PrivateVolumePartition
+        if (-not (@($partition.AccessPaths) -contains $mountPath) -or
+            [NosGMPrivateStorageProbe]::VolumeName($mountPath) -cne $privateVolumeGuid) {
+            throw "Private LocalDB volume mount identity mismatch."
         }
-        if (-not (Test-Path -LiteralPath $instancePath -PathType Container)) {
-            throw "Private LocalDB junction disappeared before startup."
-        }
-        $entry = Get-Item -LiteralPath $instancePath -Force
-        if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -or
-            $entry.LinkType -ne "Junction" -or
-            -not (@($entry.Target | ForEach-Object { ([string]$_).TrimEnd([char]92) }) -contains $privateStorageTarget.TrimEnd([char]92))) {
-            throw "Private LocalDB startup junction identity mismatch."
-        }
-        Assert-CompatibleStorage $privateStorageTarget
+        Assert-CompatibleStorage $privateVolumeRoot
         Assert-CompatibleStorage $instancePath
     } else {
         Assert-CompatibleStorage $instanceParent
@@ -443,19 +493,20 @@ function Test-SqlReady {
             finally { $reader.Dispose() }
             if ($paths.Count -lt 8) { throw "Unexpected system database file count." }
             $allowedDirectories = @($instancePath)
-            if ($privateJunctionAttempted) { $allowedDirectories += $privateStorageTarget }
+            if ($privateMountAttempted) { $allowedDirectories += $privateStorageTarget }
             $allowedDirectories = @($allowedDirectories | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd([char]92) })
             foreach ($file in $paths) {
                 $directory = [IO.Path]::GetFullPath((Split-Path -Parent $file)).TrimEnd([char]92)
                 if ($allowedDirectories -notcontains $directory) { throw "SQL system file escaped the private instance directory." }
-                Assert-CompatibleStorage $directory
+                Assert-CompatibleStorage (Split-Path -Parent $file)
             }
             $command.CommandText = "SELECT physical_name FROM sys.master_files WHERE database_id=1 AND file_id=1"
             $masterFile = [string]$command.ExecuteScalar()
             $masterDirectory = [IO.Path]::GetFullPath((Split-Path -Parent $masterFile)).TrimEnd([char]92)
             if ($allowedDirectories -notcontains $masterDirectory) { throw "Unexpected master database directory." }
-            Assert-CompatibleStorage $masterDirectory
-            $script:privateSqlDirectory = $masterDirectory
+            if ($privateMountAttempted) { Assert-PrivateStartupStorage }
+            $script:privateSqlDirectory = [IO.Path]::GetFullPath((Split-Path -Parent $masterFile))
+            Assert-CompatibleStorage $privateSqlDirectory
             $command.CommandText = "SELECT CONVERT(nvarchar(4000),SERVERPROPERTY('InstanceDefaultDataPath')), CONVERT(nvarchar(4000),SERVERPROPERTY('InstanceDefaultLogPath'))"
             $reader = $command.ExecuteReader()
             try {
@@ -463,7 +514,7 @@ function Test-SqlReady {
                 for ($i = 0; $i -lt 2; $i++) {
                     if ($reader.IsDBNull($i)) { throw "SQL default database path unavailable." }
                     $defaultPath = $reader.GetString($i)
-                    if ($privateJunctionAttempted) {
+                    if ($privateMountAttempted) {
                         # LocalDB may retain its native user-profile default
                         # on an 8 KB volume. The harness creates every database
                         # with explicit files beside verified private master.
@@ -515,7 +566,7 @@ function Start-PrivateInstance([bool]$AllowCreate) {
                 $stopped = $false
                 try { Invoke-LocalDb @("stop",$instance) | Out-Null; $stopped = $true }
                 catch { Write-Warning "Private startup stop failed: $($_.Exception.Message)" }
-                if ($stopped -and $privateJunctionAttempted) { Set-PrivateSqlFileAccess $true }
+                if ($stopped -and $privateMountAttempted) { Set-PrivateSqlFileAccess $true }
             }
             Start-Sleep -Seconds ([int](3 * [Math]::Pow(2,$attempt-1)))
         }
@@ -545,12 +596,15 @@ function Remove-RegisteredPrivateInstance {
 function Invoke-Probe([string]$Mode) {
     if ([string]::IsNullOrEmpty($privateSqlDirectory)) { throw "Private SQL file placement not verified." }
     $previous = [Environment]::GetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_DIRECTORY","Process")
+    $previousVolume = [Environment]::GetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_VOLUME_ROOT","Process")
     try {
         [Environment]::SetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_DIRECTORY",$privateSqlDirectory,"Process")
+        [Environment]::SetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_VOLUME_ROOT",$privateVolumeRoot,"Process")
         & $exe $Mode $token
         if ($LASTEXITCODE -ne 0) { throw "SQL integration mode $Mode failed ($LASTEXITCODE)." }
     } finally {
         [Environment]::SetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_DIRECTORY",$previous,"Process")
+        [Environment]::SetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_VOLUME_ROOT",$previousVolume,"Process")
     }
 }
 
@@ -793,7 +847,7 @@ finally {
     }
     if ($null -ne $cleanupFailure -and $null -eq $primaryFailure) { throw $cleanupFailure }
     if ($ForcePrivateVhdx -and $null -eq $primaryFailure -and $null -eq $cleanupFailure) {
-        if (-not $privateDiskCreated -or -not $privateJunctionAttempted -or -not $databaseMayExist -or
+        if (-not $privateDiskCreated -or -not $privateMountAttempted -or -not $databaseMayExist -or
             [IO.Path]::GetExtension($privateDiskPath) -cne ".vhdx" -or (Test-PrivateInstance) -or
             (Test-Path -LiteralPath $instancePath) -or (Test-Path -LiteralPath $privateStorageRoot)) {
             throw "Controlled VHDX validation did not complete the private lifecycle."
