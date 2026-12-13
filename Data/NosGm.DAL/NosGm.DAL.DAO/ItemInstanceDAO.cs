@@ -333,11 +333,12 @@ namespace NosGm.DAL.DAO
                 var keys = affectedIds.Skip(offset).Take(256).ToList();
                 var parameters = keys.Select((id, index) =>
                     new SqlParameter("@item" + index, id)).ToArray();
-                string sql = "SELECT Id FROM dbo.ItemInstance WITH (UPDLOCK,HOLDLOCK) WHERE Id IN (" +
+                string sql = "SELECT * FROM dbo.ItemInstance WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK) WHERE Id IN (" +
                     string.Join(",", parameters.Select(p => p.ParameterName)) + ") ORDER BY Id";
-                context.Database.SqlQuery<Guid>(sql, parameters.Cast<object>().ToArray()).ToList();
-                var found = context.ItemInstance.Where(row => keys.Contains(row.Id)).ToList()
-                    .ToDictionary(row => row.Id);
+                // DbSet.SqlQuery tracks the locked entities. No second
+                // optimizer-selected scan of the entire inventory is needed.
+                var found = context.ItemInstance.SqlQuery(sql, parameters.Cast<object>().ToArray())
+                    .ToList().ToDictionary(row => row.Id);
                 foreach (var key in keys)
                 {
                     ItemInstance row;
@@ -395,28 +396,32 @@ namespace NosGm.DAL.DAO
             }
             if (ownerId.HasValue && accountId.HasValue)
             {
-                var affected = items.Concat(deletions).Select(item => item.Id).ToList();
-                var accountOwners = context.Character.Where(c => c.AccountId == accountId.Value)
-                    .Select(c => c.CharacterId).ToList();
-                var warehouseSlots = new HashSet<short>(context.ItemInstance
-                    .Where(item => accountOwners.Contains(item.CharacterId) &&
-                        item.Type == InventoryType.Warehouse && !affected.Contains(item.Id))
-                    .Select(item => item.Slot).ToList());
-                foreach (var dto in items.Where(item => item.Type == InventoryType.Warehouse))
-                    if (!warehouseSlots.Add(dto.Slot)) return false;
+                var affected = new HashSet<Guid>(affectedIds);
+                var warehouse = items.Where(item => item.Type == InventoryType.Warehouse).ToList();
+                if (warehouse.Count != 0)
+                {
+                    var accountOwners = context.Database.SqlQuery<long>(
+                        "SELECT CharacterId FROM dbo.[Character] WITH (HOLDLOCK,ROWLOCK,INDEX(IX_NosGM_EconomyAccountCharacter),FORCESEEK) WHERE AccountId=@account ORDER BY CharacterId",
+                        new SqlParameter("@account", accountId.Value)).ToList();
+                    var warehouseSlots = new HashSet<short>();
+                    foreach (long id in accountOwners)
+                        foreach (var slot in ReadOccupiedSlots(context, id, true))
+                            if (!affected.Contains(slot.Id)) warehouseSlots.Add(slot.Slot);
+                    foreach (var dto in warehouse)
+                        if (!warehouseSlots.Add(dto.Slot)) return false;
+                }
 
-                // Check ordinary player inventory destinations against rows
-                // not present in this batch. Never infer deletion from absence.
-                var slots = new HashSet<string>(context.ItemInstance
-                    .Where(item => item.CharacterId == ownerId.Value &&
-                        (item.Type == InventoryType.Main || item.Type == InventoryType.Etc ||
-                         item.Type == InventoryType.Equipment || item.Type == InventoryType.Raid) &&
-                        !affected.Contains(item.Id))
-                    .Select(item => new { item.Type, item.Slot }).ToList()
-                    .Select(item => (int)item.Type + ":" + item.Slot));
-                foreach (var dto in items.Where(item => item.Type == InventoryType.Main ||
-                    item.Type == InventoryType.Etc || item.Type == InventoryType.Equipment || item.Type == InventoryType.Raid))
-                    if (!slots.Add((int)dto.Type + ":" + dto.Slot)) return false;
+                var ordinary = items.Where(item => item.Type == InventoryType.Main ||
+                    item.Type == InventoryType.Etc || item.Type == InventoryType.Equipment ||
+                    item.Type == InventoryType.Raid).ToList();
+                if (ordinary.Count != 0)
+                {
+                    var slots = new HashSet<string>(ReadOccupiedSlots(context, ownerId.Value, false)
+                        .Where(item => !affected.Contains(item.Id))
+                        .Select(item => item.TypeValue + ":" + item.Slot));
+                    foreach (var dto in ordinary)
+                        if (!slots.Add((int)dto.Type + ":" + dto.Slot)) return false;
+                }
             }
             foreach (var dto in deletions) context.ItemInstance.Remove(rows[dto.Id]);
             foreach (var dto in items)
@@ -442,6 +447,26 @@ namespace NosGm.DAL.DAO
             return true;
         }
 
+        private sealed class OccupiedSlot
+        {
+            public OccupiedSlot() { }
+            public Guid Id { get; set; }
+            public short Slot { get; set; }
+            public int TypeValue { get; set; }
+        }
+
+        private static List<OccupiedSlot> ReadOccupiedSlots(NosGmContext context, long owner, bool warehouse)
+        {
+            // A covering seek keeps the serializable predicate/range protection
+            // without locking unrelated owners through a table scan.
+            string types = warehouse ? "10" : "0,1,2,23";
+            return context.Database.SqlQuery<OccupiedSlot>(
+                "SELECT Id,Slot,CONVERT(int,Type) AS TypeValue FROM dbo.ItemInstance " +
+                "WITH (HOLDLOCK,ROWLOCK,INDEX(IX_NosGM_EconomyOwnerTypeSlot),FORCESEEK) " +
+                "WHERE CharacterId=@owner AND Type IN (" + types + ")",
+                new SqlParameter("@owner", owner)).ToList();
+        }
+
         internal static void RefreshVersions(NosGmContext context, IList<ItemInstanceDTO> items,
             Dictionary<Guid, ItemInstance> written)
         {
@@ -452,8 +477,11 @@ namespace NosGm.DAL.DAO
             for (int offset = 0; offset < ids.Count; offset += 256)
             {
                 var keys = ids.Skip(offset).Take(256).ToList();
-                var durable = context.ItemInstance.AsNoTracking()
-                    .Where(row => keys.Contains(row.Id)).ToList();
+                var parameters = keys.Select((id,index) => new SqlParameter("@item" + index,id)).ToArray();
+                string sql = "SELECT * FROM dbo.ItemInstance WITH (ROWLOCK,FORCESEEK) WHERE Id IN (" +
+                    string.Join(",",parameters.Select(p=>p.ParameterName)) + ")";
+                var durable = context.ItemInstance.SqlQuery(sql,parameters.Cast<object>().ToArray())
+                    .AsNoTracking().ToList();
                 if (durable.Count != keys.Count)
                     throw new InvalidOperationException("Checkpoint durable row count mismatch.");
                 foreach (var row in durable) written[row.Id] = row;
