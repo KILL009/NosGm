@@ -17,6 +17,7 @@ export MSSQL_SA_PASSWORD="N9!a$(openssl rand -hex 24)"
 echo "::add-mask::$MSSQL_SA_PASSWORD"
 assert_owned() {
     [[ "$cid" =~ ^[0-9a-f]{64}$ ]] &&
+    [[ "$(docker inspect -f '{{.Image}}' "$cid")" == "$image_id" ]] &&
     [[ "$(docker inspect -f '{{index .Config.Labels "org.nosgm.testkit.token"}}' "$cid")" == "$token" ]] &&
     [[ "$(docker inspect -f '{{.Name}}' "$cid")" == "/$name" ]] &&
     [[ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$cid")" == none ]] &&
@@ -73,7 +74,9 @@ start_container() {
     assert_owned
 }
 sql() {
-    assert_owned
+    # Explicit return is required even when the caller uses an if/pipeline:
+    # Bash may suppress errexit inside conditional functions.
+    assert_owned || return 1
     # Password is inherited only within the owned container, not passed
     # as a sqlcmd argument or printed in the logs.
     docker exec -i "$cid" /bin/bash -c '
@@ -81,7 +84,7 @@ sql() {
         export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"
         tool=/opt/mssql-tools18/bin/sqlcmd
         if [[ ! -x "$tool" ]]; then tool=/opt/mssql-tools/bin/sqlcmd; fi
-        exec "$tool" -S tcp:127.0.0.1,1433 -U sa -C -b -l 5 -t "$2" -d "$1" -i /dev/stdin
+        exec "$tool" -S tcp:127.0.0.1,1433 -U sa -C -b -r1 -l 5 -t "$2" -d "$1" -i /dev/stdin
     ' bash "$1" "$2"
 }
 ready() {
