@@ -1170,6 +1170,91 @@ environment or registry edits, no shared profile movement, no
 production code changes. Validation remains pending on Windows;
 a successful forced 4 KB run would still not certify an 8 KB host.
 
+
+#### Reliability 4.0 successful validation and Economic Persistence Optimization 5.0
+
+Commit `5b0751f50aced26265ee7ce10e21e91040456105` passed all 15
+workflows in [Windows run 49130892441](https://github.com/KILL009/NosGm/actions/runs/49130892441).
+All 24 advanced SQL scenarios passed both in the ordinary native
+[build job](https://github.com/KILL009/NosGm/actions/runs/49130892441/job/151133471893)
+and in the mandatory [controlled VHDX job](https://github.com/KILL009/NosGm/actions/runs/49130892441/job/151136797368).
+The latter verified two distinct private instance lifecycles, first
+for integration/recovery and advanced tests, then for the additional
+pooled soak. Both created the exact randomized name and reached SQL
+readiness at attempt 1/probe 1. System files and fixture data/log
+files were verified inside the profile on the owned 512-logical/
+4096-physical VHDX. Restart, deletion and storage release succeeded.
+The native runner was compatible (4 KB) in both forced invocations;
+actual native 8192-byte host validation remains outstanding.
+
+| 250-account soak | Operations | Submit p50/p95/p99 (ms) | Max submit (ms) | Admission p99 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| [5 min unpooled](https://github.com/KILL009/NosGm/actions/runs/49130892441/job/151136797383) | 3000 | 24.53/46.68/64.08 | 429.61 | 0.01 |
+| [5 min pooled](https://github.com/KILL009/NosGm/actions/runs/49130892441/job/151136797413) | 3000 | 28.10/51.44/76.07 | 464.49 | 0.00 |
+| [15 min pooled](https://github.com/KILL009/NosGm/actions/runs/49130892441/job/151136797356) | 9000 | 21.49/80.03/347.11 | 1407.29 | 68.83 |
+| [30 min pooled](https://github.com/KILL009/NosGm/actions/runs/49130892441/job/151136797432) | 18000 | 30.62/89.45/178.41 | 626.99 | 0.01 |
+| [5 min VHDX pooled](https://github.com/KILL009/NosGm/actions/runs/49130892441/job/151136797368) | 3000 | 24.00/47.29/135.92 | 2622.19 | 0.03 |
+
+All five soaks maintained 10.00 scheduled TPS, exact conservation,
+zero deadlock graphs and zero SQL 1205 events. Their 36,000 operations
+bring the cumulative evidence to 189,000 operations, 315 minutes
+(23 successful independent soaks), 157,500 checkpoints and 7,875
+each of trades, listings, purchases and recollections. Deliberate
+deadlock/rollback scenarios and failed startup jobs are excluded.
+This is not a certification of real-client World-server capacity.
+
+The successful process-local USERPROFILE/LOCALAPPDATA approach is
+retained unchanged. Do not reintroduce the failed junction or
+volume-root mount strategy. The forced VHDX job remains mandatory
+and exact SQL instance/file placement plus fail-closed cleanup
+remain required. No global environment or registry changes.
+
+The VHDX soak had a 2619.69 ms SQL transaction maximum, 2137.63 ms
+admission maximum and eight queued operations. Round 3 sampled
+two WRITELOG requests for consecutive intervals, reaching 2266 ms
+wait with both permits occupied and no sampled blocked request.
+The previous native pooled five-minute job had a p99 of 76.07 ms
+versus VHDX 135.92 ms, but these were different runner instances,
+not a paired comparison. Database aggregate write-stall deltas
+were 127023 ms / 4409 writes (native) and 10016 ms / 4499 writes
+(VHDX); such aggregate counters mix data and log files and cannot
+explain the individual outlier or prove VHDX superiority.
+
+Optimization 5.0 introduces read-only diagnostics: EF6 transaction
+commit callbacks with separate p50/p95/p99/max, count of callbacks,
+errors and bounded timestamped slow commits. This covers EF-mediated
+commits, not arbitrary direct ADO.NET commits. Zero callback coverage
+is explicitly reported, not inferred from operation count. The
+existing monitor also samples log-file-specific writes, bytes and
+write stalls, data/log allocated pages, configured growth units,
+used log bytes and delayed durability. Sampled size changes identify
+growth windows but not exact autogrowth event duration; aggregate
+I/O stall per completed write is not a percentile or device latency.
+The test asserts delayed durability DISABLED and monotonic log
+counters; no recovery model, durability, growth configuration,
+production SQL code, gate limit or pooling parameters are changed.
+See EF6 IDbTransactionInterceptor and SQL file IO documentation:
+https://learn.microsoft.com/en-us/dotnet/api/system.data.entity.infrastructure.interception.idbtransactioninterceptor?view=entity-framework-6.2.0
+https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-io-virtual-file-stats-transact-sql.
+
+Two new comparison jobs use the exact compiled DLLs and identical
+fresh five-minute pooled workloads with 250 synthetic accounts,
+one native then VHDX, the other VHDX then native. Each pair runs
+sequentially on a single runner, with private database/instance
+cleanup between arms. The opposite order helps expose warmup/order
+bias; only two paired repetitions are not a statistical guarantee.
+The native arm explicitly requires compatible native storage;
+an incompatible host fails that comparison rather than silently
+substituting redirected storage. The original ordinary integration,
+four long matrix jobs, and mandatory VHDX integration/soak remain
+unchanged. Both arm logs and startup diagnostics are retained.
+Require actual storage identity, exact conservation and durability
+evidence for each arm. Compare commit and end-to-end percentiles,
+log-specific IO and size-change windows; do not interpret repeated
+summary lines as additional workloads. No performance gains are
+claimed until the new CI results are available. Keep draft and
+unmerged.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
