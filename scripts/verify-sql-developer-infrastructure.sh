@@ -90,7 +90,7 @@ sql() {
         export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"
         tool=/opt/mssql-tools18/bin/sqlcmd
         if [[ ! -x "$tool" ]]; then tool=/opt/mssql-tools/bin/sqlcmd; fi
-        exec "$tool" -S tcp:127.0.0.1,1433 -U sa -C -b -r1 -l 5 -t "$2" -d "$1" -i /dev/stdin
+        exec "$tool" -S tcp:127.0.0.1,1433 -U sa -C -b -r1 -W -w 512 -l 5 -t "$2" -d "$1" -i /dev/stdin
     ' bash "$1" "$2"
 }
 ready() {
@@ -182,8 +182,9 @@ stage="observe-uncommitted-transaction"
 observe_transaction() {
     sql "$db" 10 <<SQL
 SET NOCOUNT ON;
-DECLARE @matches int;
-SELECT @matches=COUNT(*)
+DECLARE @observed TABLE(session_id int, transaction_id bigint, log_records bigint);
+INSERT @observed
+SELECT s.session_id,st.transaction_id,d.database_transaction_log_record_count
 FROM sys.dm_exec_sessions s
 JOIN sys.dm_exec_requests r ON r.session_id=s.session_id
 JOIN sys.dm_tran_session_transactions st ON st.session_id=s.session_id
@@ -196,22 +197,17 @@ WHERE s.is_user_process=1 AND s.session_id<>@@SPID
  AND a.transaction_type=1 AND a.transaction_state=2
  AND d.database_id=DB_ID() AND d.database_transaction_state=4
  AND d.database_transaction_log_record_count>0;
-IF @matches=1
-BEGIN
- SELECT CONCAT('NOSGM_ACTIVE_TRANSACTION_CONFIRMED session=',s.session_id,
-  ' transaction=',st.transaction_id,' log_records=',d.database_transaction_log_record_count)
- FROM sys.dm_exec_sessions s
- JOIN sys.dm_tran_session_transactions st ON st.session_id=s.session_id
- JOIN sys.dm_tran_database_transactions d ON d.transaction_id=st.transaction_id
- WHERE s.context_info=0x$token AND d.database_id=DB_ID()
-  AND st.is_user_transaction=1;
-END
-ELSE IF @matches>1 THROW 51012,'Ambiguous tagged transaction',1;
+IF (SELECT COUNT(*) FROM @observed)>1 THROW 51012,'Ambiguous tagged transaction',1;
+SELECT CONVERT(varchar(160),CONCAT('NOSGM_ACTIVE_TRANSACTION_CONFIRMED session=',session_id,
+ ' transaction=',transaction_id,' log_records=',log_records))
+FROM @observed;
 GO
 SQL
 }
 confirmed=false
+observer_deadline=$((SECONDS+60))
 for attempt in $(seq 1 45); do
+    if (( SECONDS >= observer_deadline )); then break; fi
     if ! kill -0 "$worker" 2>/dev/null; then
         echo "Worker exited before independent transaction confirmation" >&2
         cat "$out/uncommitted.log" >&2
@@ -242,6 +238,11 @@ kill -0 "$worker"
 # Reconfirm directly before killing the owned container.
 observe_transaction >"$out/observer-before-kill.log" 2>&1
 grep -Eq '^[[:space:]]*NOSGM_ACTIVE_TRANSACTION_CONFIRMED session=[0-9]+ transaction=[0-9]+ log_records=[1-9][0-9]*[[:space:]]*$' "$out/observer-before-kill.log"
+# Same session/transaction, not merely a second matching observation.
+first_identity=$(grep -Eo 'session=[0-9]+ transaction=[0-9]+' "$out/observer-confirmed.log")
+last_identity=$(grep -Eo 'session=[0-9]+ transaction=[0-9]+' "$out/observer-before-kill.log")
+[[ "$first_identity" == "$last_identity" ]]
+echo "[PASS] Independently verified active write transaction: $last_identity"
 old_cid="$cid"
 docker kill --signal KILL "$cid" >/dev/null
 [[ "$(docker inspect -f '{{.State.ExitCode}}' "$cid")" == 137 ]]
