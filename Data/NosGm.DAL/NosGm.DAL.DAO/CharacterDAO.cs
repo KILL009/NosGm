@@ -400,18 +400,28 @@ namespace NosGm.DAL.DAO
         internal static bool IsEconomySessionCurrent(NosGmContext context, long characterId, long epoch)
         {
             if (characterId <= 0 || epoch < 0) return false;
-            return context.Database.SqlQuery<int>(
-                @"SELECT CASE WHEN a.EconomySessionEpoch = @epoch
-                    AND (@epoch = 0 OR a.EconomySessionCharacterId = @character)
+            // Discover the account without retaining a read lock on Character,
+            // then acquire Account before Character. Recheck the relationship
+            // under a held character update lock before trusting the epoch.
+            long account = context.Database.SqlQuery<long>(
+                "SELECT AccountId FROM dbo.[Character] WITH (READCOMMITTEDLOCK,FORCESEEK) WHERE CharacterId=@character",
+                new SqlParameter("@character", characterId)).SingleOrDefault();
+            if (account <= 0) return false;
+            bool current = context.Database.SqlQuery<int>(
+                @"SELECT CASE WHEN EconomySessionEpoch=@epoch
+                    AND (@epoch=0 OR EconomySessionCharacterId=@character)
                     THEN 1 ELSE 0 END
-                  FROM dbo.Account a WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK)
-                  INNER JOIN dbo.[Character] c WITH (FORCESEEK) ON c.AccountId=a.AccountId
-                  WHERE c.CharacterId=@character
+                  FROM dbo.Account WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK)
+                  WHERE AccountId=@account
                     AND EXISTS (SELECT 1 FROM sys.triggers
                         WHERE object_id=OBJECT_ID(N'dbo.NosGM_WalletRevision')
                           AND parent_id=OBJECT_ID(N'dbo.Character') AND is_disabled=0)",
-                new SqlParameter("@epoch", epoch),
+                new SqlParameter("@account", account), new SqlParameter("@epoch", epoch),
                 new SqlParameter("@character", characterId)).SingleOrDefault() == 1;
+            if (!current) return false;
+            return context.Database.SqlQuery<long>(
+                "SELECT AccountId FROM dbo.[Character] WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK) WHERE CharacterId=@character",
+                new SqlParameter("@character", characterId)).SingleOrDefault() == account;
         }
 
         public CharacterDTO BeginEconomySession(long accountId, long characterId)
