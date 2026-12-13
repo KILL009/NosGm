@@ -2,11 +2,15 @@ param(
     [ValidateSet(0,5,15,30)][int]$SoakMinutes = 0,
     [switch]$Pooled,
     [switch]$ForcePrivateVhdx,
-    [switch]$RequireNativeStorage
+    [switch]$RequireNativeStorage,
+    [ValidateSet("baseline","APPDATA","TEMP","TMP","HOME","HOMEDRIVE","HOMEPATH","working-directory")][string]$ProfileExperiment = "baseline",
+    [switch]$StartupOnly
 )
 $ErrorActionPreference = "Stop"
 if ($ForcePrivateVhdx -and $RequireNativeStorage) { throw "Storage comparison modes are mutually exclusive." }
 if ($Pooled -and $SoakMinutes -eq 0) { throw "Pooling is limited to isolated soak mode." }
+if ($ProfileExperiment -ne "baseline" -and (-not $ForcePrivateVhdx -or -not $StartupOnly)) { throw "Additional profile paths are restricted to isolated forced VHDX startup experiments." }
+if ($StartupOnly -and (-not $ForcePrivateVhdx -or $SoakMinutes -ne 0 -or $Pooled)) { throw "Startup-only diagnostics require a forced private VHDX and no workload." }
 Set-StrictMode -Version Latest
 
 # No database parameters or production connection strings are accepted.
@@ -29,6 +33,9 @@ $instanceParent = Join-Path $env:LOCALAPPDATA "Microsoft\Microsoft SQL Server Lo
 $instancePath = Join-Path $instanceParent $instance
 $nativeInstancePath = $instancePath
 $profileEnvironmentNames = @("USERPROFILE","LOCALAPPDATA","APPDATA","TEMP","TMP","HOME","HOMEDRIVE","HOMEPATH")
+$overriddenProfileNames = @("USERPROFILE","LOCALAPPDATA")
+if ($ProfileExperiment -cin @("APPDATA","TEMP","TMP","HOME","HOMEDRIVE","HOMEPATH")) { $overriddenProfileNames += $ProfileExperiment }
+$privateStartupValidated = $false
 $originalProfileEnvironment = @{}
 foreach ($name in $profileEnvironmentNames) {
     $originalProfileEnvironment[$name] = [Environment]::GetEnvironmentVariable($name,"Process")
@@ -213,10 +220,10 @@ function Assert-PrivateVolumeIdentity {
 # known-folder registration, machine/user environment or real profile.
 function Set-PrivateProcessEnvironment([bool]$UsePrivate) {
     $values = if ($UsePrivate) { $privateProfileEnvironment } else { $originalProfileEnvironment }
-    foreach ($name in $profileEnvironmentNames) {
+    foreach ($name in $overriddenProfileNames) {
         [Environment]::SetEnvironmentVariable($name,$values[$name],"Process")
     }
-    foreach ($name in $profileEnvironmentNames) {
+    foreach ($name in $overriddenProfileNames) {
         $actual = [Environment]::GetEnvironmentVariable($name,"Process")
         if ([string]$actual -cne [string]$values[$name]) {
             throw "Process environment round-trip mismatch: $name"
@@ -399,6 +406,7 @@ function Initialize-PrivateStorage {
     Assert-PrivateStartupStorage
     Write-StartupPathInventory
     Write-Host "[PASS] Private VHDX process-profile storage verified: $privateVolumeGuid"
+    Write-Host "[Profile experiment] mode=$ProfileExperiment overridden=$($overriddenProfileNames -join ',') private_working_directory=$($ProfileExperiment -ceq 'working-directory')"
     if ($ForcePrivateVhdx -and (-not $privateDiskCreated -or -not $privateProfileActive -or [IO.Path]::GetExtension($privateDiskPath) -cne ".vhdx")) {
         throw "Controlled VHDX validation did not establish private redirection."
     }
@@ -463,7 +471,7 @@ function Invoke-LocalDb([string[]]$Arguments) {
         # SqlLocalDB and its child process inherit a compatible working
         # directory when the private profile is active. The read-only
         # native-profile cleanup enumeration keeps its original directory.
-        if ($privateProfileActive -and $env:USERPROFILE -ceq $privateProfile) {
+        if ($ProfileExperiment -ceq "working-directory" -and $privateProfileActive -and $env:USERPROFILE -ceq $privateProfile) {
             Assert-PrivateVolumeIdentity
             Push-Location -LiteralPath $privateProfile
             $pushed = $true
@@ -590,7 +598,7 @@ function Assert-PrivateStartupStorage {
             $env:USERPROFILE -cne $privateProfile -or $env:LOCALAPPDATA -cne $privateLocalAppData) {
             throw "Private process profile identity mismatch."
         }
-        foreach ($name in $profileEnvironmentNames) {
+        foreach ($name in $overriddenProfileNames) {
             if ([string]([Environment]::GetEnvironmentVariable($name,"Process")) -cne [string]$privateProfileEnvironment[$name]) {
                 throw "Private process environment mismatch: $name"
             }
@@ -599,7 +607,10 @@ function Assert-PrivateStartupStorage {
             $script:identityMismatch = $true
             throw "Unexpected native-profile directory for private instance."
         }
-        if ([IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([char]92) -ine [IO.Path]::GetFullPath($privateTemp).TrimEnd([char]92)) {
+        # TEMP and TMP are intentionally tested individually; GetTempPath can
+        # prefer TMP over TEMP. Only require the private effective path when
+        # the selected TMP override is expected to take precedence.
+        if ($ProfileExperiment -ceq "TMP" -and [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([char]92) -ine [IO.Path]::GetFullPath($privateTemp).TrimEnd([char]92)) {
             throw "Process temporary directory did not resolve to the private VHDX."
         }
         foreach ($directory in @($privateProfile,$privateLocalAppData,$privateTemp,$privateProfileEnvironment["APPDATA"],$instanceParent)) {
@@ -983,6 +994,11 @@ $bindingRedirects
     Initialize-PrivateStorage
     $instanceAttempted = $true
     Start-PrivateInstance $true
+    $script:privateStartupValidated = $true
+    if ($StartupOnly) {
+        Write-Host "[PASS] Isolated VHDX startup experiment $ProfileExperiment; no economic workload executed"
+        return
+    }
     $databaseMayExist = $true
     if ($SoakMinutes -eq 0) {
         Invoke-Probe "run"
@@ -1058,11 +1074,15 @@ finally {
     }
     if ($null -ne $cleanupFailure -and $null -eq $primaryFailure) { throw $cleanupFailure }
     if ($ForcePrivateVhdx -and $null -eq $primaryFailure -and $null -eq $cleanupFailure) {
-        if (-not $privateDiskCreated -or -not $privateProfileActive -or -not $databaseMayExist -or
+        if (-not $privateDiskCreated -or -not $privateProfileActive -or -not $privateStartupValidated -or (-not $StartupOnly -and -not $databaseMayExist) -or
             [IO.Path]::GetExtension($privateDiskPath) -cne ".vhdx" -or (Test-PrivateInstance) -or
             (Test-Path -LiteralPath $instancePath) -or (Test-Path -LiteralPath $privateStorageRoot)) {
             throw "Controlled VHDX validation did not complete the private lifecycle."
         }
-        Write-Host "[PASS] Controlled private VHDX lifecycle: process profile, SQL workload, recovery/cleanup and removal."
+        if ($StartupOnly) {
+            Write-Host "[PASS] Private VHDX startup-only lifecycle: $ProfileExperiment, readiness and removal."
+        } else {
+            Write-Host "[PASS] Controlled private VHDX lifecycle: process profile, SQL workload, recovery/cleanup and removal."
+        }
     }
 }
