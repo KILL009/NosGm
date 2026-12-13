@@ -1663,12 +1663,8 @@ namespace NosGm.Extension.Extension.Packet
                         cooldownReduction -= increaseEnemyCooldownChance[1];
                     }
 
-                    var mpCost = ski.MpCost();
+                    var mpCost = Session.Character.BattleEntity.GetDiscountedMpCost(ski.MpCost());
                     short hpCost = 0;
-
-                    mpCost = (short)(mpCost * ((100 - Session.Character.CellonOptions
-                                                     .Where(s => s.Type == CellonOptionType.MPUsage)
-                                                     .Sum(s => s.Value)) / 100D));
 
                     if (Session.Character.GetBuff(BCardType.CardType.HealingBurningAndCasting,
                             (byte)AdditionalTypes.HealingBurningAndCasting.HPDecreasedByConsumingMP)[0] is int
@@ -3034,12 +3030,8 @@ namespace NosGm.Extension.Extension.Packet
 
             if (characterSkill.CanBeUsed())
             {
-                var mpCost = characterSkill.MpCost();
+                var mpCost = Session.Character.BattleEntity.GetDiscountedMpCost(characterSkill.MpCost());
                 short hpCost = 0;
-
-                mpCost = (short)(mpCost * ((100 - Session.Character.CellonOptions
-                                                 .Where(s => s.Type == CellonOptionType.MPUsage).Sum(s => s.Value)) /
-                                            100D));
 
                 if (Session.Character.GetBuff(CardType.HealingBurningAndCasting,
                         (byte)AdditionalTypes.HealingBurningAndCasting.HPDecreasedByConsumingMP)[0] is int
