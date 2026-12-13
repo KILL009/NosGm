@@ -1,6 +1,7 @@
 param(
     [ValidateSet(0,5,15,30)][int]$SoakMinutes = 0,
-    [switch]$Pooled
+    [switch]$Pooled,
+    [switch]$ForcePrivateVhdx
 )
 $ErrorActionPreference = "Stop"
 if ($Pooled -and $SoakMinutes -eq 0) { throw "Pooling is limited to isolated soak mode." }
@@ -174,12 +175,17 @@ function Initialize-PrivateStorage {
         New-Item -ItemType Directory -Force -Path $instanceParent | Out-Null
     }
     if ((Test-Path -LiteralPath $instancePath) -or (Test-PrivateInstance)) { throw "Private instance name or path already exists." }
-    if (Get-StorageCompatibility $instanceParent) {
+    $nativeCompatible = Get-StorageCompatibility $instanceParent
+    if ($nativeCompatible -and -not $ForcePrivateVhdx) {
         Write-Host "[PASS] Native LocalDB storage compatible; no redirection required."
         return
     }
+    if ($ForcePrivateVhdx) {
+        Write-Host "[Storage] Controlled VHDX validation requested; nativeCompatible=$nativeCompatible"
+    }
 
-    # Native storage is incompatible. Prefer a dedicated private virtual disk
+    # Native storage is incompatible, or controlled redirection was requested.
+    # Prefer a dedicated private virtual disk
     # rather than the shared runner temp volume: the latter had OS error 5
     # opening master.mdf and mastlog.ldf despite compatible sector geometry.
     # Never change a physical disk, registry key or default instance.
@@ -210,17 +216,23 @@ function Initialize-PrivateStorage {
             }
         }
         if (-not $imageCreated) {
-            # Classic VHD is available through Windows' built-in diskpart,
-            # even when the optional Hyper-V service or module is absent.
-            # Only create the image; no diskpart select/format commands.
-            $script:privateDiskPath = Join-Path $privateStorageRoot "LocalDB.vhd"
+            # DiskPart supports VHDX creation without the optional Hyper-V
+            # module. Controlled mode must exercise VHDX, never classic VHD.
+            # Normal mode retains the prior VHD fallback. Only create the
+            # private image; no diskpart select/format commands.
+            if (-not $ForcePrivateVhdx) {
+                $script:privateDiskPath = Join-Path $privateStorageRoot "LocalDB.vhd"
+            }
             $diskpartScript = Join-Path $privateStorageRoot "create-vhd.txt"
             Set-Content -LiteralPath $diskpartScript -Encoding ASCII -Value ('create vdisk file="' + $privateDiskPath + '" maximum=4096 type=expandable')
             $script:privateDiskCreated = $true
             & diskpart.exe /s $diskpartScript
-            if ($LASTEXITCODE -ne 0) { throw "Private VHD creation failed." }
+            if ($LASTEXITCODE -ne 0) { throw "Private virtual disk creation failed." }
         }
         if (-not (Test-Path -LiteralPath $privateDiskPath -PathType Leaf)) { throw "Private disk image was not created." }
+        if ($ForcePrivateVhdx -and [IO.Path]::GetExtension($privateDiskPath) -cne ".vhdx") {
+            throw "Controlled validation requires a VHDX image."
+        }
         $previousDisks = @(Get-Disk | ForEach-Object { $_.Number })
         Mount-DiskImage -ImagePath $privateDiskPath -Access ReadWrite -NoDriveLetter -ErrorAction Stop | Out-Null
         $image = Get-DiskImage -ImagePath $privateDiskPath -ErrorAction Stop
@@ -233,6 +245,7 @@ function Initialize-PrivateStorage {
             ($disk.PhysicalSectorSize -ne 512 -and $disk.PhysicalSectorSize -ne 4096)) {
             throw "Refusing to initialize disk: private image identity or sector geometry invalid."
         }
+        Write-Host "[Storage] Private image=$([IO.Path]::GetExtension($privateDiskPath)) logical=$($disk.LogicalSectorSize) physical=$($disk.PhysicalSectorSize)"
         # Only the disk reached through the newly created image is initialized.
         $disk | Initialize-Disk -PartitionStyle GPT -PassThru -ErrorAction Stop |
             New-Partition -UseMaximumSize -AssignDriveLetter -ErrorAction Stop |
@@ -252,6 +265,9 @@ function Initialize-PrivateStorage {
     # Verify the actual redirected directory, not just the backing volume.
     Assert-CompatibleStorage $instancePath
     Write-Host "[PASS] Private LocalDB instance redirected to compatible disposable storage."
+    if ($ForcePrivateVhdx -and (-not $privateDiskCreated -or -not $privateJunctionAttempted -or [IO.Path]::GetExtension($privateDiskPath) -cne ".vhdx")) {
+        throw "Controlled VHDX validation did not establish private redirection."
+    }
 }
 function Remove-PrivateStorage {
     if ($privateJunctionAttempted -and (Test-Path -LiteralPath $instancePath)) {
@@ -759,6 +775,9 @@ finally {
                     throw "Private instance still exists; refusing to detach its storage."
                 }
                 Remove-PrivateStorage
+                if ((Test-Path -LiteralPath $instancePath) -or (Test-Path -LiteralPath $privateStorageRoot)) {
+                    throw "Private redirection or storage remained after cleanup."
+                }
                 Write-Host "[PASS] Private storage released"
             }
         } catch {
@@ -773,4 +792,12 @@ finally {
         }
     }
     if ($null -ne $cleanupFailure -and $null -eq $primaryFailure) { throw $cleanupFailure }
+    if ($ForcePrivateVhdx -and $null -eq $primaryFailure -and $null -eq $cleanupFailure) {
+        if (-not $privateDiskCreated -or -not $privateJunctionAttempted -or -not $databaseMayExist -or
+            [IO.Path]::GetExtension($privateDiskPath) -cne ".vhdx" -or (Test-PrivateInstance) -or
+            (Test-Path -LiteralPath $instancePath) -or (Test-Path -LiteralPath $privateStorageRoot)) {
+            throw "Controlled VHDX validation did not complete the private lifecycle."
+        }
+        Write-Host "[PASS] Controlled private VHDX lifecycle: redirection, SQL workload, recovery/cleanup and removal."
+    }
 }
