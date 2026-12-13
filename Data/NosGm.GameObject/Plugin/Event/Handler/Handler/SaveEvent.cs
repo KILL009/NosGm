@@ -17,7 +17,7 @@ namespace NosGm.GameObject.Plugin.Event.Handler
         {
             try
             {
-                await SaveAll();
+                await ServerManager.Instance.SaveAll(true).ConfigureAwait(false);
             }
             catch (Exception e)
             {
@@ -25,13 +25,9 @@ namespace NosGm.GameObject.Plugin.Event.Handler
             }
         }
 
-        public static async Task SaveAll()
+        public static Task SaveAll()
         {
-            await Task.WhenAll(ServerManager.Instance.Sessions.Select(async sess =>
-            {
-                await sess.Character.Event.EmitEventAsync(new CharacterSaveEvent());
-            }));
-            DAOFactory.BazaarItemDAO.RemoveOutDated();
+            return ServerManager.Instance.SaveAll();
         }
     }
 }
