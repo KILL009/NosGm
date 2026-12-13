@@ -317,6 +317,7 @@ namespace NosGm.World
             var usedBCardTypes = specialistSkills
                 .SelectMany(skill => skill.BCards ?? new List<BCard>())
                 .Concat(specialistCards.SelectMany(item => item.BCards ?? new List<BCard>()))
+                .Where(bcard => bcard != null)
                 .Select(bcard => (BCardType.CardType)bcard.Type)
                 .Distinct()
                 .OrderBy(type => (byte)type)
@@ -352,6 +353,37 @@ namespace NosGm.World
             Logger.Info($"[SP_AUDIT] PlayerCards={specialistCards.Count} Morphs={specialistMorphs.Count} " +
                         $"Skills={specialistSkills.Count} BCardTypes={usedBCardTypes.Count} " +
                         $"RegisteredHandlers={PluginFacility.RegisteredBCardTypes.Count}");
+
+            // Report every loaded player morph, without assuming that
+            // client data, handler registration or a switch case proves
+            // complete official gameplay support.
+            foreach (int morph in specialistMorphs.OrderBy(value => value))
+            {
+                var cards = specialistCards.Where(item => item.Morph == morph).ToList();
+                var skills = specialistSkills.Where(skill => skill.UpgradeType == morph).ToList();
+                var effects = skills.SelectMany(skill => skill.BCards ?? new List<BCard>())
+                    .Concat(cards.SelectMany(item => item.BCards ?? new List<BCard>()))
+                    .Where(effect => effect != null).ToList();
+                var modernEffects = effects.Where(effect =>
+                    modernSpecialistMechanics.Contains((BCardType.CardType)effect.Type))
+                    .GroupBy(effect => new { effect.Type, effect.SubType })
+                    .OrderBy(group => group.Key.Type).ThenBy(group => group.Key.SubType).ToList();
+
+                Logger.Info($"[SP_MORPH_AUDIT] Morph={morph} Cards={cards.Count} Skills={skills.Count} " +
+                            $"BCards={effects.Count} ModernSubtypes={modernEffects.Count}");
+                foreach (var group in modernEffects)
+                {
+                    var type = (BCardType.CardType)group.Key.Type;
+                    bool registered = PluginFacility.HasBCardHandler(type);
+                    string coverage = !registered ? "MissingHandler"
+                        : ModernSpecialistRules.HasHandledSubtype(type, group.Key.SubType)
+                            ? "KnownHandlerCase" : "SubtypeUnverified";
+                    string message = $"[SP_SUBTYPE_AUDIT] Morph={morph} Type={group.Key.Type} " +
+                                     $"Subtype={group.Key.SubType} Rows={group.Count()} Coverage={coverage}";
+                    if (coverage == "KnownHandlerCase") Logger.Info(message);
+                    else Logger.Warn(message);
+                }
+            }
 
             var expectedSp12 = new Dictionary<int, string>
             {
