@@ -2390,7 +2390,7 @@ namespace NosGm.GameObject.Networking
                 {
                     if (periodic && !InShutdown)
                     {
-                        long due = channelPhase + 30000L * offset / targets.Count;
+                        long due = CheckpointSchedule.DueOffsetMs(offset, targets.Count, 30000, channelPhase);
                         int delay = (int)Math.Max(0, due-clock.ElapsedMilliseconds);
                         // Check shutdown during the wait so a final sweep does
                         // not have to wait out a full stagger interval.
