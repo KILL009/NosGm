@@ -486,8 +486,26 @@ namespace NosGm.DAL.DAO
             return CheckpointGate.Read();
         }
 
-        public async Task<SaveResult> SaveEconomyAsync(CharacterDTO character,
+        // Optional per-call metrics: no callback and no logging of DTO data.
+        // TransactionAttemptsMs includes connection acquisition and disposal,
+        // excluding admission wait and retry backoff.
+        public sealed class CheckpointTiming
+        {
+            public double AdmissionWaitMs { get; internal set; }
+            public double ServiceMs { get; internal set; }
+            public double TransactionAttemptsMs { get; internal set; }
+            public int Attempts { get; internal set; }
+        }
+
+        public Task<SaveResult> SaveEconomyAsync(CharacterDTO character,
             IEnumerable<ItemInstanceDTO> items, IEnumerable<ItemInstanceDTO> expectedDeletions)
+        {
+            return SaveEconomyAsync(character, items, expectedDeletions, null);
+        }
+
+        public async Task<SaveResult> SaveEconomyAsync(CharacterDTO character,
+            IEnumerable<ItemInstanceDTO> items, IEnumerable<ItemInstanceDTO> expectedDeletions,
+            CheckpointTiming timing)
         {
             if (character == null || character.CharacterId <= 0 || character.AccountId <= 0 ||
                 character.Gold < 0 || character.GoldBank < 0 || items == null || expectedDeletions == null)
@@ -497,9 +515,18 @@ namespace NosGm.DAL.DAO
             SaveResult result;
             using (var lease = await CheckpointGate.EnterAsync().ConfigureAwait(false))
             {
-                result = await SaveEconomyCoreAsync(character, items, expectedDeletions, lease)
-                    .ConfigureAwait(false);
-                lease.Complete(result == SaveResult.Updated);
+                if(timing!=null) timing.AdmissionWaitMs=lease.WaitMs;
+                var serviceClock=System.Diagnostics.Stopwatch.StartNew();
+                try
+                {
+                    result = await SaveEconomyCoreAsync(character, items, expectedDeletions, lease, timing)
+                        .ConfigureAwait(false);
+                    lease.Complete(result == SaveResult.Updated);
+                }
+                finally
+                {
+                    if(timing!=null) timing.ServiceMs=serviceClock.Elapsed.TotalMilliseconds;
+                }
             }
             // Aggregate process-local pressure metrics only. Never log
             // connection strings, DTO contents, balances or item identities.
@@ -517,7 +544,7 @@ namespace NosGm.DAL.DAO
 
         private async Task<SaveResult> SaveEconomyCoreAsync(CharacterDTO character,
             IEnumerable<ItemInstanceDTO> items, IEnumerable<ItemInstanceDTO> expectedDeletions,
-            AdaptiveCheckpointGate.Lease lease)
+            AdaptiveCheckpointGate.Lease lease, CheckpointTiming timing)
         {
             if (character == null || character.CharacterId <= 0 || character.AccountId <= 0 ||
                 character.Gold < 0 || character.GoldBank < 0 || items == null || expectedDeletions == null)
@@ -533,6 +560,8 @@ namespace NosGm.DAL.DAO
             {
                 string phase = "open";
                 bool commitStarted = false;
+                var attemptClock=System.Diagnostics.Stopwatch.StartNew();
+                if(timing!=null) timing.Attempts++;
                 try
                 {
                     using (var context = DataAccessHelper.CreateContext())
@@ -603,6 +632,8 @@ namespace NosGm.DAL.DAO
                 }
                 catch (Exception ex)
                 {
+                    // Stop before any retry backoff.
+                    attemptClock.Stop();
                     var sql = FindCheckpointSqlException(ex);
                     bool deadlock = sql != null && sql.Number == 1205;
                     if (deadlock || (sql != null && (sql.Number == -2 || sql.Number == 1222)))
@@ -621,6 +652,10 @@ namespace NosGm.DAL.DAO
                     }
                     Logger.Error(diagnostic + " retry=no", ex);
                     return SaveResult.Error;
+                }
+                finally
+                {
+                    if(timing!=null) timing.TransactionAttemptsMs+=attemptClock.Elapsed.TotalMilliseconds;
                 }
             }
             return SaveResult.Error;
