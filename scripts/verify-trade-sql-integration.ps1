@@ -28,8 +28,13 @@ $diagnostics = Join-Path $root "artifacts/localdb-startup.log"
 $instanceParent = Join-Path $env:LOCALAPPDATA "Microsoft\Microsoft SQL Server Local DB\Instances"
 $instancePath = Join-Path $instanceParent $instance
 $nativeInstancePath = $instancePath
-$originalProfile = [Environment]::GetEnvironmentVariable("USERPROFILE","Process")
-$originalLocalAppData = [Environment]::GetEnvironmentVariable("LOCALAPPDATA","Process")
+$profileEnvironmentNames = @("USERPROFILE","LOCALAPPDATA","APPDATA","TEMP","TMP","HOME","HOMEDRIVE","HOMEPATH")
+$originalProfileEnvironment = @{}
+foreach ($name in $profileEnvironmentNames) {
+    $originalProfileEnvironment[$name] = [Environment]::GetEnvironmentVariable($name,"Process")
+}
+$privateProfileEnvironment = @{}
+$privateTemp = $null
 $privateProfile = $null
 $privateLocalAppData = $null
 $identityMismatch = $false
@@ -204,6 +209,59 @@ function Assert-PrivateVolumeIdentity {
         throw "Private drive letter no longer identifies the owned image."
     }
 }
+# Process-only environment overrides. Never edit the registry, Windows
+# known-folder registration, machine/user environment or real profile.
+function Set-PrivateProcessEnvironment([bool]$UsePrivate) {
+    $values = if ($UsePrivate) { $privateProfileEnvironment } else { $originalProfileEnvironment }
+    foreach ($name in $profileEnvironmentNames) {
+        [Environment]::SetEnvironmentVariable($name,$values[$name],"Process")
+    }
+    foreach ($name in $profileEnvironmentNames) {
+        $actual = [Environment]::GetEnvironmentVariable($name,"Process")
+        if ([string]$actual -cne [string]$values[$name]) {
+            throw "Process environment round-trip mismatch: $name"
+        }
+    }
+}
+function Write-StartupPathInventory {
+    # Read-only: these observations are not proof that sqlservr used a path.
+    $paths = [ordered]@{}
+    foreach ($name in $profileEnvironmentNames) {
+        if ($name -notin @("HOMEDRIVE","HOMEPATH")) {
+            $paths["env:$name"] = [Environment]::GetEnvironmentVariable($name,"Process")
+        }
+    }
+    $paths["environment-home"] = $env:HOMEDRIVE + $env:HOMEPATH
+    $paths["original-localappdata"] = $originalProfileEnvironment["LOCALAPPDATA"]
+    $paths["original-userprofile"] = $originalProfileEnvironment["USERPROFILE"]
+    $paths["process-temp"] = [IO.Path]::GetTempPath()
+    $paths["localdb-binary-directory"] = Split-Path -Parent $localdb
+    $paths["system-root"] = $env:SystemRoot
+    $paths["program-data"] = $env:ProgramData
+    foreach ($folder in @("UserProfile","LocalApplicationData","ApplicationData","CommonApplicationData")) {
+        try {
+            $kind = [Environment+SpecialFolder]([Enum]::Parse([Environment+SpecialFolder],$folder))
+            $paths["known-folder:$folder"] = [Environment]::GetFolderPath($kind,[Environment+SpecialFolderOption]::DoNotVerify)
+        } catch { Write-Warning "Known-folder lookup unavailable: $folder" }
+    }
+    foreach ($label in $paths.Keys) {
+        $path = [string]$paths[$label]
+        try {
+            if ([string]::IsNullOrWhiteSpace($path) -or -not [IO.Path]::IsPathRooted($path) -or -not (Test-Path -LiteralPath $path -PathType Container)) {
+                $line = "[Startup path] $label path=$path status=missing-or-unavailable"
+            } else {
+                $compatible = Get-StorageCompatibility $path
+                $line = "[Startup path] $label path=$path compatible=$compatible"
+            }
+            Write-Host $line
+            Add-Content -LiteralPath $diagnostics -Value $line
+        } catch {
+            $line = "[Startup path] $label probe unavailable: $($_.Exception.Message)"
+            Write-Warning $line
+            Add-Content -LiteralPath $diagnostics -Value $line
+        }
+    }
+}
 function Initialize-PrivateStorage {
     if ($instance -cne "NosGMTestKit_$token" -or $token -cnotmatch '^[0-9a-f]{32}$' -or
         $env:GITHUB_ACTIONS -ne "true" -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") {
@@ -324,10 +382,22 @@ function Initialize-PrivateStorage {
     $script:instancePath = Join-Path $instanceParent $instance
     New-Item -ItemType Directory -Path $instanceParent -Force | Out-Null
     Assert-CompatibleStorage $instanceParent
+    $script:privateTemp = Join-Path $privateLocalAppData "Temp"
+    $roaming = Join-Path $privateProfile "AppData\Roaming"
+    foreach ($directory in @($privateTemp,$roaming)) {
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
+        Assert-CompatibleStorage $directory
+    }
+    $script:privateProfileEnvironment = @{
+        USERPROFILE=$privateProfile; LOCALAPPDATA=$privateLocalAppData; APPDATA=$roaming
+        TEMP=$privateTemp; TMP=$privateTemp; HOME=$privateProfile
+        HOMEDRIVE=([IO.Path]::GetPathRoot($privateProfile).TrimEnd([char]92))
+        HOMEPATH=$privateProfile.Substring(2)
+    }
     $script:privateProfileActive = $true
-    [Environment]::SetEnvironmentVariable("USERPROFILE",$privateProfile,"Process")
-    [Environment]::SetEnvironmentVariable("LOCALAPPDATA",$privateLocalAppData,"Process")
+    Set-PrivateProcessEnvironment $true
     Assert-PrivateStartupStorage
+    Write-StartupPathInventory
     Write-Host "[PASS] Private VHDX process-profile storage verified: $privateVolumeGuid"
     if ($ForcePrivateVhdx -and (-not $privateDiskCreated -or -not $privateProfileActive -or [IO.Path]::GetExtension($privateDiskPath) -cne ".vhdx")) {
         throw "Controlled VHDX validation did not establish private redirection."
@@ -343,8 +413,7 @@ function Remove-PrivateStorage {
         # ignores the overrides must not leave a registered native instance
         # unnoticed. This is a read-only name enumeration, never an alias action.
         try {
-            [Environment]::SetEnvironmentVariable("USERPROFILE",$originalProfile,"Process")
-            [Environment]::SetEnvironmentVariable("LOCALAPPDATA",$originalLocalAppData,"Process")
+            Set-PrivateProcessEnvironment $false
             if (Test-PrivateInstance) {
                 throw "Private name remains registered in the native profile; refusing to release its storage."
             }
@@ -352,8 +421,7 @@ function Remove-PrivateStorage {
                 throw "Unexpected native private instance directory remains; refusing storage release."
             }
         } finally {
-            [Environment]::SetEnvironmentVariable("USERPROFILE",$privateProfile,"Process")
-            [Environment]::SetEnvironmentVariable("LOCALAPPDATA",$privateLocalAppData,"Process")
+            Set-PrivateProcessEnvironment $true
         }
         if ($identityMismatch) {
             throw "Unexpected LocalDB identity: retain the disposable image for runner teardown rather than risk detaching storage from an unidentified instance."
@@ -392,12 +460,22 @@ function Invoke-LocalDb([string[]]$Arguments) {
         throw "Refusing non-private LocalDB command."
     }
     $previousPreference = $ErrorActionPreference
+    $pushed = $false
     try {
+        # SqlLocalDB and its child process inherit a compatible working
+        # directory when the private profile is active. The read-only
+        # native-profile cleanup enumeration keeps its original directory.
+        if ($privateProfileActive -and $env:USERPROFILE -ceq $privateProfile) {
+            Assert-PrivateVolumeIdentity
+            Push-Location -LiteralPath $privateProfile
+            $pushed = $true
+        }
         $ErrorActionPreference = "Continue"
         $output = @(& $localdb @Arguments 2>&1)
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $previousPreference
+        if ($pushed) { Pop-Location }
     }
     $lines = @($output | ForEach-Object { $_.ToString() })
     $message = $lines -join [Environment]::NewLine
@@ -431,7 +509,13 @@ function Write-PrivateDiagnostics {
                 Add-Content -LiteralPath $diagnostics -Value $message
             } catch { Add-Content -LiteralPath $diagnostics -Value ("Private volume diagnostic: " + $_.Exception.Message) }
         }
+        if ($privateProfileActive) { Write-StartupPathInventory }
         $directories = @($instancePath)
+        # Only inspect the random private name, not other native instances.
+        if ($nativeInstancePath -cne $instancePath -and (Test-Path -LiteralPath $nativeInstancePath -PathType Container)) {
+            Write-Warning "Unexpected native directory for exact private instance exists."
+            $directories += $nativeInstancePath
+        }
         if ($privateStorageCreated -and -not [string]::IsNullOrEmpty($privateStorageTarget)) {
             $directories += $privateStorageTarget
         }
@@ -441,13 +525,17 @@ function Write-PrivateDiagnostics {
                 continue
             }
             $entry = Get-Item -LiteralPath $directory -Force
+            if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                Write-Warning "Refusing diagnostic traversal of unexpected private reparse point."
+                continue
+            }
             Add-Content -LiteralPath $diagnostics -Value ("Private directory: " + $entry.FullName + " attributes=" + $entry.Attributes)
             $files = @(Get-ChildItem -LiteralPath $directory -File -Force)
             foreach ($file in $files | Select-Object -First 30) {
                 Add-Content -LiteralPath $diagnostics -Value ("Private file: " + $file.Name + " bytes=" + $file.Length + " attributes=" + $file.Attributes)
             }
             foreach ($log in @($files |
-                    Where-Object { $_.Name -match '^(error\.log|ERRORLOG)(\.\d+)?$' } |
+                    Where-Object { $_.Name -match '^(error\.log|ERRORLOG)(\.\d+)?$' -and ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 } |
                     Sort-Object LastWriteTime -Descending | Select-Object -First 3)) {
                 $tail = @(Get-Content -LiteralPath $log.FullName -Tail 100)
                 Add-Content -LiteralPath $diagnostics -Value ("Private engine log: " + $log.FullName)
@@ -455,6 +543,16 @@ function Write-PrivateDiagnostics {
                 $tail | ForEach-Object { Write-Host $_ }
             }
         }
+        # A failed startup may already have exited. Capture only an extant
+        # SQL process explicitly tagged with the exact private token.
+        try {
+            foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name = 'sqlservr.exe'" -ErrorAction Stop |
+                Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($instance,[StringComparison]::OrdinalIgnoreCase) -ge 0 })) {
+                $line = "Private SQL process pid=$($process.ProcessId) command_line=$($process.CommandLine)"
+                Write-Host $line
+                Add-Content -LiteralPath $diagnostics -Value $line
+            }
+        } catch { Add-Content -LiteralPath $diagnostics -Value ("Private process diagnostics unavailable: " + $_.Exception.Message) }
         # Read-only instance metadata and API output; never change registry keys.
         try { if (Test-PrivateInstance) { Invoke-LocalDb @("info",$instance) | Out-Null } } catch { Add-Content -LiteralPath $diagnostics -Value ("Private instance info unavailable: " + $_.Exception.Message) }
         # Native startup can fail before creating an engine log. Include only
@@ -472,7 +570,10 @@ function Write-PrivateDiagnostics {
             $apiEvents = @(Get-WinEvent -FilterHashtable @{LogName="Application"; StartTime=$privateStartupStarted.ToLocalTime()} -MaxEvents 500 -ErrorAction Stop |
                 Where-Object { $_.ProviderName -match 'SQLLocalDB|SQL Server Local DB' })
             foreach ($event in $apiEvents | Select-Object -First 30) {
-                $line = "LocalDB API event (unattributed) id=$($event.Id) provider=$($event.ProviderName) time=$($event.TimeCreated)"
+                # Event 528 is a generic startup failure. For untagged events
+                # retain only numeric error tokens, not arbitrary event payload.
+                $codes = @([regex]::Matches([string]$event.Message,'(?i)\b0x[0-9a-f]{4,8}\b') | ForEach-Object { $_.Value } | Select-Object -Unique)
+                $line = "LocalDB API event (unattributed) id=$($event.Id) provider=$($event.ProviderName) time=$($event.TimeCreated) codes=$($codes -join ',')"
                 Add-Content -LiteralPath $diagnostics -Value $line
                 Write-Host $line
             }
@@ -491,7 +592,22 @@ function Assert-PrivateStartupStorage {
             $env:USERPROFILE -cne $privateProfile -or $env:LOCALAPPDATA -cne $privateLocalAppData) {
             throw "Private process profile identity mismatch."
         }
-        Assert-CompatibleStorage $instanceParent
+        foreach ($name in $profileEnvironmentNames) {
+            if ([string]([Environment]::GetEnvironmentVariable($name,"Process")) -cne [string]$privateProfileEnvironment[$name]) {
+                throw "Private process environment mismatch: $name"
+            }
+        }
+        if (Test-Path -LiteralPath $nativeInstancePath) {
+            $script:identityMismatch = $true
+            throw "Unexpected native-profile directory for private instance."
+        }
+        foreach ($directory in @($privateProfile,$privateLocalAppData,$privateTemp,$privateProfileEnvironment["APPDATA"],$instanceParent)) {
+            $entry = Get-Item -LiteralPath $directory -Force
+            if (-not $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Unexpected private profile directory type."
+            }
+            Assert-CompatibleStorage $directory
+        }
         if (Test-Path -LiteralPath $instancePath) {
             $entry = Get-Item -LiteralPath $instancePath -Force
             if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
@@ -648,6 +764,10 @@ function Start-PrivateInstance([bool]$AllowCreate) {
                 try { Invoke-LocalDb @("stop",$instance) | Out-Null; $stopped = $true }
                 catch { Write-Warning "Private startup stop failed: $($_.Exception.Message)" }
                 # Never repair native-profile files or retry a mismatched identity.
+                if ($privateProfileActive -and (Test-Path -LiteralPath $nativeInstancePath)) {
+                    $script:identityMismatch = $true
+                    throw "LocalDB left a directory in the native profile; aborting retries."
+                }
             }
             Start-Sleep -Seconds ([int](3 * [Math]::Pow(2,$attempt-1)))
         }
@@ -921,8 +1041,8 @@ finally {
         }
         try {
             if ($privateProfileActive) {
-                [Environment]::SetEnvironmentVariable("USERPROFILE",$originalProfile,"Process")
-                [Environment]::SetEnvironmentVariable("LOCALAPPDATA",$originalLocalAppData,"Process")
+                Set-PrivateProcessEnvironment $false
+                Write-Host "[PASS] Original process profile and temporary environment restored"
             }
         } catch {
             if ($null -eq $cleanupFailure) { $cleanupFailure = $_ }
