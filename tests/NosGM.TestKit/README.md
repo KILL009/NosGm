@@ -1660,6 +1660,82 @@ enabled with their original failure semantics; the new independent
 job must report its own result. No Windows configuration or
 production changes. Do not merge until reviewed.
 
+
+#### Reliability 6.1: complete the Developer crash-recovery feasibility test
+
+[Run 49166674520](https://github.com/KILL009/NosGm/actions/runs/49166674520)
+completed 14/15 workflows. Ordinary LocalDB and the
+[forced VHDX integration](https://github.com/KILL009/NosGm/actions/runs/49166674520/job/151248741146)
+each passed all 24 advanced SQL scenarios. The VHDX run independently
+verified the pipe and physical file identity in C# and PowerShell,
+including the renewed endpoint after engine stop/start (PID 4952
+to 4892), then completed recovery and cleanup. TEMP and TMP
+startup experiments also passed both baseline and variant with
+restart and verified endpoint renewal. The other six experiment
+jobs, VHDX soak and both storage comparisons failed. The native
+arm of the native-first comparison completed successfully.
+Observed Windows image 20261207.389.1, OS build 20348, PowerShell
+5.1.20348.5773, and LocalDB 15.0.4382.1 binary hashes were identical
+across examined successful and failed runners; no causal version
+difference is established. The 8 KB host still failed engine startup.
+No LocalDB script, Windows configuration or mandatory checks change
+in this focused Developer patch.
+
+| Completed native workload | Operations | Commit p50/p95/p99 (ms) | Commit max (ms) | Mean log write stall (ms) | Checkpoint submit p99 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [5 min unpooled](https://github.com/KILL009/NosGm/actions/runs/49166674520/job/151248741069) | 3000 | 2.69/4.32/94.16 | 993.58 | 5.7966 | 500.37 |
+| [5 min pooled](https://github.com/KILL009/NosGm/actions/runs/49166674520/job/151248741051) | 3000 | 2.33/3.76/8.26 | 187.17 | 2.5899 | 73.94 |
+| [15 min pooled](https://github.com/KILL009/NosGm/actions/runs/49166674520/job/151248741148) | 9000 | 1.60/2.34/36.69 | 760.77 | 3.2586 | 150.38 |
+| [30 min pooled](https://github.com/KILL009/NosGm/actions/runs/49166674520/job/151248741119) | 18000 | 1.48/2.12/4.27 | 1143.37 | 2.0549 | 56.29 |
+| [Native-first comparison arm](https://github.com/KILL009/NosGm/actions/runs/49166674520/job/151248741046) | 3000 | 2.01/11.58/96.71 | 399.71 | 5.2652 | 136.40 |
+
+All five loads passed exact conservation, 10 scheduled TPS, zero
+commit errors, zero soak deadlocks/1205 events, delayed durability
+DISABLED, and zero sampled file-size-change windows. The 30-minute
+load still had a 1923.90 ms maximum checkpoint submit latency.
+Historical totals: **330,000 operations / 550 cumulative minutes /
+42 successful independent workloads**, 275,000 checkpoints and 13,750
+each of trades, listings, purchases and recollections. Synthetic
+scheduled TPS does not certify real-client capacity.
+
+The [Developer job 151247694569](https://github.com/KILL009/NosGm/actions/runs/49166674520/job/151247694569)
+started SQL Server 16.0.4335.5 Developer Edition, verified system-file
+placement and passed commit, rollback and unique-key checks. It
+exited about 30 seconds after those checks with no abrupt-stop or
+recovery success evidence. This is consistent with the worker marker
+polling timeout, but the exact buffering/failure cause was not proven
+by the console log. The original diagnostic archive is
+[artifact 16698382016](https://github.com/KILL009/NosGm/actions/runs/49166674520/artifacts/16698382016).
+No recovery pass or economic workload is credited.
+
+The focused fix pins the exact previously pulled Microsoft image
+digest (sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff)
+and tags the uncommitted worker with the run token via CONTEXT_INFO.
+A separate SQL connection observes the tagged user session and
+WAITFOR request, one open user transaction, active read/write
+transaction state, matching database, and generated log records.
+The observer returns a bounded single-row snapshot; it must confirm
+the same session/transaction twice, including immediately before
+the owned container is killed. No worker output marker or fixed
+sleep qualifies as proof. Polling has bounded attempts and a deadline;
+worker/observer failures remain failures with stage-specific logs.
+References for the documented DMVs:
+https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-exec-sessions-transact-sql
+https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-tran-active-transactions-transact-sql
+https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-tran-database-transactions-transact-sql
+
+Require exit 137 and stopped state, interrupted worker failure, a
+different container ID using the same immutable image and owned
+volume, successful new readiness, durable database files and exact
+post-recovery balances 900/1100 and ledger operation 1 only. Both
+explicitly rolled-back and crash-interrupted operations must be absent.
+Preserve delayed durability DISABLED and owned-resource cleanup.
+The independent job still uses no published ports, external network,
+host binds or global Windows changes. This remains a feasibility
+smoke test, not an EF6/Antidupe replacement or economic performance
+measurement. Its new recovery path requires CI validation before
+adapting the production harness.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
