@@ -166,13 +166,14 @@ SQL
 # allow an accidental commit. Timeouts deliberately fail the test.
 stage="acquire-private-barrier"
 resource="NosGMCrashBarrier_$token"
-# SQL CONTEXT_INFO is binary(128) in the session DMV; compare the
-# complete padded binary value, not a short binary literal.
+# Normalize CONTEXT_INFO to binary(128) on both sides of the comparison.
+# DMV exposes varbinary(128); use explicit padding to avoid length ambiguity.
 # Explicit input files avoid background stdin surprises.
 cat >"$out/barrier.sql" <<SQL
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
-SET CONTEXT_INFO 0x01$token;
+DECLARE @tag binary(128)=CONVERT(binary(128),0x01$token);
+SET CONTEXT_INFO @tag;
 DECLARE @rc int;
 EXEC @rc=sys.sp_getapplock @Resource=N'$resource', @LockMode='Exclusive',
  @LockOwner='Session', @LockTimeout=0, @DbPrincipal='public';
@@ -190,9 +191,9 @@ SELECT CONVERT(varchar(160),CONCAT('NOSGM_BARRIER_GRANTED session=',s.session_id
 FROM sys.dm_exec_sessions s
 JOIN sys.dm_tran_locks l ON l.request_session_id=s.session_id
 WHERE s.is_user_process=1 AND s.session_id<>@@SPID
- AND s.context_info=CONVERT(binary(128),0x01$token)
+ AND CONVERT(binary(128),s.context_info)=CONVERT(binary(128),0x01$token)
  AND l.resource_type='APPLICATION' AND l.resource_database_id=DB_ID()
- AND l.request_mode='X' AND l.request_status='GRANT'
+ AND l.request_mode='X' AND l.request_status='GRANT' AND l.request_owner_type='SESSION'
  AND APPLOCK_TEST('public',N'$resource','Exclusive','Session')=0;
 GO
 SQL
@@ -201,7 +202,9 @@ barrier_id=""
 deadline=$((SECONDS+45))
 while (( SECONDS < deadline )); do
     kill -0 "$barrier" || { cat "$out/barrier.log" >&2; exit 1; }
-    observe_barrier >"$out/barrier-observer.log" 2>&1
+    if ! observe_barrier >"$out/barrier-observer.log" 2>&1; then
+        cat "$out/barrier-observer.log" >&2; exit 1
+    fi
     barrier_id=$(sed -nE 's/^[[:space:]]*NOSGM_BARRIER_GRANTED session=([0-9]+)[[:space:]]*$/\1/p' "$out/barrier-observer.log")
     if [[ "$barrier_id" =~ ^[0-9]+$ ]]; then break; fi
     sleep 1
@@ -217,7 +220,8 @@ stage="launch-uncommitted-worker"
 cat >"$out/worker.sql" <<SQL
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
-SET CONTEXT_INFO 0x02$token;
+DECLARE @tag binary(128)=CONVERT(binary(128),0x02$token);
+SET CONTEXT_INFO @tag;
 BEGIN TRAN;
 INSERT dbo.Ledger VALUES(3,25);
 UPDATE dbo.Wallet SET Gold=Gold-25 WHERE Id=1;
@@ -240,6 +244,7 @@ observe_transaction() {
 SET NOCOUNT ON;
 SELECT CONVERT(varchar(500),CONCAT('SESSION session=',s.session_id,
  ' context=',COALESCE(CONVERT(varchar(256),s.context_info,2),'NULL'),
+ ' context_length=',COALESCE(CONVERT(varchar(12),DATALENGTH(s.context_info)),'NULL'),
  ' status=',s.status,' open=',s.open_transaction_count,
  ' command=',COALESCE(r.command,'NULL'),
  ' request_status=',COALESCE(r.status,'NULL'),
@@ -278,10 +283,11 @@ JOIN sys.dm_tran_locks w ON w.request_session_id=s.session_id
 JOIN sys.dm_tran_locks h ON h.request_session_id=$barrier_id
  AND h.resource_type=w.resource_type AND h.resource_database_id=w.resource_database_id
  AND h.resource_description=w.resource_description
+ AND h.resource_associated_entity_id=w.resource_associated_entity_id
 JOIN sys.dm_exec_sessions b ON b.session_id=h.request_session_id
 WHERE s.is_user_process=1 AND s.session_id<>@@SPID
- AND s.context_info=CONVERT(binary(128),0x02$token)
- AND b.context_info=CONVERT(binary(128),0x01$token)
+ AND CONVERT(binary(128),s.context_info)=CONVERT(binary(128),0x02$token)
+ AND CONVERT(binary(128),b.context_info)=CONVERT(binary(128),0x01$token)
  AND s.open_transaction_count=1 AND r.open_transaction_count=1
  AND r.database_id=DB_ID() AND r.status=N'suspended'
  AND r.blocking_session_id=$barrier_id AND r.wait_type LIKE N'LCK[_]M[_]%'
@@ -321,6 +327,7 @@ for attempt in $(seq 1 45); do
         cat "$out/observer-last.log" >&2
         exit 1
     fi
+    cp "$out/observer-last.log" "$out/observer-attempt-$attempt.log"
     sleep 1
 done
 if [[ "$confirmed" != true ]]; then
