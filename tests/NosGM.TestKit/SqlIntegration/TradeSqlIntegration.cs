@@ -1380,6 +1380,85 @@ END");
         }
     }
 
+    private static void CheckpointDeadlockRetry()
+    {
+        var dao=new CharacterDAO();
+        var owner=dao.LoadById(ids[0]);
+        var items=new ItemInstanceDAO().LoadByCharacterId(ids[0]).ToList();
+        var originalVersion=owner.PersistedWalletRevision.Value;
+        long amount=items.Sum(i=>(long)i.Amount);
+        owner.Gold++;
+        items[0].Amount++;
+        Execute("CREATE TABLE dbo.TestKitCheckpointLock (Id int NOT NULL PRIMARY KEY, Value int NOT NULL); INSERT dbo.TestKitCheckpointLock VALUES(1,0)");
+        // Deliberately introduce a cyclic lock dependency in the private DB.
+        // The checkpoint is the low-priority victim, not the blocker.
+        Execute(@"CREATE TRIGGER dbo.TestKitCheckpointDeadlock ON dbo.[Character] AFTER UPDATE AS
+            BEGIN
+                SET NOCOUNT ON;
+                IF UPDATE(Gold)
+                BEGIN
+                    SET DEADLOCK_PRIORITY LOW;
+                    UPDATE dbo.TestKitCheckpointLock SET Value=Value+1 WHERE Id=1;
+                END
+            END");
+        StartCheckpointDiagnostics();
+        Task<SaveResult> checkpoint=null;
+        try
+        {
+            using(var blocker=Open())
+            using(var tx=blocker.BeginTransaction())
+            using(var cmd=blocker.CreateCommand())
+            {
+                cmd.Transaction=tx;
+                cmd.CommandTimeout=30;
+                cmd.CommandText="SELECT @@SPID";
+                int spid=Convert.ToInt32(cmd.ExecuteScalar());
+                cmd.CommandText="UPDATE dbo.TestKitCheckpointLock SET Value=Value+1 WHERE Id=1";
+                Equal(1,cmd.ExecuteNonQuery(),"private blocker holds row");
+                checkpoint=Task.Factory.StartNew(()=>dao.SaveEconomyAsync(owner,items,
+                    new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
+                    CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+                var wait=Stopwatch.StartNew();
+                bool blocked=false;
+                while(wait.ElapsedMilliseconds<15000)
+                {
+                    blocked=Convert.ToInt32(Scalar(@"SELECT COUNT(*) FROM sys.dm_exec_requests
+                        WHERE database_id=DB_ID() AND blocking_session_id=@blocker",
+                        new SqlParameter("@blocker",spid)))>0;
+                    if(blocked) break;
+                    Thread.Sleep(50);
+                }
+                Check(blocked,"checkpoint waits on the private row");
+                // The checkpoint already owns its account update lock.
+                // Requesting the same lock creates the actual SQL deadlock.
+                cmd.CommandText="SELECT AccountId FROM dbo.Account WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK) WHERE AccountId=@id";
+                cmd.Parameters.AddWithValue("@id",owner.AccountId);
+                Equal(owner.AccountId,Convert.ToInt64(cmd.ExecuteScalar()),"blocker survives deadlock");
+                tx.Commit();
+            }
+            Check(checkpoint.Wait(60000),"deadlock retry completes");
+            Equal(SaveResult.Updated,checkpoint.Result,"deadlock victim retry commits once");
+            Equal(originalVersion+1,owner.PersistedWalletRevision.Value,"wallet revision advances once");
+            Wallet(0,1001,2000);
+            Equal(amount+1,new ItemInstanceDAO().LoadByCharacterId(ids[0]).Sum(i=>(long)i.Amount),"exact quantity after retry");
+            Equal(2,Convert.ToInt32(Scalar("SELECT Value FROM dbo.TestKitCheckpointLock WHERE Id=1")),"victim writes rolled back");
+        }
+        finally
+        {
+            // Wait for the worker after the blocker transaction is disposed.
+            // Do not modify its trigger while it may still be using it.
+            if(checkpoint!=null && !checkpoint.IsCompleted)
+                Check(checkpoint.Wait(60000),"private deadlock worker drained");
+            try { ReportCheckpointDiagnostics(); }
+            finally
+            {
+                StopCheckpointDiagnostics();
+                Execute("DROP TRIGGER dbo.TestKitCheckpointDeadlock");
+                Execute("DROP TABLE dbo.TestKitCheckpointLock");
+            }
+        }
+    }
+
     private static void ConcurrentCheckpointPerformance()
     {
         const int size=40,iterations=8;
@@ -1423,6 +1502,7 @@ END");
             new KeyValuePair<string,Action>("checkpoint performance synthetic baseline", CheckpointPerformance),
             new KeyValuePair<string,Action>("monotonic wallet ABA and stale economic plans", WalletRevisionAba),
             new KeyValuePair<string,Action>("differential checkpoint preserves unchanged versions", DifferentialCheckpoint),
+            new KeyValuePair<string,Action>("real SQL deadlock victim rollback and safe checkpoint retry", CheckpointDeadlockRetry),
             new KeyValuePair<string,Action>("concurrent checkpoint performance and conservation", ConcurrentCheckpointPerformance)
         };
         foreach (var scenario in cases)
