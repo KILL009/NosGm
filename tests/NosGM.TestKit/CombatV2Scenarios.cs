@@ -50,6 +50,29 @@ internal static class CombatV2Scenarios
         Equal(75, CombatRules.DiscountMp(101,25), "MP truncation");
         Equal(0, CombatRules.DiscountMp(80,100), "free MP");
         Equal(80, CombatRules.DiscountMp(80,0), "no reduction");
+        Equal(0, CombatRules.DiscountMp(80,125), "over 100 percent cannot credit mana");
+        Equal(80, CombatRules.DiscountMp(80,-20), "invalid negative equipment discount");
+        Equal(0, CombatRules.DiscountMp(-80,25), "negative cost cannot credit mana");
+        Equal(40000, CombatRules.DiscountMp(40000,0), "wide MP cost without Int16 wrap");
+        Equal(30000, CombatRules.DiscountMp(40000,25), "wide discounted cost");
+        Equal(int.MaxValue, CombatRules.DiscountMp(int.MaxValue,0), "Int32 cost boundary");
+        foreach (int amount in new[] {0,1,101,32767,32768,40000,int.MaxValue})
+        {
+            int previous = amount;
+            for (int discount = -10; discount <= 110; discount++)
+            {
+                int cost = CombatRules.DiscountMp(amount,discount);
+                Check(cost >= 0 && cost <= amount && cost <= previous, "bounded monotone MP discount");
+                previous = cost;
+            }
+        }
+        int protectedMp = 100;
+        double protectedShield = 50;
+        int boundedCost = CombatRules.DiscountMp(80,150);
+        boundedCost = CombatRules.AbsorbAdditionalResource(boundedCost, () => protectedShield,
+            value => protectedShield = value, () => {});
+        CombatRules.DebitMp(() => protectedMp, value => protectedMp = value, boundedCost);
+        Check(protectedMp == 100 && protectedShield == 50, "overdiscount cannot generate MP or shield");
         foreach (var row in new[] {(Mp:100,Cost:75,End:25),(Mp:75,Cost:75,End:0),
             (Mp:10,Cost:75,End:0),(Mp:10,Cost:0,End:10)})
         {
