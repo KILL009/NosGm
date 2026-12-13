@@ -1494,6 +1494,9 @@ END");
     // This gate test uses production admission control, not a test double.
     private static void AdaptiveCheckpointPressure()
     {
+        Equal(0L,NosGm.Core.Threading.CheckpointSchedule.DueOffsetMs(0,250,30000,0),"first save due immediately");
+        Equal(960L,NosGm.Core.Threading.CheckpointSchedule.DueOffsetMs(8,250,30000,0),"second World wave staggered");
+        Equal(30010L,NosGm.Core.Threading.CheckpointSchedule.DueOffsetMs(248,250,30000,250),"last World wave with channel phase");
         var gate=new NosGm.Core.Threading.AdaptiveCheckpointGate(2,4,8,10000);
         var first=Enumerable.Range(0,4).Select(_=>gate.EnterAsync().Result).ToArray();
         var queued=Enumerable.Range(0,40).Select(_=>gate.EnterAsync()).ToArray();
@@ -1609,7 +1612,8 @@ END");
                 var submitted=new List<double>(); var scheduled=new List<double>();
                 for(int round=0;round<rounds;round++)
                 {
-                    long due=round==0 ? 0 : round*(long)periodMs + (long)i*periodMs/count;
+                    long due=round==0 ? 0 : round*(long)periodMs +
+                        NosGm.Core.Threading.CheckpointSchedule.DueOffsetMs(i,count,periodMs,0);
                     int delay=(int)Math.Max(0,due-clock.ElapsedMilliseconds);
                     if(delay>0) await Task.Delay(delay,stop.Token).ConfigureAwait(false);
                     stop.Token.ThrowIfCancellationRequested();
@@ -1627,10 +1631,13 @@ END");
             {
                 Check(Task.WaitAll(workers,180000),"sustained workers completed within bound");
                 clock.Stop();
+                stopMonitor.Cancel();
+                Check(monitor.Wait(10000),"measured SQL monitor stopped");
                 var after=CharacterDAO.ReadCheckpointPressure();
                 var latency=workers.SelectMany(t=>t.Result[0]).OrderBy(v=>v).ToArray();
                 var dueLatency=workers.SelectMany(t=>t.Result[1]).OrderBy(v=>v).ToArray();
                 int expected=count*rounds;
+                Check(counter.Total>0,"real EF commands counted");
                 Equal(expected,latency.Length,"all scheduled commits measured");
                 Check(completed.All(c=>c==rounds),"every synthetic player saved every round");
                 Equal((long)expected,after.Completed-before.Completed,"gate exact completed count");
