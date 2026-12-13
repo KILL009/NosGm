@@ -25,12 +25,18 @@ $primaryFailure = $null
 $diagnostics = Join-Path $root "artifacts/localdb-startup.log"
 $instanceParent = Join-Path $env:LOCALAPPDATA "Microsoft\Microsoft SQL Server Local DB\Instances"
 $instancePath = Join-Path $instanceParent $instance
+$nativeInstancePath = $instancePath
+$originalProfile = [Environment]::GetEnvironmentVariable("USERPROFILE","Process")
+$originalLocalAppData = [Environment]::GetEnvironmentVariable("LOCALAPPDATA","Process")
+$privateProfile = $null
+$privateLocalAppData = $null
+$identityMismatch = $false
 $privateStorageRoot = Join-Path $env:RUNNER_TEMP "NosGMStorage-$token"
 $privateDiskPath = Join-Path $privateStorageRoot "LocalDB.vhdx"
 $privateStorageTarget = $null
 $privateStorageCreated = $false
 $privateDiskCreated = $false
-$privateMountAttempted = $false
+$privateProfileActive = $false
 $privateVolumeGuid = $null
 $privatePartitionNumber = $null
 $privateVolumeRoot = $null
@@ -304,36 +310,37 @@ function Initialize-PrivateStorage {
     Assert-PrivateVolumeIdentity
     Assert-CompatibleStorage $privateStorageTarget
     Set-PrivateSqlFileAccess $false
-    # A volume mount point, unlike a directory junction, maps the volume
-    # itself into the exact instance directory. No shared profile path moves.
-    New-Item -ItemType Directory -Path $instancePath | Out-Null
-    $script:privateMountAttempted = $true
-    $partition = Get-PrivateVolumePartition
-    Add-PartitionAccessPath -DiskNumber $partition.DiskNumber -PartitionNumber $partition.PartitionNumber -AccessPath ($instancePath + "\") -ErrorAction Stop
+    # Test process-local profile paths on the owned volume. Never change
+    # Windows known-folder registration or the real user profile.
+    $script:privateProfile = Join-Path $privateVolumeRoot ("Profile-" + $token)
+    $script:privateLocalAppData = Join-Path $privateProfile "AppData\Local"
+    if (Test-Path -LiteralPath $privateProfile) { throw "Private profile path already exists." }
+    $script:instanceParent = Join-Path $privateLocalAppData "Microsoft\Microsoft SQL Server Local DB\Instances"
+    $script:instancePath = Join-Path $instanceParent $instance
+    New-Item -ItemType Directory -Path $instanceParent -Force | Out-Null
+    Assert-CompatibleStorage $instanceParent
+    $script:privateProfileActive = $true
+    [Environment]::SetEnvironmentVariable("USERPROFILE",$privateProfile,"Process")
+    [Environment]::SetEnvironmentVariable("LOCALAPPDATA",$privateLocalAppData,"Process")
     Assert-PrivateStartupStorage
-    Write-Host "[PASS] Private LocalDB volume mount verified: $privateVolumeGuid"
-    if ($ForcePrivateVhdx -and (-not $privateDiskCreated -or -not $privateMountAttempted -or [IO.Path]::GetExtension($privateDiskPath) -cne ".vhdx")) {
+    Write-Host "[PASS] Private VHDX process-profile storage verified: $privateVolumeGuid"
+    if ($ForcePrivateVhdx -and (-not $privateDiskCreated -or -not $privateProfileActive -or [IO.Path]::GetExtension($privateDiskPath) -cne ".vhdx")) {
         throw "Controlled VHDX validation did not establish private redirection."
     }
 }
 function Remove-PrivateStorage {
-    if ($privateMountAttempted) {
-        $partition = Get-PrivateVolumePartition
-        $mountPath = $instancePath + "\"
-        if (@($partition.AccessPaths) -contains $mountPath) {
-            if ([NosGMPrivateStorageProbe]::VolumeName($mountPath) -cne $privateVolumeGuid) {
-                throw "Refusing to remove an unexpected volume mount."
-            }
-            Remove-PartitionAccessPath -DiskNumber $partition.DiskNumber -PartitionNumber $partition.PartitionNumber -AccessPath $mountPath -ErrorAction Stop
+    if ($privateProfileActive) {
+        Assert-PrivateVolumeIdentity
+        if ($instanceAttempted -and (Test-PrivateInstance)) {
+            throw "Private instance remains registered; refusing to release its storage."
         }
         if (Test-Path -LiteralPath $instancePath) {
             $entry = Get-Item -LiteralPath $instancePath -Force
-            if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
-                @(Get-ChildItem -LiteralPath $instancePath -Force).Count -ne 0) {
-                throw "Refusing to remove unexpected nonempty private mount directory."
+            if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Unexpected private instance reparse point."
             }
-            [IO.Directory]::Delete($instancePath,$false)
         }
+        # The disposable image contains the entire experimental profile.
     }
     if ($privateDiskCreated -and (Test-Path -LiteralPath $privateDiskPath -PathType Leaf)) {
         $image = Get-DiskImage -ImagePath $privateDiskPath -ErrorAction Stop
@@ -373,6 +380,10 @@ function Invoke-LocalDb([string[]]$Arguments) {
     Write-Host "[LocalDB] $($Arguments[0]) exit=$code"
     foreach ($line in $lines) { Write-Host $line }
     Add-Content -LiteralPath $diagnostics -Value ("[LocalDB] " + $Arguments[0] + " exit=" + $code + [Environment]::NewLine + $message)
+    if ($Arguments[0] -ceq "create" -and $message -match '(?im)LocalDB instance "([^"]+)" created' -and $Matches[1] -cne $instance) {
+        $script:identityMismatch = $true
+        throw "LocalDB returned a different instance name; refusing further creation attempts."
+    }
     if ($code -ne 0 -or $message -match '(?i)\b(failed|failure|error occurred|does not exist|cannot be|could not|not found)\b') {
         throw "LocalDB command failed: $($Arguments[0]) ($code). $message"
     }
@@ -449,16 +460,21 @@ function Write-PrivateDiagnostics {
     }
 }
 function Assert-PrivateStartupStorage {
-    if ($privateMountAttempted) {
+    if ($privateProfileActive) {
         Assert-PrivateVolumeIdentity
-        $mountPath = $instancePath + "\"
-        $partition = Get-PrivateVolumePartition
-        if (-not (@($partition.AccessPaths) -contains $mountPath) -or
-            [NosGMPrivateStorageProbe]::VolumeName($mountPath) -cne $privateVolumeGuid) {
-            throw "Private LocalDB volume mount identity mismatch."
+        if ($privateProfile -cne (Join-Path $privateVolumeRoot ("Profile-" + $token)) -or
+            $instancePath -cne (Join-Path $instanceParent $instance) -or
+            $env:USERPROFILE -cne $privateProfile -or $env:LOCALAPPDATA -cne $privateLocalAppData) {
+            throw "Private process profile identity mismatch."
         }
-        Assert-CompatibleStorage $privateVolumeRoot
-        Assert-CompatibleStorage $instancePath
+        Assert-CompatibleStorage $instanceParent
+        if (Test-Path -LiteralPath $instancePath) {
+            $entry = Get-Item -LiteralPath $instancePath -Force
+            if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Private SQL instance must be a real directory, not a junction."
+            }
+            Assert-CompatibleStorage $instancePath
+        }
     } else {
         Assert-CompatibleStorage $instanceParent
     }
@@ -517,7 +533,7 @@ function Test-SqlReady {
             finally { $reader.Dispose() }
             if ($paths.Count -lt 8) { throw "Unexpected system database file count." }
             $allowedDirectories = @($instancePath)
-            if ($privateMountAttempted) { $allowedDirectories += $privateStorageTarget }
+            # Require exact instance directory, never a volume root or native alias.
             $allowedDirectories = @($allowedDirectories | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd([char]92) })
             foreach ($file in $paths) {
                 $directory = [IO.Path]::GetFullPath((Split-Path -Parent $file)).TrimEnd([char]92)
@@ -528,10 +544,11 @@ function Test-SqlReady {
             $masterFile = [string]$command.ExecuteScalar()
             $masterDirectory = [IO.Path]::GetFullPath((Split-Path -Parent $masterFile)).TrimEnd([char]92)
             if ($allowedDirectories -notcontains $masterDirectory) { throw "Unexpected master database directory." }
-            if ($privateMountAttempted) { Assert-PrivateStartupStorage }
+            if ($privateProfileActive) { Assert-PrivateStartupStorage }
             $script:privateSqlDirectory = [IO.Path]::GetFullPath((Split-Path -Parent $masterFile))
             Assert-CompatibleStorage $privateSqlDirectory
-            if ($privateMountAttempted) {
+            if ($privateProfileActive) {
+                if (Test-Path -LiteralPath $nativeInstancePath) { throw "LocalDB ignored the isolated process profile." }
                 $marker = Join-Path $privateVolumeRoot ("NosGM-private-" + $token + ".marker")
                 if (Test-Path -LiteralPath $marker) {
                     if ((Get-Content -LiteralPath $marker -Raw).Trim() -cne $token) {
@@ -546,7 +563,7 @@ function Test-SqlReady {
                 for ($i = 0; $i -lt 2; $i++) {
                     if ($reader.IsDBNull($i)) { throw "SQL default database path unavailable." }
                     $defaultPath = $reader.GetString($i)
-                    if ($privateMountAttempted) {
+                    if ($privateProfileActive) {
                         # LocalDB may retain its native user-profile default
                         # on an 8 KB volume. The harness creates every database
                         # with explicit files beside verified private master.
@@ -571,7 +588,14 @@ function Start-PrivateInstance([bool]$AllowCreate) {
                 Invoke-LocalDb @("create",$instance) | Out-Null
                 # The failing runner reported a generic name after creation.
                 # Never start or clean an alias; require exact registration.
-                if (-not (Test-PrivateInstance)) { throw "Private LocalDB registration did not match the expected instance name." }
+                if (-not (Test-PrivateInstance)) {
+                    $script:identityMismatch = $true
+                    throw "Private LocalDB registration did not match the expected instance name."
+                }
+                if ($privateProfileActive -and ((Test-Path -LiteralPath $nativeInstancePath) -or -not (Test-Path -LiteralPath $instancePath -PathType Container))) {
+                    $script:identityMismatch = $true
+                    throw "LocalDB did not create the expected private profile directory."
+                }
             }
             Invoke-LocalDb @("start",$instance) | Out-Null
             if (-not (Test-PrivateInstance)) { throw "Private LocalDB identity lost during startup." }
@@ -591,7 +615,7 @@ function Start-PrivateInstance([bool]$AllowCreate) {
         } catch {
             Write-Warning "Private LocalDB readiness attempt ${attempt}/$maximumAttempts failed: $($_.Exception.Message)"
             Write-PrivateDiagnostics
-            if ($attempt -eq $maximumAttempts) { throw }
+            if ($identityMismatch -or $attempt -eq $maximumAttempts) { throw }
             # Before any test database exists, restart only the registered,
             # exact private instance. No destructive recreation, no default
             # instance, and never restart or repeat a failed economic probe.
@@ -599,7 +623,7 @@ function Start-PrivateInstance([bool]$AllowCreate) {
                 $stopped = $false
                 try { Invoke-LocalDb @("stop",$instance) | Out-Null; $stopped = $true }
                 catch { Write-Warning "Private startup stop failed: $($_.Exception.Message)" }
-                if ($stopped -and $privateMountAttempted) { Set-PrivateSqlFileAccess $true }
+                # Never repair native-profile files or retry a mismatched identity.
             }
             Start-Sleep -Seconds ([int](3 * [Math]::Pow(2,$attempt-1)))
         }
@@ -872,6 +896,15 @@ finally {
             Write-Warning "Private storage cleanup failed: $($_.Exception.Message)"
         }
         try {
+            if ($privateProfileActive) {
+                [Environment]::SetEnvironmentVariable("USERPROFILE",$originalProfile,"Process")
+                [Environment]::SetEnvironmentVariable("LOCALAPPDATA",$originalLocalAppData,"Process")
+            }
+        } catch {
+            if ($null -eq $cleanupFailure) { $cleanupFailure = $_ }
+            Write-Warning "Private process environment restoration failed: $($_.Exception.Message)"
+        }
+        try {
             if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
         } catch {
             if ($null -eq $cleanupFailure) { $cleanupFailure = $_ }
@@ -880,11 +913,11 @@ finally {
     }
     if ($null -ne $cleanupFailure -and $null -eq $primaryFailure) { throw $cleanupFailure }
     if ($ForcePrivateVhdx -and $null -eq $primaryFailure -and $null -eq $cleanupFailure) {
-        if (-not $privateDiskCreated -or -not $privateMountAttempted -or -not $databaseMayExist -or
+        if (-not $privateDiskCreated -or -not $privateProfileActive -or -not $databaseMayExist -or
             [IO.Path]::GetExtension($privateDiskPath) -cne ".vhdx" -or (Test-PrivateInstance) -or
             (Test-Path -LiteralPath $instancePath) -or (Test-Path -LiteralPath $privateStorageRoot)) {
             throw "Controlled VHDX validation did not complete the private lifecycle."
         }
-        Write-Host "[PASS] Controlled private VHDX lifecycle: redirection, SQL workload, recovery/cleanup and removal."
+        Write-Host "[PASS] Controlled private VHDX lifecycle: process profile, SQL workload, recovery/cleanup and removal."
     }
 }
