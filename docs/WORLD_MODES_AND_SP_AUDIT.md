@@ -86,7 +86,7 @@ The supplied SQL snapshot was inspected without executing it and with the analys
 - Merlin (morph 57): 11 skills / 44 BCards;
 - Thor (morph 58): 11 skills / 39 BCards.
 
-This confirms that the SP12 data exists, but not that every mechanic executes. The current source has no active plugin handlers for modern resource mechanics 118–125 and 130. In particular, SP12 depends on type 124 (`TokenGauge`) on its regular attacks and type 130 (`DimensionalSynchronization`) on each ultimate. SP10 and SP11 also depend on several of the earlier resource types. These are now named explicitly and reported as `[SP_MECHANIC_UNIMPLEMENTED]`; naming and detecting a type is not the same as implementing it.
+This historical snapshot confirms the presence of SP12 data, not successful execution of every mechanic. At the time of the July audit, modern resource handlers were missing. See the December source review below for the current implementation status; the historical database counts have not been revalidated against a new export.
 
 A full server export also contains account and character data. Future audit exports must contain only `Item`, `Skill`, `BCard` and `Card`, with no account, character, mail or log tables.
 
@@ -100,3 +100,28 @@ References:
 
 - https://forum.nostale.gameforge.com/forum/thread/5672-act-10-part-2-sp12-patch-notes/
 - https://forum.nostale.gameforge.com/forum/thread/352-sp-upgrade-guide/
+
+## Specialist & Skill System 1.0 (13 December 2026)
+
+Source review based on main after PR #295, independently of the paused PR #292.
+This is a source audit, not a new live database audit or official client certification.
+
+| Scope | Existing source evidence | Remaining verification |
+| --- | --- | --- |
+| SP1–SP9 | Shared character skill, combat, BCard registry and buff systems | Per-card/per-skill live replay; no completeness claim |
+| SP10–SP11 | Modern resource type identifiers 118–123 exist; the reviewed source search did not identify dedicated active handlers for them | Establish exact data, subtype semantics and lifecycle before implementing |
+| SP12 | Authoritative handlers for 124, 125, 130; synchronized gauge store and selected damage modifiers | Client gauge display, per-cast vs per-hit semantics, every ultimate, summon behavior and individual class balance |
+
+Reviewed modern cases in SESpecialistHandler.cs:
+
+- 124: 41/42, gauge increase/decrease.
+- 125: 31, increase on hit, using the existing periodic observation mechanism.
+- 130: 21/31/41/51/52, rule configuration and gauge increase.
+- Other modern subtype cases remain unverified; registration of a type does not establish all its effects.
+- HitRequest.cs consumes selected attack/defence and hero attack modifiers. Hero summon chance configuration alone is not evidence that a summon occurs.
+
+The previous source used Int32 gauge addition and Math.Abs(Int32) on data-driven values. This phase widens deltas and computes a bounded transition in shared ModernSpecialistRules, called by the actual handlers and linked into NosGM.TestKit. Ordinary gauge rollover, maximum level 3 and existing 60/40/15-second durations are retained. No new official gameplay formulas, cooldowns, packet formats or client mechanics are assumed. Existing cast deduplication and hit polling are not redesigned in this phase.
+
+Startup adds [SP_MORPH_AUDIT] for every loaded player morph and [SP_SUBTYPE_AUDIT] for modern item/skill BCard rows. Coverage values distinguish missing handler registration, known source switch case and unverified subtype. These are diagnostic classifications, not proof of runtime correctness. The audit requires a running World with its current data to enumerate actual loaded rows.
+
+Validation added: 280,400 bounded legacy arithmetic comparisons, Int32/Int64 extreme delta cases, existing duration checks and 1,024 subtype classifications. CI and live client replay remain required. No SQL schema, economic persistence, LocalDB/VHDX or global Windows changes; no modification to PR #292.
