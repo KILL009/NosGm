@@ -231,11 +231,6 @@ jobs:
         timeout-minutes: 5
         run: ./scripts/verify-inventory-persistence-runtime.ps1
 
-      - name: Exercise isolated SQL Server trade transactions and recovery
-        shell: powershell
-        timeout-minutes: 15
-        run: ./scripts/verify-trade-sql-integration.ps1
-
       - name: Verify Master callback mirror interface dispatch
         shell: powershell
         run: ./scripts/verify-master-callback-mirror-interface-map.ps1
@@ -292,8 +287,10 @@ jobs:
         shell: powershell
         run: ./scripts/collect-modern-login-diagnostics.ps1 -SelfTest -MaxLogMegabytes 1 -MaxLogLines 100
 
-      - name: Stage compiled DLLs for isolated economy soak
-        if: success() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.number == 292))
+      # All SQL jobs, including the ordinary integration on main and
+      # every PR, consume the same successfully built binaries.
+      - name: Stage compiled DLLs for isolated SQL validation
+        if: success()
         uses: actions/upload-artifact@v7
         with:
           name: economy-soak-compiled-dlls
@@ -306,6 +303,32 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: windows-msbuild-diagnostics
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  sql-integration:
+    name: SQL Server isolated integration and recovery
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+      - name: Download exact compiled DLLs
+        uses: actions/download-artifact@v7
+        with:
+          name: economy-soak-compiled-dlls
+          path: bin/Release/World
+      - name: Exercise isolated SQL Server trade transactions and recovery
+        shell: powershell
+        timeout-minutes: 15
+        run: ./scripts/verify-trade-sql-integration.ps1
+      - name: Upload ordinary SQL integration diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: isolated-sql-integration-diagnostics
           path: artifacts/
           if-no-files-found: warn
           retention-days: 14
@@ -383,6 +406,20 @@ jobs:
           path: artifacts/
           if-no-files-found: warn
           retention-days: 14
+  controlled-private-vhdx-soak:
+    name: LocalDB controlled private VHDX soak
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.number == 292)
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+      - name: Download exact compiled DLLs
+        uses: actions/download-artifact@v7
+        with:
+          name: economy-soak-compiled-dlls
+          path: bin/Release/World
       - name: Verify five-minute pooled workload on private VHDX
         shell: powershell
         timeout-minutes: 15
