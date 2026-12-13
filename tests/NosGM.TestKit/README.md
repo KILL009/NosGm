@@ -1160,7 +1160,11 @@ private directory before starting, reject any native-path
 registration, and verify all system files through SQL before
 allowing fixture creation. Abort immediately when create returns
 a different instance name or an unexpected registration. Never
-start, stop, delete or connect to the default alias. Retain all
+start, stop, delete or connect to the default alias. If identity is
+ambiguous, leave the owned image for ephemeral runner teardown rather
+than detach storage from an unidentified process. Check the original
+profile for leftover private registration before releasing storage.
+Retain all
 existing test scenarios and the controlled VHDX job. No global
 environment or registry edits, no shared profile movement, no
 production code changes. Validation remains pending on Windows;
