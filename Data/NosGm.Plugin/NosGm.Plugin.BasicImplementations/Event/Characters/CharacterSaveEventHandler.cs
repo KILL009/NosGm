@@ -20,7 +20,12 @@ namespace Plugins.BasicImplementations.Event.Characters
         // Character persistence fans out into many DAO calls. Keep disconnect storms
         // below the default SqlClient pool limit instead of allowing hundreds of
         // async-void saves to compete for connections at once.
-        private static readonly SemaphoreSlim SaveConcurrency = new SemaphoreSlim(16, 16);
+        private static readonly SemaphoreSlim SaveConcurrency = new SemaphoreSlim(8, 8);
+        // Bound ancillary DAO fan-out and serialize overlapping full saves
+        // of the same account. A fixed stripe array never grows with logins.
+        // Acquire the stripe before the global permit; no SQL lock is held.
+        private static readonly SemaphoreSlim[] AccountSaveStripes =
+            Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
         protected override void Handle(CharacterSaveEvent e, CancellationToken cancellation)
         {
@@ -45,15 +50,18 @@ namespace Plugins.BasicImplementations.Event.Characters
                 return;
             }
 
-            await SaveConcurrency.WaitAsync(cancellation).ConfigureAwait(false);
+            var stripe = AccountSaveStripes[(int)((ulong)character.AccountId % (ulong)AccountSaveStripes.Length)];
+            await stripe.WaitAsync(cancellation).ConfigureAwait(false);
             try
             {
-                await HandleSaveAsync(character).ConfigureAwait(false);
+                await SaveConcurrency.WaitAsync(cancellation).ConfigureAwait(false);
+                try
+                {
+                    await HandleSaveAsync(character).ConfigureAwait(false);
+                }
+                finally { SaveConcurrency.Release(); }
             }
-            finally
-            {
-                SaveConcurrency.Release();
-            }
+            finally { stripe.Release(); }
         }
 
         private static async Task HandleSaveAsync(Character character)
