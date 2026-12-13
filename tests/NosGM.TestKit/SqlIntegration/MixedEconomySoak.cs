@@ -35,6 +35,9 @@ internal static partial class TradeSqlIntegration
     {
         public readonly List<double> Dispatch=new List<double>();
         public readonly List<double> Admission=new List<double>();
+        public readonly List<double> Resume=new List<double>();
+        public readonly List<double> ContextOpen=new List<double>();
+        public readonly List<double> SqlTransaction=new List<double>();
         public readonly List<double> Transaction=new List<double>();
         public readonly List<double> Service=new List<double>();
         public readonly List<double> Due=new List<double>();
@@ -80,6 +83,9 @@ internal static partial class TradeSqlIntegration
         metrics.Submit.Add(watch.Elapsed.TotalMilliseconds);
         metrics.Due.Add(Math.Max(0,clock.Elapsed.TotalMilliseconds-due));
         metrics.Admission.Add(timing.AdmissionWaitMs);
+        metrics.Resume.Add(timing.AdmissionResumeMs);
+        metrics.ContextOpen.Add(timing.ContextOpenMs);
+        metrics.SqlTransaction.Add(timing.SqlTransactionMs);
         metrics.Transaction.Add(timing.TransactionAttemptsMs);
         metrics.Service.Add(timing.ServiceMs);
         metrics.Attempts+=timing.Attempts;
@@ -347,6 +353,8 @@ internal static partial class TradeSqlIntegration
                         monitorStop.Cancel();
                         try { Check(monitor.Wait(10000),"soak monitor drained"); }
                         finally { DbInterception.Remove(commands); DbInterception.Remove(connections); }
+                        Console.WriteLine("[SQL soak progress] minutes={0} pooled={1} checkpoints={2}/{3} trades={4} listings={5} purchases={6} collects={7}",
+                            minutes,pooled,metrics.Sum(m=>m.Checkpoints),count*rounds,metrics.Sum(m=>m.Trade.Count),metrics.Sum(m=>m.Listing.Count),metrics.Sum(m=>m.Purchase.Count),metrics.Sum(m=>m.Recollect.Count));
                     }
                 }
             }
@@ -386,6 +394,9 @@ internal static partial class TradeSqlIntegration
                 metrics.Sum(m=>m.Attempts),after.Increases-before.Increases,after.Decreases-before.Decreases);
             ReportSoakLatency("dispatch",metrics.SelectMany(m=>m.Dispatch));
             ReportSoakLatency("admission",metrics.SelectMany(m=>m.Admission));
+            ReportSoakLatency("admission_resume",metrics.SelectMany(m=>m.Resume));
+            ReportSoakLatency("context_open",metrics.SelectMany(m=>m.ContextOpen));
+            ReportSoakLatency("sql_transaction",metrics.SelectMany(m=>m.SqlTransaction));
             ReportSoakLatency("transaction_attempts",metrics.SelectMany(m=>m.Transaction));
             ReportSoakLatency("service",metrics.SelectMany(m=>m.Service));
             ReportSoakLatency("submit_to_commit",metrics.SelectMany(m=>m.Submit));
