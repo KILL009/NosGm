@@ -48,7 +48,16 @@ internal static partial class TradeSqlIntegration
             bool pooled = soak && args[0].EndsWith("-pooled",StringComparison.Ordinal);
             // Cleanup may use the same isolated pooled config after a soak.
             // All standard modes retain the original unpooled requirement.
-            if (builder.DataSource != @"(localdb)\NosGMTestKit_" + suffix ||
+            string pipe = Environment.GetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_PIPE");
+            string volume = Environment.GetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_VOLUME_ROOT");
+            bool redirected = !string.IsNullOrEmpty(volume);
+            bool endpointMatches = redirected
+                ? !string.IsNullOrEmpty(pipe) && builder.DataSource == pipe &&
+                    System.Text.RegularExpressions.Regex.IsMatch(pipe, @"\Anp:\\\\\.\\pipe\\LOCALDB#[0-9a-fA-F]{8}\\tsql\\query\z",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)
+                : string.IsNullOrEmpty(pipe) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_PID")) &&
+                    builder.DataSource == @"(localdb)\NosGMTestKit_" + suffix;
+            if (!endpointMatches ||
                 builder.InitialCatalog != database || !builder.IntegratedSecurity ||
                 builder.UserID.Length != 0 || builder.Password.Length != 0 ||
                 builder.AttachDBFilename.Length != 0 || builder.FailoverPartner.Length != 0 ||
@@ -57,6 +66,7 @@ internal static partial class TradeSqlIntegration
                 (builder.Pooling && (builder.MaxPoolSize!=16 || builder.MinPoolSize!=0 || builder.ConnectTimeout!=30)))
                 throw new InvalidOperationException("Refusing non-isolated SQL configuration.");
             connection = builder.ConnectionString;
+            if (redirected) VerifyPrivatePipeBeforeWork(builder, suffix, volume);
             // The private fixture previously had no configured production
             // logger, hiding SQL exceptions behind SaveResult.Error.
             log4net.Config.BasicConfigurator.Configure();
@@ -79,6 +89,74 @@ internal static partial class TradeSqlIntegration
             Console.Error.WriteLine(ex);
             return 1;
         }
+    }
+
+    // Every executable mode, including cleanup and fault-injection workers,
+    // independently checks the live engine and exact file ownership before
+    // touching any database. The runner never supplies an arbitrary server.
+    private static void VerifyPrivatePipeBeforeWork(SqlConnectionStringBuilder builder, string suffix, string volume)
+    {
+        int expectedPid;
+        Check(int.TryParse(Environment.GetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_PID"), out expectedPid) &&
+            expectedPid > 0, "validated private SQL process ID");
+        Check(Path.IsPathRooted(volume) && string.Equals(Path.GetFullPath(volume), Path.GetPathRoot(volume),
+            StringComparison.OrdinalIgnoreCase), "validated private volume root");
+        string expected = Path.Combine(volume, "Profile-" + suffix, "AppData", "Local",
+            "Microsoft", "Microsoft SQL Server Local DB", "Instances", "NosGMTestKit_" + suffix);
+        string directory = Environment.GetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_DIRECTORY");
+        Check(!string.IsNullOrEmpty(directory) && Path.IsPathRooted(directory) &&
+            string.Equals(Path.GetFullPath(directory).TrimEnd('\\'), expected, StringComparison.OrdinalIgnoreCase),
+            "exact private instance directory");
+        string marker = Path.Combine(volume, "NosGM-private-" + suffix + ".marker");
+        Check(File.Exists(marker) && (File.GetAttributes(marker) & FileAttributes.ReparsePoint) == 0 &&
+            File.ReadAllText(marker).Trim() == suffix, "validated private volume marker");
+        Check(Directory.Exists(expected) && (File.GetAttributes(expected) & FileAttributes.ReparsePoint) == 0,
+            "ordinary private SQL instance directory");
+        var master = new SqlConnectionStringBuilder(builder.ConnectionString) { InitialCatalog = "master", Pooling = false };
+        using (var c = new SqlConnection(master.ConnectionString))
+        using (var cmd = c.CreateCommand())
+        {
+            c.Open();
+            cmd.CommandTimeout = 5;
+            cmd.CommandText = "SELECT CASE WHEN DB_NAME()=N'master' AND SERVERPROPERTY('IsLocalDB')=1 " +
+                "AND CONVERT(int,SERVERPROPERTY('ProcessID'))=@pid THEN 1 ELSE 0 END";
+            cmd.Parameters.AddWithValue("@pid", expectedPid);
+            Equal(1, Convert.ToInt32(cmd.ExecuteScalar()), "private pipe live engine identity");
+            cmd.Parameters.Clear();
+            cmd.CommandText = "SELECT physical_name FROM sys.master_files WHERE database_id IN (1,2,3,4)";
+            int files = 0;
+            using (var reader = cmd.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    string file = Path.GetFullPath(reader.GetString(0));
+                    Check(string.Equals(Path.GetDirectoryName(file), expected, StringComparison.OrdinalIgnoreCase) &&
+                        File.Exists(file) && (File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0,
+                        "private pipe system file identity");
+                    files++;
+                }
+            }
+            Check(files >= 8, "private pipe system file count");
+            cmd.CommandText = "SELECT type,physical_name FROM sys.master_files WHERE database_id=DB_ID(@name)";
+            cmd.Parameters.AddWithValue("@name", database);
+            int fixtureFiles = 0;
+            using (var reader = cmd.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    int type = Convert.ToInt32(reader.GetValue(0));
+                    string file = Path.GetFullPath(reader.GetString(1));
+                    Check((type == 0 || type == 1) && string.Equals(file,
+                        Path.Combine(expected, database + (type == 0 ? ".mdf" : "_log.ldf")),
+                        StringComparison.OrdinalIgnoreCase) && File.Exists(file) &&
+                        (File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0,
+                        "private pipe existing fixture file identity");
+                    fixtureFiles++;
+                }
+            }
+            Check(fixtureFiles == 0 || fixtureFiles == 2, "private pipe existing fixture file count");
+        }
+        Pass("private pipe process and physical identity verified before work");
     }
 
     private static void Check(bool value, string label)
