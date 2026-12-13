@@ -292,11 +292,67 @@ jobs:
         shell: powershell
         run: ./scripts/collect-modern-login-diagnostics.ps1 -SelfTest -MaxLogMegabytes 1 -MaxLogLines 100
 
+      - name: Stage compiled DLLs for isolated economy soak
+        if: success() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.number == 292))
+        uses: actions/upload-artifact@v7
+        with:
+          name: economy-soak-compiled-dlls
+          path: bin/Release/World/*.dll
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Upload build diagnostics
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: windows-msbuild-diagnostics
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  economy-soak:
+    name: Economy soak / ${{ matrix.minutes }} min / ${{ matrix.pool }}
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.number == 292)
+    runs-on: windows-2022
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - minutes: 5
+            pool: unpooled
+          - minutes: 5
+            pool: pooled
+          - minutes: 15
+            pool: pooled
+          - minutes: 30
+            pool: pooled
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+      - name: Download exact compiled DLLs
+        uses: actions/download-artifact@v7
+        with:
+          name: economy-soak-compiled-dlls
+          path: bin/Release/World
+      - name: Run private mixed economy soak
+        shell: powershell
+        timeout-minutes: 50
+        env:
+          SOAK_MINUTES: ${{ matrix.minutes }}
+          SOAK_POOL: ${{ matrix.pool }}
+        run: |
+          if ($env:SOAK_POOL -eq "pooled") {
+            ./scripts/verify-trade-sql-integration.ps1 -SoakMinutes ([int]$env:SOAK_MINUTES) -Pooled
+          } elseif ($env:SOAK_POOL -eq "unpooled") {
+            ./scripts/verify-trade-sql-integration.ps1 -SoakMinutes ([int]$env:SOAK_MINUTES)
+          } else { throw "Invalid soak pool mode." }
+      - name: Upload isolated soak diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: economy-soak-${{ matrix.minutes }}-${{ matrix.pool }}-diagnostics
           path: artifacts/
           if-no-files-found: warn
           retention-days: 14
