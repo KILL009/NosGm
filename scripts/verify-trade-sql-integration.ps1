@@ -529,6 +529,7 @@ $bindingRedirects
         $compilerArgs += "/reference:$path"
     }
     $compilerArgs += (Join-Path $root "tests/NosGM.TestKit/SqlIntegration/TradeSqlIntegration.cs")
+    $compilerArgs += (Join-Path $root "tests/NosGM.TestKit/SqlIntegration/MixedEconomySoak.cs")
     & $csc @compilerArgs
     if ($LASTEXITCODE -ne 0) { throw "SQL integration harness compilation failed." }
 
