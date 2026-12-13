@@ -1007,6 +1007,97 @@ does not fully reproduce a native 8192-byte host; retain that
 separate limitation. All new claims require logs on the exact new
 commit; keep draft and unmerged.
 
+
+#### Reliability 3.0 and Economic Latency Diagnostics 5.0
+
+Commit `96e12706fc5bf3f8a4b538f3be6fab384e068cbd` completed 14/15
+workflows in [Windows run 49067673151](https://github.com/KILL009/NosGm/actions/runs/49067673151).
+Both builds, all 24 ordinary SQL advanced scenarios and the original
+four 250-account soaks passed. The new controlled VHDX job failed;
+its five-minute pooled step was skipped, not counted as successful.
+
+| Soak | Operations | Submit p50/p95/p99 (ms) | Admission p99 (ms) | Max submit (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| [5 min unpooled](https://github.com/KILL009/NosGm/actions/runs/49067673151/job/150936118928) | 3000 | 22.85/53.52/159.79 | 0.00 | 624.79 |
+| [5 min pooled](https://github.com/KILL009/NosGm/actions/runs/49067673151/job/150936118873) | 3000 | 25.66/42.37/74.29 | 0.00 | 397.62 |
+| [15 min pooled](https://github.com/KILL009/NosGm/actions/runs/49067673151/job/150936118914) | 9000 | 26.17/67.24/81.32 | 0.01 | 1453.38 |
+| [30 min pooled](https://github.com/KILL009/NosGm/actions/runs/49067673151/job/150936118891) | 18000 | 26.82/70.43/85.64 | 0.01 | 5623.96 |
+
+All four reported 10.00 scheduled TPS, exact conservation, zero
+deadlock graphs and SQL error 1205 events. Across 14 independent
+successful soaks: 120,000 economic operations, 100,000 checkpoints,
+5,000 each of trades, listings, purchases and recollections, and
+200 cumulative minutes with 250 synthetic accounts. Failed startup
+jobs and intentionally injected rollback/deadlock cases excluded.
+This is not a real-client World capacity certification.
+
+The [controlled VHDX job 150936118850](https://github.com/KILL009/NosGm/actions/runs/49067673151/job/150936118850)
+proved the problem is reproducible on a compatible 4 KB native host.
+The VHDX was mounted as a 512-logical/4096-physical private volume;
+the directory junction resolved to compatible storage; read/write
+access to six system database files was verified after private stop.
+Four LocalDB startup attempts still failed before any economic
+operation. No private engine error log was printed in this run,
+so neither the earlier OS error 5 nor a specific new engine error
+can be claimed as its confirmed cause. Private cleanup succeeded.
+
+Microsoft's documented LocalDB instance API/utility does not expose
+a supported create-time system-file-directory argument:
+https://learn.microsoft.com/en-us/sql/tools/sqllocaldb-utility
+and https://learn.microsoft.com/en-us/sql/relational-databases/express-localdb-instance-apis/localdbstartinstance-function.
+Reliability 3.0 tests a distinct redirection strategy: mount the
+owned NTFS virtual volume directly at the exact unique LocalDB
+instance directory rather than a directory-to-directory junction.
+The partition is reached only through the newly attached image,
+verified against its volume GUID and access paths, then unmounted
+by exact partition/access path before detaching the image. Native
+compatible mode stays unchanged. For the redirected path only,
+system files must resolve to the exact instance directory or
+verified private drive root. Explicit fixture file placement still
+uses verified master; a root path additionally requires the
+random private-volume marker, matching process environment and
+private instance identity. No registry edits, shared-profile
+redirection, global ACL changes, physical-disk changes or alternate
+database engine. The existing mandatory controlled VHDX job and
+four original soak jobs remain. Mount-point compatibility with
+LocalDB is a hypothesis until tested, not a certified fix.
+
+Startup diagnostics now include private volume GUID/access paths,
+private file inventory, exact instance info, scoped Application
+events referencing the token, and provider/ID/time only for
+unattributed LocalDB API events. Engine logs retain their actual
+startup parameter lines when available. Missing evidence is not
+treated as successful readiness.
+
+Round 39 of the last 30-minute run contained two concurrent slow
+transactions with zero admission wait: pair 74 took 5620.34 ms
+(SQL transaction) and pair 75 took 5386.39 ms. Pair 76 then waited
+5141.48 ms for admission despite only 27.49 ms SQL transaction
+duration. Round 39 had admission p99 4699.30 ms, 21 submissions
+over one second and 19 admission waits over one second. The
+run's sampled queue peaked at 22 and its whole-run submit p99
+was 85.64 ms. These observations support queue amplification
+after slow transactions but do not prove the original stall's
+cause. A sampled maximum of one blocked request does not exclude
+transient lock waits or IO/scheduling pauses.
+
+Diagnostics 5.0 adds EF6 command execution duration by kind
+(reader/scalar/nonquery), aggregate p50/p95/p99/max and counts
+of commands at least 250 ms, with bounded slow samples. Reader
+timing excludes later enumeration; transaction commit is not an
+EF command. No SQL text, parameters, connection strings or
+economic values are logged. Existing command count is cross-checked.
+The existing approximately one-second monitor additionally samples
+private-database request wait types and wait duration, SQL file
+read/write counts, bytes and stall counters (database aggregate),
+ThreadPool worker/IO usage and gate limit/active/waiting. Ranked
+pressure and IO windows are emitted after the run. These sampled
+deltas and cumulative file counters are not per-command causal
+traces, nor proof of physical disk device latency. Monitor overhead
+can affect comparisons; compare on matched runners before changing
+production admission limits. No production DAO or gate change.
+Keep the PR draft and unmerged pending full new CI evidence.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
