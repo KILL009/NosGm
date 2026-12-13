@@ -1215,7 +1215,7 @@ END");
         Execute("ALTER EVENT SESSION [NosGMTestKitCheckpointLocks] ON SERVER STATE=START");
     }
 
-    private static void ReportCheckpointDiagnostics()
+    private static int ReportCheckpointDiagnostics()
     {
         // Extended Events dispatch asynchronously. Read the ring buffer before
         // stopping the session. Limit text output to the private fixture.
@@ -1236,6 +1236,7 @@ END");
             string output = graph.OuterXml;
             Console.WriteLine("[SQL deadlock] "+output.Substring(0,Math.Min(output.Length,24000)));
         }
+        return deadlocks.Count;
     }
 
     private static void StopCheckpointDiagnostics()
@@ -1449,7 +1450,7 @@ END");
             // Do not modify its trigger while it may still be using it.
             if(checkpoint!=null && !checkpoint.IsCompleted)
                 Check(checkpoint.Wait(60000),"private deadlock worker drained");
-            try { ReportCheckpointDiagnostics(); }
+            try { Check(ReportCheckpointDiagnostics()>0,"real SQL deadlock graph captured"); }
             finally
             {
                 StopCheckpointDiagnostics();
