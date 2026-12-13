@@ -678,6 +678,84 @@ benchmarks and actual multi-channel workloads before tuning.
 Full World, real pool/network, family operations, failure recovery,
 and longer 250-player mixed workload remain release gates.
 
+### Economic persistence optimization 4.0
+
+The 3.0 CI run passed 23 advanced cases and 2,248 load checkpoints.
+The 128-player submit-to-commit p99 was 2,234.25 ms; the 250-player
+due-to-commit p99 was 6,426.44 ms. The old fixture started each async
+delegate while enumerating the remaining delegates; synchronous EF
+work could therefore delay later submissions. The controller also
+remained at two permits during the sustained scenarios. These are
+plausible contributors, not a proven attribution of the historical
+outliers. Re-measure using the actual start barrier and phase metrics.
+Comparisons across hosted runners are indicative, not controlled
+same-host experiments.
+
+The adaptive gate retains FIFO, the 2/4/8 min/initial/max limits and
+the 1205-only safe retry policy. It now responds immediately to
+explicit SQL pressure, dampens isolated slow successes, applies
+completion-count hysteresis and can recover on healthy saturation
+even without an accumulated queue. A fully drained gate idle for
+five seconds can restore its baseline four permits and reset the
+latency estimator. No SQL locks, monotonic revisions, item snapshot
+validation, or commit-acknowledgement rules are relaxed.
+
+The retained 64/128/250-player test now registers all delegates behind
+an asynchronous start barrier. Per-checkpoint p50/p95/p99/max timings
+separate scheduled-to-submit dispatch delay, FIFO admission wait,
+admission continuation overhead, context opening (including beginning
+the transaction), SQL transaction duration, cumulative attempt
+duration and retry-inclusive service, plus submit/due-to-commit.
+Failed attempts include rollback/disposal overhead where applicable;
+the intervals are not mutually exclusive and must not be summed.
+This is not a guarantee of simultaneous CPU execution.
+
+The ordinary unpooled SQL suite retains all 23 cases and adds a 24th
+mixed-cycle smoke test on four real synthetic accounts. New
+`MixedEconomySoak.cs` exercises 250 fenced accounts (125 independent
+pairs), 40 objects per player, and 30-second staggered cycles. Each
+pair commits both players' checkpoints, with rotating trade and
+complete bazaar listing/purchase/recollection cycles. Synthetic
+reward faucets (+1000 gold and one item per checkpoint) and standard
+bazaar tax sinks (500 listing + 10 sale) are accounted for explicitly.
+Every wallet, bank balance, revision, item identity, quantity,
+serial, rowversion, operation ledger and absence of orphan bazaar
+rows is verified. No test retries ambiguous failures or silently
+skips a scheduled operation. Market operations use real production
+DAOs, capped at two concurrent pair cycles in the harness; this cap
+does not change production trade/bazaar behavior.
+
+Windows build retains every earlier check. After it passes, four
+independent GitHub-hosted jobs use the exact compiled DLL artifact:
+5 min unpooled, 5 min pooled, 15 min pooled and 30 min pooled. They run
+actual timed windows (10/30/60 rounds, respectively), then drain and
+verify. The five-minute jobs are comparable workloads on separate
+runners, not a controlled same-host A/B test. The longer pooled jobs
+are soak tests, not a comparison with unpooled at each duration.
+Only PR #292 and manual workflow dispatch run the expensive jobs.
+The regular 15-minute SQL step remains unchanged in timeout and
+pooling policy; long jobs have separate timeouts.
+
+The harness only accepts the existing random GUID LocalDB instance
+and database, integrated authentication, and explicit soak modes.
+Pooling is opt-in only for these modes, min 0/max 16, 30-second
+connection timeout. The standard suite remains unpooled. Cleanup
+uses an unpooled master connection and clears pools only in its own
+private executable process. No production configuration changes.
+Reports include EF opens, distinct observed client connection IDs
+(not guaranteed physical connection counts), SQL sessions/lock
+samples, commands/operation, TPS, per-operation latencies,
+checkpoint retry counts and gate changes. Each long job runs on a
+separate disposable runner and cleans its own instance.
+
+No new migrations are needed; existing economic migrations and
+production bazaar ledgers are used. All new metrics and correctness
+claims require actual CI logs. This workload is DAO-level synthetic
+traffic, not 250 connected World clients, live HTTP bazaar or a
+distributed production SQL pool. Full World/multichannel, family
+packets, failure recovery, production deployment and real-client
+load remain release gates. Do not merge until reviewed.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
