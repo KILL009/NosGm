@@ -6,6 +6,19 @@ using System.Threading.Tasks;
 
 namespace NosGm.Core.Threading
 {
+    public static class CheckpointSchedule
+    {
+        // Stable, monotonic offsets for a fixed snapshot of active players.
+        // The caller chooses the wave size; the same pacing math is exercised
+        // by the synthetic SQL load harness.
+        public static long DueOffsetMs(int index, int count, int windowMs, int phaseMs)
+        {
+            if (count<=0 || index<0 || index>=count || windowMs<0 || phaseMs<0)
+                throw new ArgumentOutOfRangeException(nameof(index));
+            return phaseMs + (long)windowMs * index / count;
+        }
+    }
+
     // Process-local admission control. A permit is acquired before a SQL
     // context/transaction is opened, and held through all retries and commit.
     // Waiters do not consume database connections. FIFO, no dropped requests.
