@@ -562,6 +562,53 @@ are indicative, not a controlled same-runner A/B or a 250-player test.
 The actual new measurements must be read from CI before asserting
 speedups. Keep the PR draft and do not deploy until validated.
 
+### Economic persistence concurrency 2.0
+
+The previous optimized run passed 19/20 advanced cases and reduced
+single-worker medians to 22.26/33.71/47.58 ms at 3/40/100 rows. Three
+workers failed in the four-worker case. The prior logs recorded only
+SaveResult.Error, not the SQL exception, so the historical root cause
+is unconfirmed; broad serializable scans and inconsistent acquisition
+order are investigated, not assumed proven.
+
+Apply `Database/Migrations/20261212_EconomyLockIndexes.sql` after the
+economic concurrency and wallet revision migrations before deploying.
+The two additive, nonunique indexes support account-scoped character
+range locks and owner/type/slot covering seeks. The checkpoint now uses
+bounded tracked primary-key seeks for items, indexed slot checks and
+bounded nontracking durable reads. Account locks precede character
+locks; two-party trades acquire accounts and characters in sorted order.
+The session fence revalidates account ownership after locking. The
+existing serializable isolation, missing-key protection, item/wallet
+versions, slot collision checks and family protections remain unchanged.
+
+Only SQL error 1205 before commit is automatically retried: the database
+has chosen a deadlock victim and rolled its transaction back. Up to five
+attempts use a fresh context and transaction, the original snapshots,
+and bounded exponential delay with jitter. Validation failures, SQL
+timeouts, network/connection errors, other SQL errors, exceptions during
+commit or after commit never cause automatic replay. No rebase on a
+fresh wallet or item version is permitted. This retry policy applies to
+the atomic checkpoint; other writers retain their existing policies.
+All failures report the checkpoint phase and SQL number through the
+production logger. The private fixture now configures that logger.
+
+The fixture retains all 20 scenarios and adds a real two-connection
+deadlock test: a low-priority checkpoint victim must retry and commit
+its wallet and item delta exactly once; a private Extended Events
+session must capture the actual deadlock graph. The concurrent scenario
+now uses 4/8/16/32 independent synthetic accounts, 40 rows per worker,
+8 commits per worker (480 measured checkpoints if every scale succeeds).
+It verifies per-owner inventory and wallet totals, unchanged bank,
+global conservation, p50/p95/max, throughput, and bounded lock-wait
+sampling. Deadlock events are collected only on the disposable LocalDB
+instance. Failed levels fail CI rather than dropping samples or relaxing
+the assertions. Earlier 3/40/100 single-worker benchmark is retained.
+New metrics must be obtained from the exact commit's CI logs; different
+hosted runners and fixture sizes limit comparability. These are not
+full World server or 250-player load tests. Other legacy writers still
+require integration/ordering review. Keep draft until all gates pass.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
