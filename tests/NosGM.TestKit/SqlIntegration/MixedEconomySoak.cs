@@ -238,6 +238,12 @@ internal static partial class TradeSqlIntegration
             var sorted=round.Select(s=>s.Submit).OrderBy(v=>v).ToArray();
             Console.WriteLine("[SQL soak round] round={0} samples={1} submit_p99_ms={2:F2} max_ms={3:F2}",
                 round.Key+1,sorted.Length,Percentile(sorted,0.99),sorted.Last());
+            var admission=round.Select(s=>s.Admission).OrderBy(v=>v).ToArray();
+            var dispatch=round.Select(s=>s.Dispatch).OrderBy(v=>v).ToArray();
+            var transaction=round.Select(s=>s.SqlTransaction).OrderBy(v=>v).ToArray();
+            Console.WriteLine("[SQL soak round pressure] round={0} admission_p99_ms={1:F2} admission_max_ms={2:F2} dispatch_p99_ms={3:F2} dispatch_max_ms={4:F2} transaction_p99_ms={5:F2} transaction_max_ms={6:F2} submit_over_1000={7} admission_over_1000={8}",
+                round.Key+1,Percentile(admission,0.99),admission.Last(),Percentile(dispatch,0.99),dispatch.Last(),
+                Percentile(transaction,0.99),transaction.Last(),sorted.Count(v=>v>1000),admission.Count(v=>v>1000));
         }
         foreach(var s in samples.OrderByDescending(x=>x.Submit).Take(10))
             Console.WriteLine("[SQL soak tail] round={0} pair={1} sequence={2} submit_ms={3:F2} due_ms={4:F2} dispatch_ms={5:F2} admission_ms={6:F2} resume_ms={7:F2} context_open_ms={8:F2} sql_transaction_ms={9:F2} service_ms={10:F2}",
