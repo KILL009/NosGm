@@ -507,22 +507,51 @@ function Test-PrivateInstance {
 # Resolve a local pipe only from the exact private instance metadata.
 # The pipe identifier must also belong to an owned, live LocalDB engine
 # whose three startup paths are the exact randomized private paths.
+function Convert-PrivatePipeMetadata([string[]]$Info, [string]$ExpectedName) {
+    if ($ExpectedName -cnotmatch '^NosGMTestKit_[0-9a-f]{32}$') { throw "Unexpected private instance name." }
+    $names = @($Info | Where-Object { $_ -match '^\s*Name:\s*' })
+    $states = @($Info | Where-Object { $_ -match '^\s*State:\s*' })
+    $pipes = @($Info | Where-Object { $_ -match '^\s*Instance pipe name:\s*' })
+    if ($names.Count -ne 1 -or $names[0] -cnotmatch ('^\s*Name:\s*' + [regex]::Escape($ExpectedName) + '\s*$') -or
+        $states.Count -ne 1 -or $states[0] -notmatch '^\s*State:\s*Running\s*$' -or $pipes.Count -ne 1) {
+        throw "Exact private running instance metadata is unavailable."
+    }
+    $match = [regex]::Match($pipes[0],'^\s*Instance pipe name:\s*(np:\\\\\.\\pipe\\LOCALDB#([0-9a-f]{8})\\tsql\\query)\s*$',
+        [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if (-not $match.Success) { throw "Expected a single local LocalDB pipe." }
+    return [pscustomobject]@{ Pipe=$match.Groups[1].Value; EngineName=("LOCALDB#" + $match.Groups[2].Value) }
+}
+function Test-PrivatePipeMetadataParser {
+    $name = "NosGMTestKit_00000000000000000000000000000001"
+    $sample = @("Name:               $name","State:              Running",'Instance pipe name: np:\\.\pipe\LOCALDB#F8F5E086\tsql\query')
+    $parsed = Convert-PrivatePipeMetadata $sample $name
+    if ($parsed.Pipe -cne 'np:\\.\pipe\LOCALDB#F8F5E086\tsql\query' -or $parsed.EngineName -cne "LOCALDB#F8F5E086") {
+        throw "Private pipe parser positive test failed."
+    }
+    $invalid = @(
+        @{Lines=@("Name: MSSQLLocalDB",$sample[1],$sample[2])},
+        @{Lines=@($sample[0],"State: Stopped",$sample[2])},
+        @{Lines=@($sample[0],$sample[1],'Instance pipe name: np:\\remote\pipe\LOCALDB#F8F5E086\tsql\query')},
+        @{Lines=@($sample[0],$sample[1],'Instance pipe name: tcp:localhost,1433')},
+        @{Lines=@($sample[0],$sample[1],$sample[2],$sample[2])},
+        @{Lines=@($sample[0],$sample[1],'Instance pipe name: np:\\.\pipe\LOCALDB#INVALID\tsql\query')}
+    )
+    foreach ($case in $invalid) {
+        $rejected = $false
+        try { Convert-PrivatePipeMetadata $case.Lines $name | Out-Null } catch { $rejected = $true }
+        if (-not $rejected) { throw "Private pipe parser accepted invalid metadata." }
+    }
+    Write-Host "[PASS] Private pipe metadata parser (valid local pipe and six rejected cases)"
+}
 function Get-PrivatePipeEndpoint {
     if (-not $privateProfileActive -or -not (Test-PrivateInstance)) {
         throw "Private redirected instance is not registered."
     }
     Assert-PrivateStartupStorage
     $info = @(Invoke-LocalDb @("info",$instance))
-    $names = @($info | Where-Object { $_ -match '^\s*Name:\s*' })
-    $states = @($info | Where-Object { $_ -match '^\s*State:\s*' })
-    $pipes = @($info | Where-Object { $_ -match '^\s*Instance pipe name:\s*' })
-    if ($names.Count -ne 1 -or $names[0] -cnotmatch ('^\s*Name:\s*' + [regex]::Escape($instance) + '\s*$') -or
-        $states.Count -ne 1 -or $states[0] -notmatch '^\s*State:\s*Running\s*$' -or
-        $pipes.Count -ne 1 -or $pipes[0] -notmatch '^\s*Instance pipe name:\s*(np:\\\\\.\\pipe\\LOCALDB#([0-9a-f]{8})\\tsql\\query)\s*$') {
-        throw "Exact private running instance/pipe metadata is unavailable."
-    }
-    $pipe = $Matches[1]
-    $engineName = "LOCALDB#" + $Matches[2]
+    $metadata = Convert-PrivatePipeMetadata $info $instance
+    $pipe = $metadata.Pipe
+    $engineName = $metadata.EngineName
     $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'sqlservr.exe'" -ErrorAction Stop |
         Where-Object { $_.CommandLine -and $_.CommandLine -match ('(?i)(?:^|\s)-s' + [regex]::Escape($engineName) + '(?:\s|$)') })
     if ($processes.Count -ne 1) { throw "Private pipe does not identify exactly one live SQL process." }
@@ -536,6 +565,7 @@ function Get-PrivatePipeEndpoint {
     $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
     try {
         if ($owner.ReturnValue -ne 0 -or $owner.Sid -cne $identity.User.Value) {
+            $script:identityMismatch = $true
             throw "Private SQL engine is not owned by the current runner identity."
         }
     } finally { $identity.Dispose() }
@@ -544,6 +574,7 @@ function Get-PrivatePipeEndpoint {
         $expected = Join-Path $instancePath $startupFiles[$flag]
         $arguments = [regex]::Matches($engine.CommandLine,('(?i)(?:^|\s)-' + $flag + '\s*"([^"]+)"'))
         if ($arguments.Count -ne 1 -or [IO.Path]::GetFullPath($arguments[0].Groups[1].Value) -ine [IO.Path]::GetFullPath($expected)) {
+            $script:identityMismatch = $true
             throw "Private SQL engine startup file mismatch: $flag"
         }
         $file = Get-Item -LiteralPath $expected -Force
@@ -753,7 +784,7 @@ function Test-SqlReady {
             if ([int]($command.ExecuteScalar()) -ne 1) { throw "Unexpected LocalDB readiness response." }
             if ($privateProfileActive) {
                 $command.CommandText = "SELECT CONVERT(int,SERVERPROPERTY('ProcessID'))"
-                if ([int]$command.ExecuteScalar() -ne $privateEnginePid) { throw "SQL endpoint process identity mismatch." }
+                if ([int]($command.ExecuteScalar()) -ne $privateEnginePid) { $script:identityMismatch = $true; throw "SQL endpoint process identity mismatch." }
             }
             $command.CommandText = "SELECT physical_name FROM sys.master_files WHERE database_id IN (1,2,3,4)"
             $reader = $command.ExecuteReader()
@@ -848,7 +879,7 @@ function Start-PrivateInstance([bool]$AllowCreate) {
                     return
                 } catch {
                     Write-Warning "Private SQL readiness probe ${probe}/3 failed: $($_.Exception.Message)"
-                    if ($probe -eq 3) { throw }
+                    if ($identityMismatch -or $probe -eq 3) { throw }
                     Start-Sleep -Seconds (2 * $probe)
                 }
             }
@@ -1043,6 +1074,7 @@ function Get-IsolatedBindingRedirects([string]$Directory) {
 
 # Fail before any LocalDB creation if either connection string cannot be
 # constructed or parsed on the actual Windows PowerShell runner.
+Test-PrivatePipeMetadataParser
 $readinessConnection = New-PrivateConnectionString "master" 5
 $testConnection = New-PrivateConnectionString $db 30 ([bool]$Pooled)
 $escapedTestConnection = [System.Security.SecurityElement]::Escape($testConnection)
