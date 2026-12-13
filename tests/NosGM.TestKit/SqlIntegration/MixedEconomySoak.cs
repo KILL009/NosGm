@@ -49,19 +49,45 @@ internal static partial class TradeSqlIntegration
         public int Checkpoints, Attempts;
     }
 
-    private sealed class PrivateConnectionCounter : DbConnectionInterceptor
+    // EF6 exposes the interface, not the EF Core interceptor base class.
+    private sealed class PrivateConnectionCounter : IDbConnectionInterceptor
     {
         private long opened;
         private readonly ConcurrentDictionary<Guid,byte> connectionIds=new ConcurrentDictionary<Guid,byte>();
         public long OpenedCount { get { return Interlocked.Read(ref opened); } }
         public int DistinctIds { get { return connectionIds.Count; } }
-        public override void Opened(DbConnection connection,DbConnectionInterceptionContext context)
+        public void Opened(DbConnection connection,DbConnectionInterceptionContext context)
         {
             var sql=connection as SqlConnection;
             if(sql==null || context.Exception!=null) return;
             Interlocked.Increment(ref opened);
             if(sql.ClientConnectionId!=Guid.Empty) connectionIds.TryAdd(sql.ClientConnectionId,0);
         }
+
+        // Observation only: never suppress, modify or retry intercepted operations.
+        public void BeganTransaction(DbConnection connection, BeginTransactionInterceptionContext context) { }
+        public void BeginningTransaction(DbConnection connection, BeginTransactionInterceptionContext context) { }
+        public void Closed(DbConnection connection, DbConnectionInterceptionContext context) { }
+        public void Closing(DbConnection connection, DbConnectionInterceptionContext context) { }
+        public void ConnectionStringGetting(DbConnection connection, DbConnectionInterceptionContext<string> context) { }
+        public void ConnectionStringGot(DbConnection connection, DbConnectionInterceptionContext<string> context) { }
+        public void ConnectionStringSet(DbConnection connection, DbConnectionPropertyInterceptionContext<string> context) { }
+        public void ConnectionStringSetting(DbConnection connection, DbConnectionPropertyInterceptionContext<string> context) { }
+        public void ConnectionTimeoutGetting(DbConnection connection, DbConnectionInterceptionContext<int> context) { }
+        public void ConnectionTimeoutGot(DbConnection connection, DbConnectionInterceptionContext<int> context) { }
+        public void DatabaseGetting(DbConnection connection, DbConnectionInterceptionContext<string> context) { }
+        public void DatabaseGot(DbConnection connection, DbConnectionInterceptionContext<string> context) { }
+        public void DataSourceGetting(DbConnection connection, DbConnectionInterceptionContext<string> context) { }
+        public void DataSourceGot(DbConnection connection, DbConnectionInterceptionContext<string> context) { }
+        public void Disposed(DbConnection connection, DbConnectionInterceptionContext context) { }
+        public void Disposing(DbConnection connection, DbConnectionInterceptionContext context) { }
+        public void EnlistedTransaction(DbConnection connection, EnlistTransactionInterceptionContext context) { }
+        public void EnlistingTransaction(DbConnection connection, EnlistTransactionInterceptionContext context) { }
+        public void Opening(DbConnection connection, DbConnectionInterceptionContext context) { }
+        public void ServerVersionGetting(DbConnection connection, DbConnectionInterceptionContext<string> context) { }
+        public void ServerVersionGot(DbConnection connection, DbConnectionInterceptionContext<string> context) { }
+        public void StateGetting(DbConnection connection, DbConnectionInterceptionContext<System.Data.ConnectionState> context) { }
+        public void StateGot(DbConnection connection, DbConnectionInterceptionContext<System.Data.ConnectionState> context) { }
     }
 
     private static ItemInstanceDTO CopySoakItem(ItemInstanceDTO item)
