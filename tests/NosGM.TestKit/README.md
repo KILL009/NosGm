@@ -815,6 +815,79 @@ the redirected-storage path itself requires a runner that actually
 uses it; a native-storage pass alone does not prove that path fixed.
 Keep the PR draft and unmerged pending review.
 
+
+#### LocalDB infrastructure reliability 2.0
+
+The [new 5-minute unpooled job](https://github.com/KILL009/NosGm/actions/runs/49059594632/job/150910731719)
+and [5-minute pooled job](https://github.com/KILL009/NosGm/actions/runs/49059594632/job/150910731728)
+on commit `cb989602f9c27ca2c14032cebc6df7171e8eb4f5` each completed
+2,500 checkpoints and 125 of each trade/listing/purchase/recollection,
+3,000 operations per job, at 10.00 TPS with exact economic conservation.
+Including the previous 30,000, the five verified successful jobs total
+36,000 operations (30,000 checkpoints, 1,500 each of the four market
+operations), 60 minutes of independent 250-account workloads. The
+intentional deadlock in the separate rollback scenario is not counted
+as a soak failure; all five successful soaks reported zero deadlock
+graphs and zero SQL error 1205 events.
+
+| Metric | New 5 min unpooled | New 5 min pooled |
+| --- | ---: | ---: |
+| Submit-to-commit p50 / p95 / p99 (ms) | 25.18 / 63.52 / 390.92 | 18.05 / 52.91 / 834.23 |
+| Dispatch p99 (ms) | 184.36 | 540.53 |
+| Admission p99 (ms) | 81.28 | 597.54 |
+| Admission continuation p99 (ms) | 0.05 | 0.04 |
+| Context-open p99 (ms) | 4.54 | 1.33 |
+| SQL transaction p99 (ms) | 216.26 | 302.15 |
+| Due-to-commit p99 (ms) | 535.57 | 1128.85 |
+| Max queued / active / SQL sessions | 6 / 2 / 3 | 9 / 2 / 3 |
+| EF opens / distinct client connection IDs | 3500 / 3500 | 3500 / 3 |
+| Max blocked SQL requests | 1 | 2 |
+
+The pooled run had lower typical latency and connection-open p99, but
+higher tail latency. Both runs observed one gate decrease and no
+increases. The high dispatch and admission percentiles and the
+two-active-permit peak suggest scheduling/admission pressure and slow
+SQL operations, not connection opening alone. Percentiles describe
+different samples and cannot be added or attributed causally. Runners
+differ. The earlier 15/30-minute pooled p99 values of 144.71/77.52 ms
+show the tail is variable. New post-run round summaries and top ten
+submit-tail samples correlate existing dispatch, admission, context,
+transaction, and service timings without changing workload, production
+gate behavior, or retry policies.
+
+The [failed 15-minute job](https://github.com/KILL009/NosGm/actions/runs/49059594632/job/150910731702)
+now reports the correct private name and 4 KB redirected geometry, but
+the engine logs prove SQL errors 17204/5120 and OS error 5 (Access is
+denied) opening both master.mdf and mastlog.ldf on the runner temp
+volume. The engine log itself was writable. The exact underlying
+ACL/filesystem reason is not yet proven. Four startup attempts failed
+before any workload. The original native user-profile default paths
+also remain unsuitable on an 8 KB runner.
+
+Reliability 2.0 selects an exclusively owned private NTFS VHDX (or the
+existing guarded private VHD fallback when Hyper-V creation is
+unavailable) for incompatible native storage, with validated sector
+geometry and disk identity. Explicit access for the current LocalDB
+owner SID is scoped to the newly created backing directory and known
+system files only; never grant permissions on shared directories,
+modify a global registry key, or touch a physical disk. Probe actual
+read/write access and collect private ACL/attribute diagnostics. Only
+before the economic database exists and after verified private stop
+may known system-file access be repaired; failed probes remain failed.
+
+The harness now obtains the verified private master directory from
+SQL and independently validates it before explicitly creating the
+synthetic database data/log files there. The EF6 production store
+model still generates all schema DDL; all migrations, 24 advanced
+scenarios, mixed soak modes, conservation checks, and production
+Antidupe safeguards are retained. Default paths are still measured;
+in the redirected case they are not used for fixture creation. Verify
+exact physical placement of both created files. No production SQL
+configuration, pool sizing, adaptive gate or checkpoint scheduling
+changes. No real database is involved. A native 4 KB pass does not
+prove the 8 KB redirection path; require evidence from an incompatible
+runner and fail closed if private storage or access cannot be verified.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
