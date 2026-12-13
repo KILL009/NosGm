@@ -13,6 +13,7 @@ out="artifacts/sql-developer"
 mkdir -p "$out"
 cid=""
 worker=""
+barrier=""
 stage="initialize"
 trap 'echo "[FAIL] SQL Developer stage=$stage line=$LINENO status=$?" >&2' ERR
 export MSSQL_SA_PASSWORD="N9!a$(openssl rand -hex 24)"
@@ -39,10 +40,12 @@ cleanup() {
             echo "Refusing cleanup: container ownership unverified"; rc=1
         fi
     fi
-    if [[ -n "$worker" ]]; then
-        if kill -0 "$worker" 2>/dev/null; then kill "$worker" 2>/dev/null || true; fi
-        wait "$worker" 2>/dev/null || true
-    fi
+    for child in "$worker" "$barrier"; do
+        if [[ -n "$child" ]]; then
+            if kill -0 "$child" 2>/dev/null; then kill "$child" 2>/dev/null || true; fi
+            wait "$child" 2>/dev/null || true
+        fi
+    done
     if docker volume inspect "$volume" >/dev/null 2>&1; then
         if [[ "$(docker volume inspect -f '{{index .Labels "org.nosgm.testkit.token"}}' "$volume")" == "$token" ]]; then
             docker volume rm "$volume" >/dev/null || rc=1
@@ -157,46 +160,139 @@ IF (SELECT SUM(Gold) FROM dbo.Wallet)<>2000 OR (SELECT COUNT(*) FROM dbo.Ledger)
 PRINT '[PASS] Infrastructure commit, rollback and unique-key check';
 GO
 SQL
-# Tag the worker session with the unique token. Never infer an open
-# transaction from buffered sqlcmd output or a fixed sleep.
-stage="launch-uncommitted-worker"
-sql "$db" 330 >"$out/uncommitted.log" 2>&1 <<SQL &
+# Use an explicit database-scoped application lock as a barrier.
+# Separate session tags distinguish the blocker and the writer. The
+# private lock is held until the engine is killed, never released to
+# allow an accidental commit. Timeouts deliberately fail the test.
+stage="acquire-private-barrier"
+resource="NosGMCrashBarrier_$token"
+# SQL CONTEXT_INFO is binary(128) in the session DMV; compare the
+# complete padded binary value, not a short binary literal.
+# Explicit input files avoid background stdin surprises.
+cat >"$out/barrier.sql" <<SQL
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
-SET CONTEXT_INFO 0x$token;
+SET CONTEXT_INFO 0x01$token;
+DECLARE @rc int;
+EXEC @rc=sys.sp_getapplock @Resource=N'$resource', @LockMode='Exclusive',
+ @LockOwner='Session', @LockTimeout=0, @DbPrincipal='public';
+IF @rc<0 THROW 51014,'Barrier lock acquisition failed',1;
+WAITFOR DELAY '00:07:00';
+THROW 51015,'Barrier timed out before engine termination',1;
+GO
+SQL
+sql "$db" 450 <"$out/barrier.sql" >"$out/barrier.log" 2>&1 &
+barrier=$!
+observe_barrier() {
+    sql "$db" 10 <<SQL
+SET NOCOUNT ON;
+SELECT CONVERT(varchar(160),CONCAT('NOSGM_BARRIER_GRANTED session=',s.session_id))
+FROM sys.dm_exec_sessions s
+JOIN sys.dm_tran_locks l ON l.request_session_id=s.session_id
+WHERE s.is_user_process=1 AND s.session_id<>@@SPID
+ AND s.context_info=CONVERT(binary(128),0x01$token)
+ AND l.resource_type='APPLICATION' AND l.resource_database_id=DB_ID()
+ AND l.request_mode='X' AND l.request_status='GRANT'
+ AND APPLOCK_TEST('public',N'$resource','Exclusive','Session')=0;
+GO
+SQL
+}
+barrier_id=""
+deadline=$((SECONDS+45))
+while (( SECONDS < deadline )); do
+    kill -0 "$barrier" || { cat "$out/barrier.log" >&2; exit 1; }
+    observe_barrier >"$out/barrier-observer.log" 2>&1
+    barrier_id=$(sed -nE 's/^[[:space:]]*NOSGM_BARRIER_GRANTED session=([0-9]+)[[:space:]]*$/\1/p' "$out/barrier-observer.log")
+    if [[ "$barrier_id" =~ ^[0-9]+$ ]]; then break; fi
+    sleep 1
+done
+if [[ ! "$barrier_id" =~ ^[0-9]+$ ]]; then
+    echo "Could not verify private barrier owner" >&2
+    cat "$out/barrier-observer.log" "$out/barrier.log" >&2
+    exit 1
+fi
+echo "[PASS] Private application lock granted to session=$barrier_id"
+
+stage="launch-uncommitted-worker"
+cat >"$out/worker.sql" <<SQL
+SET NOCOUNT ON;
+SET XACT_ABORT ON;
+SET CONTEXT_INFO 0x02$token;
 BEGIN TRAN;
 INSERT dbo.Ledger VALUES(3,25);
 UPDATE dbo.Wallet SET Gold=Gold-25 WHERE Id=1;
 IF @@TRANCOUNT<>1 OR XACT_STATE()<>1 THROW 51010,'Worker transaction not active',1;
-WAITFOR DELAY '00:05:00';
+DECLARE @rc int;
+EXEC @rc=sys.sp_getapplock @Resource=N'$resource', @LockMode='Exclusive',
+ @LockOwner='Transaction', @LockTimeout=300000, @DbPrincipal='public';
 ROLLBACK;
-THROW 51011,'Worker reached timeout without engine termination',1;
+THROW 51011,'Worker escaped private barrier without engine termination',1;
 GO
 SQL
+sql "$db" 330 <"$out/worker.sql" >"$out/uncommitted.log" 2>&1 &
 worker=$!
 stage="observe-uncommitted-transaction"
-# Independent SQL session: require the exact tagged user session, a
-# live WAITFOR request, an active read/write database transaction and
-# positive transaction log records. The completed observer query is
-# the synchronization point; the worker's stdout is diagnostic only.
+# Capture all individual predicates using LEFT JOINs before filtering.
+# Match the exact pending application lock against the holder's granted
+# lock using the resource identity, and require the same blocking SPID.
 observe_transaction() {
     sql "$db" 10 <<SQL
 SET NOCOUNT ON;
+SELECT CONVERT(varchar(500),CONCAT('SESSION session=',s.session_id,
+ ' context=',COALESCE(CONVERT(varchar(256),s.context_info,2),'NULL'),
+ ' status=',s.status,' open=',s.open_transaction_count,
+ ' command=',COALESCE(r.command,'NULL'),
+ ' request_status=',COALESCE(r.status,'NULL'),
+ ' wait=',COALESCE(r.wait_type,'NULL'),
+ ' blocking=',COALESCE(CONVERT(varchar(12),r.blocking_session_id),'NULL'),
+ ' request_open=',COALESCE(CONVERT(varchar(12),r.open_transaction_count),'NULL')))
+FROM sys.dm_exec_sessions s
+LEFT JOIN sys.dm_exec_requests r ON r.session_id=s.session_id
+WHERE s.is_user_process=1 AND s.session_id<>@@SPID;
+SELECT CONVERT(varchar(400),CONCAT('TRANSACTION session=',s.session_id,
+ ' transaction=',COALESCE(CONVERT(varchar(30),st.transaction_id),'NULL'),
+ ' user=',COALESCE(CONVERT(varchar(12),st.is_user_transaction),'NULL'),
+ ' type=',COALESCE(CONVERT(varchar(12),a.transaction_type),'NULL'),
+ ' state=',COALESCE(CONVERT(varchar(12),a.transaction_state),'NULL'),
+ ' db=',COALESCE(CONVERT(varchar(12),d.database_id),'NULL'),
+ ' db_state=',COALESCE(CONVERT(varchar(12),d.database_transaction_state),'NULL'),
+ ' log_records=',COALESCE(CONVERT(varchar(30),d.database_transaction_log_record_count),'NULL')))
+FROM sys.dm_exec_sessions s
+LEFT JOIN sys.dm_tran_session_transactions st ON st.session_id=s.session_id
+LEFT JOIN sys.dm_tran_active_transactions a ON a.transaction_id=st.transaction_id
+LEFT JOIN sys.dm_tran_database_transactions d ON d.transaction_id=st.transaction_id
+WHERE s.is_user_process=1 AND s.session_id<>@@SPID;
+SELECT CONVERT(varchar(400),CONCAT('LOCK session=',request_session_id,
+ ' resource=',resource_description,' mode=',request_mode,
+ ' status=',request_status,' owner=',request_owner_type))
+FROM sys.dm_tran_locks WHERE resource_type='APPLICATION' AND resource_database_id=DB_ID();
 DECLARE @observed TABLE(session_id int, transaction_id bigint, log_records bigint);
 INSERT @observed
-SELECT s.session_id,st.transaction_id,d.database_transaction_log_record_count
+SELECT DISTINCT s.session_id,st.transaction_id,d.database_transaction_log_record_count
 FROM sys.dm_exec_sessions s
 JOIN sys.dm_exec_requests r ON r.session_id=s.session_id
 JOIN sys.dm_tran_session_transactions st ON st.session_id=s.session_id
 JOIN sys.dm_tran_active_transactions a ON a.transaction_id=st.transaction_id
 JOIN sys.dm_tran_database_transactions d ON d.transaction_id=st.transaction_id
+JOIN sys.dm_tran_locks w ON w.request_session_id=s.session_id
+JOIN sys.dm_tran_locks h ON h.request_session_id=$barrier_id
+ AND h.resource_type=w.resource_type AND h.resource_database_id=w.resource_database_id
+ AND h.resource_description=w.resource_description
+JOIN sys.dm_exec_sessions b ON b.session_id=h.request_session_id
 WHERE s.is_user_process=1 AND s.session_id<>@@SPID
- AND s.context_info=0x$token AND s.open_transaction_count=1
- AND r.database_id=DB_ID() AND r.command=N'WAITFOR'
- AND r.wait_type=N'WAITFOR' AND st.is_user_transaction=1
- AND a.transaction_type=1 AND a.transaction_state=2
+ AND s.context_info=CONVERT(binary(128),0x02$token)
+ AND b.context_info=CONVERT(binary(128),0x01$token)
+ AND s.open_transaction_count=1 AND r.open_transaction_count=1
+ AND r.database_id=DB_ID() AND r.status=N'suspended'
+ AND r.blocking_session_id=$barrier_id AND r.wait_type LIKE N'LCK[_]M[_]%'
+ AND st.is_user_transaction=1 AND a.transaction_type=1 AND a.transaction_state=2
  AND d.database_id=DB_ID() AND d.database_transaction_state=4
- AND d.database_transaction_log_record_count>0;
+ AND d.database_transaction_log_record_count>0
+ AND w.resource_type='APPLICATION' AND w.resource_database_id=DB_ID()
+ AND w.request_mode='X' AND w.request_status='WAIT'
+ AND w.request_owner_type='TRANSACTION' AND w.request_owner_id=st.transaction_id
+ AND h.request_mode='X' AND h.request_status='GRANT' AND h.request_owner_type='SESSION'
+ AND APPLOCK_TEST('public',N'$resource','Exclusive','Session')=0;
 IF (SELECT COUNT(*) FROM @observed)>1 THROW 51012,'Ambiguous tagged transaction',1;
 SELECT CONVERT(varchar(160),CONCAT('NOSGM_ACTIVE_TRANSACTION_CONFIRMED session=',session_id,
  ' transaction=',transaction_id,' log_records=',log_records))
@@ -208,9 +304,9 @@ confirmed=false
 observer_deadline=$((SECONDS+60))
 for attempt in $(seq 1 45); do
     if (( SECONDS >= observer_deadline )); then break; fi
-    if ! kill -0 "$worker" 2>/dev/null; then
-        echo "Worker exited before independent transaction confirmation" >&2
-        cat "$out/uncommitted.log" >&2
+    if ! kill -0 "$worker" 2>/dev/null || ! kill -0 "$barrier" 2>/dev/null; then
+        echo "Private SQL participant exited before transaction confirmation" >&2
+        cat "$out/uncommitted.log" "$out/barrier.log" >&2
         exit 1
     fi
     if observe_transaction >"$out/observer-last.log" 2>&1; then
@@ -228,13 +324,14 @@ for attempt in $(seq 1 45); do
     sleep 1
 done
 if [[ "$confirmed" != true ]]; then
-    echo "Timed out waiting for tagged active transaction" >&2
-    cat "$out/observer-last.log" "$out/uncommitted.log" >&2
+    echo "Timed out waiting for tagged active transaction blocked on private lock" >&2
+    cat "$out/observer-last.log" "$out/uncommitted.log" "$out/barrier.log" >&2
     exit 1
 fi
 stage="abrupt-termination"
 assert_owned
 kill -0 "$worker"
+kill -0 "$barrier"
 # Reconfirm directly before killing the owned container.
 observe_transaction >"$out/observer-before-kill.log" 2>&1
 grep -Eq '^[[:space:]]*NOSGM_ACTIVE_TRANSACTION_CONFIRMED session=[0-9]+ transaction=[0-9]+ log_records=[1-9][0-9]*[[:space:]]*$' "$out/observer-before-kill.log"
@@ -251,6 +348,9 @@ echo "[PASS] Owned SQL container abruptly terminated (exit 137)"
 if wait "$worker"; then echo "Uncommitted client unexpectedly exited successfully"; exit 1; else worker_exit=$?; fi
 worker=""
 echo "Interrupted SQL worker exit=$worker_exit"
+if wait "$barrier"; then echo "Barrier client unexpectedly exited successfully"; exit 1; else barrier_exit=$?; fi
+barrier=""
+echo "Interrupted SQL barrier exit=$barrier_exit"
 docker logs "$cid" >"$out/engine-before-recreate.log" 2>&1
 docker rm "$cid" >/dev/null
 cid=""
