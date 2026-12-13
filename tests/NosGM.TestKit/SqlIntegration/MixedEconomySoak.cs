@@ -90,6 +90,88 @@ internal static partial class TradeSqlIntegration
         public void StateGot(DbConnection connection, DbConnectionInterceptionContext<System.Data.ConnectionState> context) { }
     }
 
+    // Observe EF6 command execution only. No query text, parameters, balances,
+    // results, or connection strings are recorded. Reader time excludes
+    // later result enumeration, and command timings exclude commit itself.
+    private sealed class PrivateSoakCommandTiming : DbCommandInterceptor
+    {
+        private const string Key="NosGM.TestKit.SoakCommandStart";
+        private readonly ConcurrentQueue<double>[] times={
+            new ConcurrentQueue<double>(),new ConcurrentQueue<double>(),new ConcurrentQueue<double>()};
+        private readonly long[] errors=new long[3];
+        private readonly long[] slow=new long[3];
+        private readonly ConcurrentQueue<string> slowDetails=new ConcurrentQueue<string>();
+        private readonly Stopwatch clock;
+        public PrivateSoakCommandTiming(Stopwatch clock) { this.clock=clock; }
+        private static void Begin<T>(DbCommandInterceptionContext<T> context)
+        { context.SetUserState(Key,Stopwatch.GetTimestamp()); }
+        private void End<T>(int kind,DbCommandInterceptionContext<T> context)
+        {
+            object value=context.FindUserState(Key);
+            if (!(value is long)) return;
+            double ms=(Stopwatch.GetTimestamp()-(long)value)*1000.0/Stopwatch.Frequency;
+            times[kind].Enqueue(ms);
+            if(context.Exception!=null) Interlocked.Increment(ref errors[kind]);
+            if(ms>=250 && Interlocked.Increment(ref slow[kind])<=64)
+                slowDetails.Enqueue(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "[SQL soak slow command] elapsed_ms={0} kind={1} duration_ms={2:F2} error={3}",
+                    clock.ElapsedMilliseconds,kind,ms,context.Exception!=null));
+        }
+        public override void ReaderExecuting(DbCommand c,DbCommandInterceptionContext<DbDataReader> x) { Begin(x); }
+        public override void ReaderExecuted(DbCommand c,DbCommandInterceptionContext<DbDataReader> x) { End(0,x); }
+        public override void ScalarExecuting(DbCommand c,DbCommandInterceptionContext<object> x) { Begin(x); }
+        public override void ScalarExecuted(DbCommand c,DbCommandInterceptionContext<object> x) { End(1,x); }
+        public override void NonQueryExecuting(DbCommand c,DbCommandInterceptionContext<int> x) { Begin(x); }
+        public override void NonQueryExecuted(DbCommand c,DbCommandInterceptionContext<int> x) { End(2,x); }
+        public void Report(long expected)
+        {
+            long count=0;
+            for(int k=0;k<times.Length;k++)
+            {
+                var sorted=times[k].OrderBy(v=>v).ToArray(); count+=sorted.Length;
+                if(sorted.Length==0) continue;
+                Console.WriteLine("[SQL soak command] kind={0} count={1} p50_ms={2:F2} p95_ms={3:F2} p99_ms={4:F2} max_ms={5:F2} over_250={6} errors={7}",
+                    new[]{"reader","scalar","nonquery"}[k],sorted.Length,Percentile(sorted,0.5),Percentile(sorted,0.95),Percentile(sorted,0.99),sorted.Last(),slow[k],errors[k]);
+            }
+            Equal(expected,count,"EF command timing observation count");
+            foreach(var sample in slowDetails) Console.WriteLine(sample);
+        }
+    }
+
+    private sealed class SoakPressureSample
+    {
+        public long Elapsed,Reads,Writes,ReadStall,WriteStall,ReadBytes,WriteBytes;
+        public int Active,Waiting,Limit,WorkerUsed,IoUsed,Blocked,Sessions;
+        public string Waits;
+        public long WaitMax;
+    }
+
+    private static void ReportSoakPressureSamples(List<SoakPressureSample> samples)
+    {
+        Check(samples.Count>1,"multiple pressure and SQL file IO observations");
+        var first=samples.First(); var last=samples.Last();
+        Console.WriteLine("[SQL soak pressure summary] samples={0} max_worker_used={1} max_io_used={2} max_active={3} max_waiting={4} min_limit={5} max_limit={6} max_wait_ms={7} reads_delta={8} writes_delta={9} read_stall_ms_delta={10} write_stall_ms_delta={11} read_bytes_delta={12} write_bytes_delta={13}",
+            samples.Count,samples.Max(s=>s.WorkerUsed),samples.Max(s=>s.IoUsed),samples.Max(s=>s.Active),samples.Max(s=>s.Waiting),
+            samples.Min(s=>s.Limit),samples.Max(s=>s.Limit),samples.Max(s=>s.WaitMax),
+            last.Reads-first.Reads,last.Writes-first.Writes,last.ReadStall-first.ReadStall,last.WriteStall-first.WriteStall,
+            last.ReadBytes-first.ReadBytes,last.WriteBytes-first.WriteBytes);
+        // Rank sampled windows, not individual operations. IO counters are
+        // cumulative and sampled deltas cannot prove an individual wait cause.
+        var windows=samples.Skip(1).Select((s,i)=>new {Sample=s,Previous=samples[i],
+            ReadStall=s.ReadStall-samples[i].ReadStall,WriteStall=s.WriteStall-samples[i].WriteStall}).ToArray();
+        foreach(var w in windows.OrderByDescending(x=>x.Sample.Waiting).ThenByDescending(x=>x.Sample.WaitMax)
+            .ThenByDescending(x=>x.ReadStall+x.WriteStall).Take(12))
+        {
+            var s=w.Sample;
+            Console.WriteLine("[SQL soak pressure window] elapsed_ms={0} interval_ms={1} round={2} active={3} waiting={4} limit={5} worker_used={6} io_used={7} blocked={8} sessions={9} wait_max_ms={10} waits={11} reads={12} writes={13} read_stall_ms={14} write_stall_ms={15}",
+                s.Elapsed,s.Elapsed-w.Previous.Elapsed,s.Elapsed/30000+1,s.Active,s.Waiting,s.Limit,s.WorkerUsed,s.IoUsed,s.Blocked,s.Sessions,s.WaitMax,s.Waits,
+                s.Reads-w.Previous.Reads,s.Writes-w.Previous.Writes,w.ReadStall,w.WriteStall);
+        }
+        foreach(var w in windows.OrderByDescending(x=>x.ReadStall+x.WriteStall).Take(5))
+            Console.WriteLine("[SQL soak IO window] elapsed_ms={0} read_stall_ms={1} write_stall_ms={2} reads={3} writes={4}",
+                w.Sample.Elapsed,w.ReadStall,w.WriteStall,w.Sample.Reads-w.Previous.Reads,w.Sample.Writes-w.Previous.Writes);
+    }
+
     private static ItemInstanceDTO CopySoakItem(ItemInstanceDTO item)
     {
         return JsonConvert.DeserializeObject<ItemInstanceDTO>(JsonConvert.SerializeObject(item));
@@ -326,6 +408,8 @@ internal static partial class TradeSqlIntegration
         int samples=0,maxBlocked=0,maxSessions=0,maxActive=0,maxQueued=0;
         var before=CharacterDAO.ReadCheckpointPressure();
         var clock=new Stopwatch();
+        var commandTiming=new PrivateSoakCommandTiming(clock);
+        var pressureSamples=new List<SoakPressureSample>();
         var start=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         StartCheckpointDiagnostics();
         try
@@ -336,7 +420,7 @@ internal static partial class TradeSqlIntegration
             // checkpoint gate still decides how many checkpoint SQL contexts open.
             using(var market=new SemaphoreSlim(2,2))
             {
-                DbInterception.Add(commands); DbInterception.Add(connections);
+                DbInterception.Add(commands); DbInterception.Add(connections); DbInterception.Add(commandTiming);
                 var monitor=Task.Factory.StartNew(()=>{
                     using(var client=Open())
                     using(var cmd=client.CreateCommand())
@@ -346,17 +430,44 @@ internal static partial class TradeSqlIntegration
                         (SELECT COUNT(*) FROM sys.dm_exec_requests WHERE database_id=DB_ID()
                             AND session_id<>@@SPID AND (blocking_session_id>0 OR wait_type LIKE N'LCK_M_%')),
                         (SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE database_id=DB_ID()
-                            AND is_user_process=1 AND session_id<>@@SPID)";
+                            AND is_user_process=1 AND session_id<>@@SPID);
+                        SELECT COALESCE(wait_type,N'RUNNING'),COUNT(*),MAX(CONVERT(bigint,wait_time))
+                        FROM sys.dm_exec_requests WHERE database_id=DB_ID() AND session_id<>@@SPID
+                        GROUP BY COALESCE(wait_type,N'RUNNING');
+                        SELECT COALESCE(SUM(num_of_reads),0),COALESCE(SUM(num_of_writes),0),
+                            COALESCE(SUM(io_stall_read_ms),0),COALESCE(SUM(io_stall_write_ms),0),
+                            COALESCE(SUM(num_of_bytes_read),0),COALESCE(SUM(num_of_bytes_written),0)
+                        FROM sys.dm_io_virtual_file_stats(DB_ID(),NULL);";
                         while(!monitorStop.IsCancellationRequested)
                         {
+                            var sample=new SoakPressureSample {Elapsed=clock.ElapsedMilliseconds};
                             using(var reader=cmd.ExecuteReader())
                             {
                                 Check(reader.Read(),"soak SQL sample");
                                 samples++;
-                                maxBlocked=Math.Max(maxBlocked,reader.GetInt32(0));
-                                maxSessions=Math.Max(maxSessions,reader.GetInt32(1));
+                                sample.Blocked=reader.GetInt32(0); sample.Sessions=reader.GetInt32(1);
+                                maxBlocked=Math.Max(maxBlocked,sample.Blocked);
+                                maxSessions=Math.Max(maxSessions,sample.Sessions);
+                                Check(reader.NextResult(),"soak request wait sample");
+                                var waits=new List<string>();
+                                while(reader.Read())
+                                {
+                                    waits.Add(reader.GetString(0)+":"+reader.GetInt32(1));
+                                    sample.WaitMax=Math.Max(sample.WaitMax,reader.GetInt64(2));
+                                }
+                                sample.Waits=waits.Count==0?"none":string.Join(",",waits);
+                                Check(reader.NextResult() && reader.Read(),"soak file IO sample");
+                                sample.Reads=reader.GetInt64(0); sample.Writes=reader.GetInt64(1);
+                                sample.ReadStall=reader.GetInt64(2); sample.WriteStall=reader.GetInt64(3);
+                                sample.ReadBytes=reader.GetInt64(4); sample.WriteBytes=reader.GetInt64(5);
                             }
                             var state=CharacterDAO.ReadCheckpointPressure();
+                            sample.Active=state.Active; sample.Waiting=state.Waiting; sample.Limit=state.Limit;
+                            int availableWorker,availableIo,maxWorker,maxIo;
+                            ThreadPool.GetAvailableThreads(out availableWorker,out availableIo);
+                            ThreadPool.GetMaxThreads(out maxWorker,out maxIo);
+                            sample.WorkerUsed=maxWorker-availableWorker; sample.IoUsed=maxIo-availableIo;
+                            pressureSamples.Add(sample);
                             maxActive=Math.Max(maxActive,state.Active); maxQueued=Math.Max(maxQueued,state.Waiting);
                             if(monitorStop.Token.WaitHandle.WaitOne(1000)) break;
                         }
@@ -410,7 +521,7 @@ internal static partial class TradeSqlIntegration
                     {
                         monitorStop.Cancel();
                         try { Check(monitor.Wait(10000),"soak monitor drained"); }
-                        finally { DbInterception.Remove(commands); DbInterception.Remove(connections); }
+                        finally { DbInterception.Remove(commandTiming); DbInterception.Remove(commands); DbInterception.Remove(connections); }
                         Console.WriteLine("[SQL soak progress] minutes={0} pooled={1} checkpoints={2}/{3} trades={4} listings={5} purchases={6} collects={7}",
                             minutes,pooled,metrics.Sum(m=>m.Checkpoints),count*rounds,metrics.Sum(m=>m.Trade.Count),metrics.Sum(m=>m.Listing.Count),metrics.Sum(m=>m.Purchase.Count),metrics.Sum(m=>m.Recollect.Count));
                     }
@@ -464,6 +575,8 @@ internal static partial class TradeSqlIntegration
             ReportSoakLatency("purchase",metrics.SelectMany(m=>m.Purchase));
             ReportSoakLatency("recollect",metrics.SelectMany(m=>m.Recollect));
             ReportSoakTailCorrelation(metrics);
+            commandTiming.Report(commands.Total);
+            ReportSoakPressureSamples(pressureSamples);
             Pass("mixed economy soak exact conservation "+minutes+" minutes pooled="+pooled);
         }
         finally
