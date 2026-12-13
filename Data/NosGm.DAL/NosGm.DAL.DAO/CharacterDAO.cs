@@ -524,10 +524,21 @@ namespace NosGm.DAL.DAO
                     using (var context = DataAccessHelper.CreateContext())
                     using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
                     {
-                        phase = "account-lock";
+                        phase = "account-lock-and-session-fence";
+                        // Validate the generation and migration under the
+                        // very first account lock. The locked owner range and
+                        // entity association below complete the fence; no
+                        // redundant account/character lookup is necessary.
                         if (!context.Database.SqlQuery<long>(
-                            "SELECT AccountId FROM dbo.Account WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK) WHERE AccountId=@id",
-                            new SqlParameter("@id", character.AccountId)).Any())
+                            @"SELECT AccountId FROM dbo.Account WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK)
+                              WHERE AccountId=@id AND EconomySessionEpoch=@epoch
+                                AND (@epoch=0 OR EconomySessionCharacterId=@character)
+                                AND EXISTS (SELECT 1 FROM sys.triggers
+                                    WHERE object_id=OBJECT_ID(N'dbo.NosGM_WalletRevision')
+                                      AND parent_id=OBJECT_ID(N'dbo.Character') AND is_disabled=0)",
+                            new SqlParameter("@id", character.AccountId),
+                            new SqlParameter("@epoch", character.EconomySessionEpoch),
+                            new SqlParameter("@character", character.CharacterId)).Any())
                             return SaveResult.Error;
                         phase = "character-range-lock";
                         // Seek the account-scoped covering index instead of
@@ -542,9 +553,6 @@ namespace NosGm.DAL.DAO
                                 "SELECT CharacterId FROM dbo.[Character] WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK) WHERE CharacterId=@id",
                                 new SqlParameter("@id", id)).Any()) return SaveResult.Error;
                         }
-                        phase = "session-fence";
-                        if (!IsEconomySessionCurrent(context, character.CharacterId, character.EconomySessionEpoch))
-                            return SaveResult.Error;
                         phase = "wallet-validation";
                         var entity = context.Character.FirstOrDefault(c => c.CharacterId == character.CharacterId);
                         if (entity == null || entity.AccountId != character.AccountId ||
