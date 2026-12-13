@@ -1,9 +1,11 @@
 param(
     [ValidateSet(0,5,15,30)][int]$SoakMinutes = 0,
     [switch]$Pooled,
-    [switch]$ForcePrivateVhdx
+    [switch]$ForcePrivateVhdx,
+    [switch]$RequireNativeStorage
 )
 $ErrorActionPreference = "Stop"
+if ($ForcePrivateVhdx -and $RequireNativeStorage) { throw "Storage comparison modes are mutually exclusive." }
 if ($Pooled -and $SoakMinutes -eq 0) { throw "Pooling is limited to isolated soak mode." }
 Set-StrictMode -Version Latest
 
@@ -221,6 +223,9 @@ function Initialize-PrivateStorage {
     }
     if ((Test-Path -LiteralPath $instancePath) -or (Test-PrivateInstance)) { throw "Private instance name or path already exists." }
     $nativeCompatible = Get-StorageCompatibility $instanceParent
+    if ($RequireNativeStorage -and -not $nativeCompatible) {
+        throw "Native comparison arm requires compatible storage; refusing to label redirected storage as native."
+    }
     if ($nativeCompatible -and -not $ForcePrivateVhdx) {
         Write-Host "[PASS] Native LocalDB storage compatible; no redirection required."
         return
