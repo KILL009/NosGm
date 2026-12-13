@@ -339,6 +339,17 @@ namespace NosGm.DAL.DAO
                         return SaveResult.Inserted;
                     }
 
+                    // Acquire account before character, matching checkpoints.
+                    // A read-committed lookup only discovers the account;
+                    // the locked entity below revalidates the association.
+                    long actualAccount = context.Database.SqlQuery<long>(
+                        "SELECT AccountId FROM dbo.[Character] WITH (READCOMMITTEDLOCK,FORCESEEK) WHERE CharacterId=@id",
+                        new SqlParameter("@id", characterId)).SingleOrDefault();
+                    if (actualAccount <= 0 || actualAccount != character.AccountId ||
+                        !context.Database.SqlQuery<long>(
+                            "SELECT AccountId FROM dbo.Account WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK) WHERE AccountId=@id",
+                            new SqlParameter("@id", actualAccount)).Any()) return SaveResult.Error;
+
                     // Same update-lock protocol as atomic trades. The lock is held
                     // until SaveChanges and commit, not just during snapshot checking.
                     if (!context.Database.SqlQuery<long>(
@@ -348,7 +359,7 @@ namespace NosGm.DAL.DAO
 
                     Character entity = await context.Character.FirstOrDefaultAsync(c =>
                         c.CharacterId == characterId).ConfigureAwait(false);
-                    if (entity == null) return SaveResult.Error;
+                    if (entity == null || entity.AccountId != actualAccount) return SaveResult.Error;
 
                     bool unchanged = entity.Gold == character.Gold && entity.GoldBank == character.GoldBank;
                     if ((!unchanged || character.EconomySessionEpoch != 0 || character.PersistedWalletRevision.HasValue) &&
@@ -393,8 +404,8 @@ namespace NosGm.DAL.DAO
                 @"SELECT CASE WHEN a.EconomySessionEpoch = @epoch
                     AND (@epoch = 0 OR a.EconomySessionCharacterId = @character)
                     THEN 1 ELSE 0 END
-                  FROM dbo.Account a WITH (UPDLOCK,HOLDLOCK)
-                  INNER JOIN dbo.[Character] c ON c.AccountId=a.AccountId
+                  FROM dbo.Account a WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK)
+                  INNER JOIN dbo.[Character] c WITH (FORCESEEK) ON c.AccountId=a.AccountId
                   WHERE c.CharacterId=@character
                     AND EXISTS (SELECT 1 FROM sys.triggers
                         WHERE object_id=OBJECT_ID(N'dbo.NosGM_WalletRevision')
@@ -439,61 +450,117 @@ namespace NosGm.DAL.DAO
             }
         }
 
+        // 1205 is the SQL Server deadlock victim: the engine rolled the
+        // transaction back. Never replay timeouts, transport failures,
+        // business conflicts or any uncertain commit acknowledgement.
+        private static SqlException FindCheckpointSqlException(Exception exception)
+        {
+            for (var current = exception; current != null; current = current.InnerException)
+            {
+                var sql = current as SqlException;
+                if (sql != null) return sql;
+            }
+            return null;
+        }
+
         public async Task<SaveResult> SaveEconomyAsync(CharacterDTO character,
             IEnumerable<ItemInstanceDTO> items, IEnumerable<ItemInstanceDTO> expectedDeletions)
         {
             if (character == null || character.CharacterId <= 0 || character.AccountId <= 0 ||
                 character.Gold < 0 || character.GoldBank < 0 || items == null || expectedDeletions == null)
                 return SaveResult.Error;
-            try
+            // Materialize once. Each retry uses a fresh EF context and exactly
+            // the original baselines; no reload/rebase of a stale live snapshot.
+            IList<ItemInstanceDTO> batch;
+            IList<ItemInstanceDTO> deletions;
+            try { batch = items.ToList(); deletions = expectedDeletions.ToList(); }
+            catch (Exception ex) { Logger.Error("Invalid economic checkpoint input", ex); return SaveResult.Error; }
+            const int maximumAttempts = 5;
+            for (int attempt = 1; attempt <= maximumAttempts; attempt++)
             {
-                var batch = items.ToList();
-                var deletions = expectedDeletions.ToList();
-                using (var context = DataAccessHelper.CreateContext())
-                using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
+                string phase = "open";
+                bool commitStarted = false;
+                try
                 {
-                    // Account-level lock serializes checkpoints for shared
-                    // warehouse ownership; character locks also coordinate trades.
-                    if (!context.Database.SqlQuery<long>(
-                        "SELECT AccountId FROM dbo.Account WITH (UPDLOCK,HOLDLOCK) WHERE AccountId=@id",
-                        new SqlParameter("@id", character.AccountId)).Any())
-                        return SaveResult.Error;
-                    var owners = context.Character.Where(c => c.AccountId == character.AccountId)
-                        .Select(c => c.CharacterId).ToList();
-                    if (!owners.Contains(character.CharacterId)) return SaveResult.Error;
-                    foreach (long id in owners.OrderBy(x => x))
+                    using (var context = DataAccessHelper.CreateContext())
+                    using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
                     {
+                        phase = "account-lock";
                         if (!context.Database.SqlQuery<long>(
-                            "SELECT CharacterId FROM dbo.[Character] WITH (UPDLOCK,HOLDLOCK) WHERE CharacterId=@id",
-                            new SqlParameter("@id", id)).Any()) return SaveResult.Error;
+                            "SELECT AccountId FROM dbo.Account WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK) WHERE AccountId=@id",
+                            new SqlParameter("@id", character.AccountId)).Any())
+                            return SaveResult.Error;
+                        phase = "character-range-lock";
+                        // Seek the account-scoped covering index instead of
+                        // taking shared locks across unrelated character rows.
+                        var owners = context.Database.SqlQuery<long>(
+                            "SELECT CharacterId FROM dbo.[Character] WITH (UPDLOCK,HOLDLOCK,ROWLOCK,INDEX(IX_NosGM_EconomyAccountCharacter),FORCESEEK) WHERE AccountId=@account ORDER BY CharacterId",
+                            new SqlParameter("@account", character.AccountId)).ToList();
+                        if (!owners.Contains(character.CharacterId)) return SaveResult.Error;
+                        foreach (long id in owners.OrderBy(x => x))
+                        {
+                            if (!context.Database.SqlQuery<long>(
+                                "SELECT CharacterId FROM dbo.[Character] WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK) WHERE CharacterId=@id",
+                                new SqlParameter("@id", id)).Any()) return SaveResult.Error;
+                        }
+                        phase = "session-fence";
+                        if (!IsEconomySessionCurrent(context, character.CharacterId, character.EconomySessionEpoch))
+                            return SaveResult.Error;
+                        phase = "wallet-validation";
+                        var entity = context.Character.FirstOrDefault(c => c.CharacterId == character.CharacterId);
+                        if (entity == null || entity.AccountId != character.AccountId ||
+                            character.PersistedWalletRevision != entity.EconomyWalletRevision ||
+                            ((entity.Gold != character.Gold || entity.GoldBank != character.GoldBank) &&
+                             (character.PersistedGold != entity.Gold || character.PersistedGoldBank != entity.GoldBank)))
+                        {
+                            Logger.Warn("[EconomyCheckpoint] rejected phase=wallet-validation");
+                            return SaveResult.Error;
+                        }
+                        phase = "inventory-validation";
+                        Dictionary<Guid, ItemInstance> written;
+                        if (!ItemInstanceDAO.TryApplyVersionedChanges(context, batch, deletions,
+                            character.CharacterId, character.AccountId, out written))
+                        {
+                            Logger.Warn("[EconomyCheckpoint] rejected phase=inventory-validation");
+                            return SaveResult.Error;
+                        }
+                        phase = "map";
+                        if (!CharacterMapper.ToCharacter(character, entity)) return SaveResult.Error;
+                        phase = "save";
+                        await context.SaveChangesAsync().ConfigureAwait(false);
+                        phase = "refresh";
+                        ItemInstanceDAO.RefreshVersions(context, batch, written);
+                        context.Entry(entity).Reload();
+                        phase = "commit";
+                        commitStarted = true;
+                        transaction.Commit();
+                        phase = "publish";
+                        ItemInstanceDAO.PublishVersions(batch, written);
+                        CharacterMapper.ToCharacterDTO(entity, character);
+                        return SaveResult.Updated;
                     }
-                    if (!IsEconomySessionCurrent(context, character.CharacterId, character.EconomySessionEpoch))
-                        return SaveResult.Error;
-                    var entity = context.Character.FirstOrDefault(c => c.CharacterId == character.CharacterId);
-                    if (entity == null || entity.AccountId != character.AccountId ||
-                        character.PersistedWalletRevision != entity.EconomyWalletRevision ||
-                        ((entity.Gold != character.Gold || entity.GoldBank != character.GoldBank) &&
-                         (character.PersistedGold != entity.Gold || character.PersistedGoldBank != entity.GoldBank)))
-                        return SaveResult.Error;
-                    Dictionary<Guid, ItemInstance> written;
-                    if (!ItemInstanceDAO.TryApplyVersionedChanges(context, batch, deletions,
-                        character.CharacterId, character.AccountId, out written))
-                        return SaveResult.Error;
-                    if (!CharacterMapper.ToCharacter(character, entity)) return SaveResult.Error;
-                    await context.SaveChangesAsync().ConfigureAwait(false);
-                    ItemInstanceDAO.RefreshVersions(context, batch, written);
-                    context.Entry(entity).Reload();
-                    transaction.Commit();
-                    ItemInstanceDAO.PublishVersions(batch, written);
-                    CharacterMapper.ToCharacterDTO(entity, character);
-                    return SaveResult.Updated;
+                }
+                catch (Exception ex)
+                {
+                    var sql = FindCheckpointSqlException(ex);
+                    bool deadlock = sql != null && sql.Number == 1205;
+                    string diagnostic = "[EconomyCheckpoint] phase=" + phase +
+                        " attempt=" + attempt + " sql_number=" + (sql == null ? "none" : sql.Number.ToString()) +
+                        " commit_started=" + commitStarted;
+                    if (!commitStarted && deadlock && attempt < maximumAttempts)
+                    {
+                        Logger.Warn(diagnostic + " retry=deadlock-victim", ex);
+                        // The failed context/transaction have been disposed.
+                        // Small bounded jitter avoids synchronized retries.
+                        int jitter = (int)((uint)Guid.NewGuid().GetHashCode() % 40);
+                        await Task.Delay((25 << (attempt - 1)) + jitter).ConfigureAwait(false);
+                        continue;
+                    }
+                    Logger.Error(diagnostic + " retry=no", ex);
+                    return SaveResult.Error;
                 }
             }
-            catch (Exception ex)
-            {
-                Logger.Error("Atomic economic checkpoint failed for " + character.CharacterId, ex);
-                return SaveResult.Error;
-            }
+            return SaveResult.Error;
         }
 
         private async Task<CharacterDTO> InsertAsync(CharacterDTO character, NosGmContext context)
