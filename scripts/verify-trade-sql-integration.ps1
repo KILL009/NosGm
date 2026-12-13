@@ -56,6 +56,9 @@ $privatePartitionNumber = $null
 $privateVolumeRoot = $null
 $privateStartupStarted = [DateTime]::UtcNow
 $privateSqlDirectory = $null
+$privatePipe = $null
+$privateEnginePid = 0
+$privateEndpointValidated = $false
 $local = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
 if ($null -ne $local) {
     $localdb = $local.Source
@@ -501,6 +504,57 @@ function Test-PrivateInstance {
     $names = @(Invoke-LocalDb @("info"))
     return @($names | Where-Object { $_.Trim() -ceq $instance }).Count -eq 1
 }
+# Resolve a local pipe only from the exact private instance metadata.
+# The pipe identifier must also belong to an owned, live LocalDB engine
+# whose three startup paths are the exact randomized private paths.
+function Get-PrivatePipeEndpoint {
+    if (-not $privateProfileActive -or -not (Test-PrivateInstance)) {
+        throw "Private redirected instance is not registered."
+    }
+    Assert-PrivateStartupStorage
+    $info = @(Invoke-LocalDb @("info",$instance))
+    $names = @($info | Where-Object { $_ -match '^\s*Name:\s*' })
+    $states = @($info | Where-Object { $_ -match '^\s*State:\s*' })
+    $pipes = @($info | Where-Object { $_ -match '^\s*Instance pipe name:\s*' })
+    if ($names.Count -ne 1 -or $names[0] -cnotmatch ('^\s*Name:\s*' + [regex]::Escape($instance) + '\s*$') -or
+        $states.Count -ne 1 -or $states[0] -notmatch '^\s*State:\s*Running\s*$' -or
+        $pipes.Count -ne 1 -or $pipes[0] -notmatch '^\s*Instance pipe name:\s*(np:\\\\\.\\pipe\\LOCALDB#([0-9a-f]{8})\\tsql\\query)\s*$') {
+        throw "Exact private running instance/pipe metadata is unavailable."
+    }
+    $pipe = $Matches[1]
+    $engineName = "LOCALDB#" + $Matches[2]
+    $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'sqlservr.exe'" -ErrorAction Stop |
+        Where-Object { $_.CommandLine -and $_.CommandLine -match ('(?i)(?:^|\s)-s' + [regex]::Escape($engineName) + '(?:\s|$)') })
+    if ($processes.Count -ne 1) { throw "Private pipe does not identify exactly one live SQL process." }
+    $engine = $processes[0]
+    if ([string]::IsNullOrWhiteSpace($engine.ExecutablePath) -or
+        [IO.Path]::GetFileName($engine.ExecutablePath) -ine "sqlservr.exe" -or
+        $engine.ExecutablePath -notmatch '(?i)\\Microsoft SQL Server\\[0-9]+\\LocalDB\\Binn\\+sqlservr\.exe$') {
+        throw "Unexpected private SQL engine executable."
+    }
+    $owner = Invoke-CimMethod -InputObject $engine -MethodName GetOwnerSid -ErrorAction Stop
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+        if ($owner.ReturnValue -ne 0 -or $owner.Sid -cne $identity.User.Value) {
+            throw "Private SQL engine is not owned by the current runner identity."
+        }
+    } finally { $identity.Dispose() }
+    $startupFiles = @{d="master.mdf";l="mastlog.ldf";e="error.log"}
+    foreach ($flag in $startupFiles.Keys) {
+        $expected = Join-Path $instancePath $startupFiles[$flag]
+        $arguments = [regex]::Matches($engine.CommandLine,('(?i)(?:^|\s)-' + $flag + '\s*"([^"]+)"'))
+        if ($arguments.Count -ne 1 -or [IO.Path]::GetFullPath($arguments[0].Groups[1].Value) -ine [IO.Path]::GetFullPath($expected)) {
+            throw "Private SQL engine startup file mismatch: $flag"
+        }
+        $file = Get-Item -LiteralPath $expected -Force
+        if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Unexpected private SQL engine startup file type."
+        }
+    }
+    Assert-PrivateVolumeIdentity
+    Write-Host "[Private SQL endpoint] exact instance=$instance pid=$($engine.ProcessId) transport=local-named-pipe"
+    return [pscustomobject]@{ Pipe=$pipe; ProcessId=[int]$engine.ProcessId }
+}
 function Write-PrivateDiagnostics {
     # Only inspect paths owned by this invocation; never read another instance.
     try {
@@ -644,7 +698,15 @@ function New-PrivateConnectionString([string]$Catalog, [int]$TimeoutSeconds, [bo
         throw "Refusing unexpected isolated SQL connection settings."
     }
     $builder = [System.Data.SqlClient.SqlConnectionStringBuilder]::new()
-    $builder["Data Source"] = "(localdb)\$instance"
+    $source = "(localdb)\$instance"
+    if (-not [string]::IsNullOrEmpty($privatePipe)) {
+        if (-not $privateProfileActive -or $privateEnginePid -le 0 -or
+            $privatePipe -notmatch '^np:\\\\\.\\pipe\\LOCALDB#[0-9a-f]{8}\\tsql\\query$') {
+            throw "Refusing invalid private pipe connection."
+        }
+        $source = $privatePipe
+    }
+    $builder["Data Source"] = $source
     $builder["Initial Catalog"] = $Catalog
     $builder["Integrated Security"] = $true
     if ($UsePool -and ($Catalog -cne $db -or $SoakMinutes -eq 0 -or -not $Pooled)) { throw "Unexpected pooled connection request." }
@@ -654,7 +716,7 @@ function New-PrivateConnectionString([string]$Catalog, [int]$TimeoutSeconds, [bo
     $builder["Connect Timeout"] = $TimeoutSeconds
     $value = $builder.get_ConnectionString()
     $roundTrip = [System.Data.SqlClient.SqlConnectionStringBuilder]::new($value)
-    if ([string]$roundTrip["Data Source"] -cne "(localdb)\$instance" -or
+    if ([string]$roundTrip["Data Source"] -cne $source -or
         [string]$roundTrip["Initial Catalog"] -cne $Catalog -or
         -not [bool]$roundTrip["Integrated Security"] -or
         ([bool]$roundTrip["Pooling"] -ne $UsePool) -or
@@ -669,8 +731,19 @@ function New-PrivateConnectionString([string]$Catalog, [int]$TimeoutSeconds, [bo
     return $value
 }
 function Test-SqlReady {
-    # The only server this probe can reach is our randomly named LocalDB.
-    $client = [System.Data.SqlClient.SqlConnection]::new($readinessConnection)
+    # Discard stale endpoints on every readiness probe. Native compatible
+    # storage retains the ordinary exact-name connection; redirected
+    # storage uses only a freshly resolved and process-validated pipe.
+    $script:privateEndpointValidated = $false
+    $script:privateSqlDirectory = $null
+    $script:privatePipe = $null
+    $script:privateEnginePid = 0
+    if ($privateProfileActive) {
+        $endpoint = Get-PrivatePipeEndpoint
+        $script:privatePipe = $endpoint.Pipe
+        $script:privateEnginePid = $endpoint.ProcessId
+    }
+    $client = [System.Data.SqlClient.SqlConnection]::new((New-PrivateConnectionString "master" 5))
     try {
         $client.Open()
         $command = $client.CreateCommand()
@@ -678,6 +751,10 @@ function Test-SqlReady {
             $command.CommandTimeout = 5
             $command.CommandText = "SELECT CASE WHEN DB_NAME() = N'master' AND SERVERPROPERTY('IsLocalDB') = 1 THEN 1 ELSE 0 END"
             if ([int]($command.ExecuteScalar()) -ne 1) { throw "Unexpected LocalDB readiness response." }
+            if ($privateProfileActive) {
+                $command.CommandText = "SELECT CONVERT(int,SERVERPROPERTY('ProcessID'))"
+                if ([int]$command.ExecuteScalar() -ne $privateEnginePid) { throw "SQL endpoint process identity mismatch." }
+            }
             $command.CommandText = "SELECT physical_name FROM sys.master_files WHERE database_id IN (1,2,3,4)"
             $reader = $command.ExecuteReader()
             $paths = @()
@@ -724,19 +801,28 @@ function Test-SqlReady {
                     } else { Assert-CompatibleStorage $defaultPath }
                 }
             } finally { $reader.Dispose() }
+            $script:privateEndpointValidated = $true
             Write-Host "[PASS] Private SQL system files and default data/log storage validated"
+            if ($privateProfileActive) { Write-Host "[PASS] Private named pipe SQL identity and physical file placement validated" }
 
         } finally { $command.Dispose() }
     } finally { $client.Dispose() }
 }
 function Start-PrivateInstance([bool]$AllowCreate) {
+    $script:privateEndpointValidated = $false
+    $script:privatePipe = $null
+    $script:privateEnginePid = 0
+    $script:privateSqlDirectory = $null
+    [System.Data.SqlClient.SqlConnection]::ClearAllPools()
     $maximumAttempts = 4
     $script:privateStartupStarted = [DateTime]::UtcNow
     for ($attempt = 1; $attempt -le $maximumAttempts; $attempt++) {
+        $stage = "storage-and-registration"
         try {
             Assert-PrivateStartupStorage
             if (-not (Test-PrivateInstance)) {
                 if (-not $AllowCreate) { throw "Private instance disappeared; refusing to recreate a database during recovery." }
+                $stage = "engine-create"
                 Invoke-LocalDb @("create",$instance) | Out-Null
                 # The failing runner reported a generic name after creation.
                 # Never start or clean an alias; require exact registration.
@@ -749,7 +835,9 @@ function Start-PrivateInstance([bool]$AllowCreate) {
                     throw "LocalDB did not create the expected private profile directory."
                 }
             }
+            $stage = "engine-start"
             Invoke-LocalDb @("start",$instance) | Out-Null
+            $stage = "client-readiness-and-identity"
             if (-not (Test-PrivateInstance)) { throw "Private LocalDB identity lost during startup." }
             # Running is not sufficient. Poll actual SQL readiness, including
             # all existing system-file and default storage geometry guards.
@@ -765,7 +853,13 @@ function Start-PrivateInstance([bool]$AllowCreate) {
                 }
             }
         } catch {
+            $script:privateEndpointValidated = $false
+            $script:privateSqlDirectory = $null
+            $script:privatePipe = $null
+            $script:privateEnginePid = 0
             Write-Warning "Private LocalDB readiness attempt ${attempt}/$maximumAttempts failed: $($_.Exception.Message)"
+            Write-Host "[LocalDB failure stage] stage=$stage attempt=$attempt"
+            Add-Content -LiteralPath $diagnostics -Value "[LocalDB failure stage] stage=$stage attempt=$attempt"
             Write-PrivateDiagnostics
             if ($identityMismatch -or $attempt -eq $maximumAttempts) { throw }
             # Before any test database exists, restart only the registered,
@@ -807,17 +901,46 @@ function Remove-RegisteredPrivateInstance {
     }
 }
 function Invoke-Probe([string]$Mode) {
-    if ([string]::IsNullOrEmpty($privateSqlDirectory)) { throw "Private SQL file placement not verified." }
+    if (-not $privateEndpointValidated -or [string]::IsNullOrEmpty($privateSqlDirectory)) { throw "Private SQL endpoint and file placement not verified." }
     $previous = [Environment]::GetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_DIRECTORY","Process")
     $previousVolume = [Environment]::GetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_VOLUME_ROOT","Process")
+    $previousPipe = [Environment]::GetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_PIPE","Process")
+    $previousPid = [Environment]::GetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_PID","Process")
+    if ($privateProfileActive) {
+        $current = Get-PrivatePipeEndpoint
+        if ($current.Pipe -cne $privatePipe -or $current.ProcessId -ne $privateEnginePid) {
+            throw "Private SQL endpoint changed after readiness; refusing workload."
+        }
+    }
+    # Every child process (including recovery/cleanup and crash workers)
+    # receives a freshly written configuration after readiness validation.
+    $testConnection = New-PrivateConnectionString $db 30 ([bool]$Pooled)
+    [xml]$written = Get-Content -LiteralPath "$exe.config" -Raw
+    $entry = $written.SelectSingleNode("/configuration/connectionStrings/add[@name='NosGmContext']")
+    if ($null -eq $entry -or $entry.GetAttribute("providerName") -cne "System.Data.SqlClient" -or
+        $written.SelectNodes("/configuration/connectionStrings/add").Count -ne 1 -or
+        $written.SelectNodes("/configuration/connectionStrings/clear").Count -ne 1) {
+        throw "Private child configuration structure changed."
+    }
+    $entry.SetAttribute("connectionString",$testConnection)
+    $written.Save("$exe.config")
+    [xml]$verified = Get-Content -LiteralPath "$exe.config" -Raw
+    if ($verified.SelectSingleNode("/configuration/connectionStrings/add[@name='NosGmContext']").GetAttribute("connectionString") -cne $testConnection) {
+        throw "Private child endpoint configuration failed round-trip validation."
+    }
     try {
         [Environment]::SetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_DIRECTORY",$privateSqlDirectory,"Process")
         [Environment]::SetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_VOLUME_ROOT",$privateVolumeRoot,"Process")
+        [Environment]::SetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_PIPE",$privatePipe,"Process")
+        $pidValue = if ($privateProfileActive) { [string]$privateEnginePid } else { $null }
+        [Environment]::SetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_PID",$pidValue,"Process")
         & $exe $Mode $token
         if ($LASTEXITCODE -ne 0) { throw "SQL integration mode $Mode failed ($LASTEXITCODE)." }
     } finally {
         [Environment]::SetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_DIRECTORY",$previous,"Process")
         [Environment]::SetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_VOLUME_ROOT",$previousVolume,"Process")
+        [Environment]::SetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_PIPE",$previousPipe,"Process")
+        [Environment]::SetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_PID",$previousPid,"Process")
     }
 }
 
@@ -1003,8 +1126,16 @@ $bindingRedirects
     if ($SoakMinutes -eq 0) {
         Invoke-Probe "run"
         # Stop the actual database process after all client connections have closed.
+        $oldPipe = $privatePipe
+        $oldEnginePid = $privateEnginePid
         Invoke-LocalDb @("stop",$instance) | Out-Null
         Start-PrivateInstance $false
+        if ($privateProfileActive) {
+            if ($privatePipe -ceq $oldPipe -and $privateEnginePid -eq $oldEnginePid) {
+                throw "Recovery did not establish a new private SQL engine generation."
+            }
+            Write-Host "[PASS] Private named pipe endpoint refreshed after restart"
+        }
         Invoke-Probe "verify"
         # Preserve all phase 6B checks before running independent 6C scenarios.
         Invoke-Probe "advanced"
