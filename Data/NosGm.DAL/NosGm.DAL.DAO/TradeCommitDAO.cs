@@ -50,26 +50,41 @@ namespace NosGm.DAL.DAO
                                 return TradeCommitResult.AlreadyCommitted;
                             }
 
-                            foreach (var participant in new[] {
+                            var participants = new[] {
                                 new { Id = request.FirstCharacterId, Epoch = request.FirstSessionEpoch },
                                 new { Id = request.SecondCharacterId, Epoch = request.SecondSessionEpoch }
-                            }.OrderBy(p => p.Id))
-                                if (!CharacterDAO.IsEconomySessionCurrent(context, participant.Id, participant.Epoch))
-                                    return TradeCommitResult.Conflict;
+                            };
+                            // Discover accounts without holding shared character
+                            // locks while waiting for another account's update lock.
+                            var accounts = participants.ToDictionary(p => p.Id, p =>
+                                context.Database.SqlQuery<long>(
+                                    "SELECT AccountId FROM dbo.[Character] WITH (READCOMMITTEDLOCK,FORCESEEK) WHERE CharacterId=@id",
+                                    new SqlParameter("@id", p.Id)).SingleOrDefault());
+                            if (accounts.Values.Any(id => id <= 0)) return TradeCommitResult.Conflict;
+                            foreach (long account in accounts.Values.Distinct().OrderBy(id => id))
+                                if (!context.Database.SqlQuery<long>(
+                                    "SELECT AccountId FROM dbo.Account WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK) WHERE AccountId=@id",
+                                    new SqlParameter("@id", account)).Any()) return TradeCommitResult.Conflict;
 
                             // Serialize overlapping character pairs in a deterministic order,
                             // including saves that use the same SQL update locks.
                             foreach (long id in new[] { request.FirstCharacterId, request.SecondCharacterId }.OrderBy(id => id))
                             {
                                 if (!context.Database.SqlQuery<long>(
-                                    "SELECT CharacterId FROM dbo.[Character] WITH (UPDLOCK,HOLDLOCK) WHERE CharacterId=@id",
+                                    "SELECT CharacterId FROM dbo.[Character] WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK) WHERE CharacterId=@id",
                                     new SqlParameter("@id", id)).Any())
                                     return TradeCommitResult.Conflict;
                             }
 
+                            foreach (var participant in participants.OrderBy(p => p.Id))
+                                if (!CharacterDAO.IsEconomySessionCurrent(context, participant.Id, participant.Epoch))
+                                    return TradeCommitResult.Conflict;
+
                             var firstCharacter = context.Character.FirstOrDefault(c => c.CharacterId == request.FirstCharacterId);
                             var secondCharacter = context.Character.FirstOrDefault(c => c.CharacterId == request.SecondCharacterId);
                             if (firstCharacter == null || secondCharacter == null ||
+                                firstCharacter.AccountId != accounts[request.FirstCharacterId] ||
+                                secondCharacter.AccountId != accounts[request.SecondCharacterId] ||
                                 firstCharacter.Gold != request.FirstGoldBefore ||
                                 secondCharacter.Gold != request.SecondGoldBefore ||
                                 firstCharacter.GoldBank != request.FirstGoldBankBefore ||
