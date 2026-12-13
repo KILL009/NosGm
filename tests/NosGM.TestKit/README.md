@@ -935,6 +935,78 @@ system and fixture file placement and cleanup on an incompatible
 the new round/tail correlation logs before changing production
 admission or checkpoint limits. Keep draft and do not merge.
 
+
+#### Reliability 2.0 CI evidence and controlled VHDX gate
+
+Commit `2aa0f62720981528e9fd0a20de9ad94a5441d43a` passed all 15
+workflows, including both legacy and modern bridge compilation, and
+all 24 retained advanced SQL scenarios in
+[Windows run 49063595043](https://github.com/KILL009/NosGm/actions/runs/49063595043).
+The full four-job matrix passed, with explicit private data/log
+placement, production EF6 DDL and exact conservation in every job.
+
+| 250-account soak | Operations | Submit p50 / p95 / p99 (ms) | Admission p99 (ms) | SQL transaction p99 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| [5 min unpooled](https://github.com/KILL009/NosGm/actions/runs/49063595043/job/150923190036) | 3000 | 31.89 / 60.37 / 214.48 | 0.60 | 88.13 |
+| [5 min pooled](https://github.com/KILL009/NosGm/actions/runs/49063595043/job/150923190090) | 3000 | 25.97 / 64.94 / 237.29 | 19.81 | 153.79 |
+| [15 min pooled](https://github.com/KILL009/NosGm/actions/runs/49063595043/job/150923190086) | 9000 | 26.60 / 62.68 / 71.95 | 0.01 | 68.82 |
+| [30 min pooled](https://github.com/KILL009/NosGm/actions/runs/49063595043/job/150923190083) | 18000 | 26.58 / 66.52 / 141.79 | 0.01 | 76.22 |
+
+Each job maintained 10.00 scheduled TPS, exact conservation and zero
+deadlock graphs or SQL 1205 events. The 33,000 new operations bring
+the ten successful independent soaks across three commits to 87,000
+operations (72,500 checkpoints and 3,625 each of trades, listings,
+purchases and recollections) over 145 cumulative minutes. Failed
+startup jobs and deliberately induced rollback/deadlock tests are
+excluded from these soak totals. No live-server capacity claim follows.
+
+Compared with the preceding 5-minute pooled job, submit p99 decreased
+from 834.23 to 237.29 ms (71.56%) and admission p99 from 597.54 to
+19.81 ms (96.68%). Different runner conditions prevent causal
+attribution. In the latest 30-minute soak, gate limit remained two
+after one decrease, maximum sampled queue was nine, maximum blocked
+SQL requests one, and there were no failed checkpoints or extra
+attempts. Round 17 submit p99 was 1901.60 ms versus 223.39 and
+140.51 ms in rounds 16 and 18. Correlated samples:
+
+| Round 17 pair / sequence | Submit (ms) | Admission (ms) | SQL transaction (ms) | Dispatch (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 101 / 1 | 1969.39 | 1219.37 | 747.22 | 687.19 |
+| 104 / 0 | 1960.96 | 1682.23 | 271.52 | 8.68 |
+| 102 / 1 | 1901.60 | 1862.12 | 36.91 | 554.43 |
+| 100 / 1 | 1770.25 | 787.60 | 980.39 | 880.70 |
+
+The 102/1 sample in particular spent almost all submit latency waiting
+for admission, not opening SQL (0.70 ms). Slow transactions in other
+samples and queued work under a two-permit gate are plausible
+contributors, but no direct causal proof of the engine or scheduler
+stall is available. Round 12/13 also contain tail samples. Dispatch
+includes the sequential second checkpoint's offset from the pair's
+scheduled time, not just OS scheduling delay. The new post-run
+per-round pressure summaries report admission, dispatch and
+transaction p99/max plus counts exceeding 1 second without changing
+the workload, pacing, SQL retries, or the production adaptive gate.
+Do not increase permits or change pooling based on these outliers alone.
+
+All four successful matrix jobs used native compatible storage.
+Therefore they do not validate the redirected VHDX path. The additional
+required Windows job `LocalDB controlled private VHDX` uses the same
+compiled DLL artifact and `-ForcePrivateVhdx` even on compatible
+4 KB hosts. It runs the retained SQL integration/recovery and 24
+advanced cases, then a separate 5-minute pooled 250-account soak.
+The four original matrix jobs remain unchanged. The forced mode
+requires an actual new .vhdx file (New-VHD or DiskPart VHDX creation),
+verified 512/4096 geometry, private disk identity, correct junction,
+private ACLs, SQL file placement and complete instance/image cleanup.
+It must not silently fall back to native storage or classic VHD.
+No registry changes, global ACL changes, feature installs, physical
+disk formatting or real database access. The job must fail if
+the private lifecycle is not established or cleanup fails. A
+controlled 4 KB-host redirection success validates the route but
+does not fully reproduce a native 8192-byte host; retain that
+separate limitation. All new claims require logs on the exact new
+commit; keep draft and unmerged.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
