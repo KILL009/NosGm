@@ -1601,7 +1601,8 @@ END");
                 }
             },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
             System.Data.Entity.Infrastructure.Interception.DbInterception.Add(counter);
-            var clock=Stopwatch.StartNew();
+            var clock=new Stopwatch();
+            var start=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             // One outstanding checkpoint per player. Round zero deliberately
             // bursts; later rounds stagger over the accelerated 15s period.
             // No queued SQL context, no missed scheduled delta, no retries
@@ -1610,6 +1611,9 @@ END");
                 var local=new CharacterDAO();
                 var player=players[i]; var items=inventories[i];
                 var submitted=new List<double>(); var scheduled=new List<double>();
+                var dispatch=new List<double>(); var queue=new List<double>();
+                var transaction=new List<double>(); var service=new List<double>();
+                await start.Task.ConfigureAwait(false);
                 for(int round=0;round<rounds;round++)
                 {
                     long due=round==0 ? 0 : round*(long)periodMs +
@@ -1618,17 +1622,21 @@ END");
                     if(delay>0) await Task.Delay(delay,stop.Token).ConfigureAwait(false);
                     stop.Token.ThrowIfCancellationRequested();
                     player.Gold++; items[0].Amount++;
+                    dispatch.Add(Math.Max(0,clock.Elapsed.TotalMilliseconds-due));
                     var watch=Stopwatch.StartNew();
+                    var timing=new CharacterDAO.CheckpointTiming();
                     Equal(SaveResult.Updated,await local.SaveEconomyAsync(player,items,
-                        new ItemInstanceDTO[0]).ConfigureAwait(false),"sustained checkpoint player="+i+" round="+round);
+                        new ItemInstanceDTO[0],timing).ConfigureAwait(false),"sustained checkpoint player="+i+" round="+round);
+                    queue.Add(timing.AdmissionWaitMs); transaction.Add(timing.TransactionAttemptsMs); service.Add(timing.ServiceMs);
                     submitted.Add(watch.Elapsed.TotalMilliseconds);
                     scheduled.Add(Math.Max(0,clock.Elapsed.TotalMilliseconds-due));
                     completed[i]++;
                 }
-                return new[] {submitted,scheduled};
+                return new[] {submitted,scheduled,dispatch,queue,transaction,service};
             }).ToArray();
             try
             {
+                clock.Start(); start.SetResult(true);
                 Check(Task.WaitAll(workers,180000),"sustained workers completed within bound");
                 clock.Stop();
                 stopMonitor.Cancel();
@@ -1637,6 +1645,12 @@ END");
                 var latency=workers.SelectMany(t=>t.Result[0]).OrderBy(v=>v).ToArray();
                 var dueLatency=workers.SelectMany(t=>t.Result[1]).OrderBy(v=>v).ToArray();
                 int expected=count*rounds;
+                foreach(int metric in new[] {2,3,4,5})
+                {
+                    var values=workers.SelectMany(task=>task.Result[metric]).OrderBy(v=>v).ToArray();
+                    Console.WriteLine("[SQL sustained phase] players={0} phase={1} p50_ms={2:F2} p95_ms={3:F2} p99_ms={4:F2} max_ms={5:F2}",count,
+                        new[] {"dispatch","admission","transaction_attempts","service"}[metric-2],Percentile(values,0.5),Percentile(values,0.95),Percentile(values,0.99),values.Last());
+                }
                 Check(counter.Total>0,"real EF commands counted");
                 Equal(expected,latency.Length,"all scheduled commits measured");
                 Check(completed.All(c=>c==rounds),"every synthetic player saved every round");
