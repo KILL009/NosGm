@@ -1551,6 +1551,115 @@ comparisons, mandatory forced VHDX SQL/soak, all 24 SQL scenarios,
 Antidupe, full durability and Optimization 5.0 diagnostics.
 No global Windows settings, production DAO or concurrency changes.
 
+
+#### Reliability 6.0: supported alternative infrastructure and verified pipes
+
+Commit `344e07fab12c784b4ac29e32f844363e4aac1619` completed 14/15
+workflows in [Windows run 49162159718](https://github.com/KILL009/NosGm/actions/runs/49162159718).
+Ordinary SQL integration (all 24 advanced scenarios), both builds
+and the four original soaks passed. Eleven internal jobs failed:
+forced VHDX integration and soak, both comparisons and seven profile
+experiment jobs. The native-first comparison completed its native
+arm. All failed VHDX attempts failed before pipe resolution in
+engine-create or engine-start; no successful forced VHDX economic
+workload may be credited. The strict pipe parser passed its positive
+and six negative cases.
+
+[HOMEDRIVE job 151234405953](https://github.com/KILL009/NosGm/actions/runs/49162159718/job/151234405953)
+passed both baseline and HOMEDRIVE startup-only lifecycles on the
+same 4 KB host. Both reached readiness on attempt 1/probe 1 by
+the verified direct local pipe, including owner, PID and physical
+file checks and storage release. This demonstrates the connection
+mechanism when the engine starts; it does not identify HOMEDRIVE
+as a fix, establish a complete workload or certify restart recovery.
+The 5.2 pipe guards are preserved. A successful startup-only
+experiment now additionally performs a verified stop/start, requires
+a new engine generation, and validates the newly obtained pipe.
+The ordinary integration uses the same restart helper. All child
+mode safeguards and full SQL durability remain.
+
+Comparison of observed runner evidence:
+
+| Observation | Successful baseline/HOMEDRIVE | Failed forced SQL/soak | Failed APPDATA |
+| --- | --- | --- | --- |
+| Hosted image family | Windows Server 2022 / windows-2022 | Same | Same |
+| LocalDB reported version | 15.0.4382.1 | Same | Same |
+| Native sector compatibility | 512/4096 compatible | Compatible | Incompatible (8 KB) |
+| Private VHDX | logical 512 / physical 4096 | Same | Same |
+| Private owner ACL configured | Yes | Yes | Yes |
+| Original known folders / temp | Compatible | Compatible | Incompatible |
+| Engine/client | Started; verified local pipe | Event 528, before pipe | Event 528, before pipe |
+
+The corresponding failed job IDs are 151234405834 (forced SQL),
+151234405743 (forced soak), and 151234405973 (APPDATA). The observed
+versions, geometry and configured ACL are insufficient to identify a
+cause of failure on the compatible hosts. A configured ACL and access
+probe do not prove every engine file operation succeeded. New
+read-only runner fingerprints capture OS build, image version where
+available, PowerShell/CLR version, LocalDB binary file/product versions
+and SHA-256 hashes. Successful SQL readiness adds engine-reported
+edition/version/PID. Retain per-job path geometry, ACL, startup-stage
+and event/error-log evidence. Do not change global Windows settings.
+
+| Completed native workload | Operations | Commit p50/p95/p99 (ms) | Commit max (ms) | Mean log write stall (ms) | Checkpoint submit p99 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [5 min unpooled](https://github.com/KILL009/NosGm/actions/runs/49162159718/job/151234405813) | 3000 | 1.60/4.83/36.33 | 293.13 | 3.1750 | 97.16 |
+| [5 min pooled](https://github.com/KILL009/NosGm/actions/runs/49162159718/job/151234405912) | 3000 | 1.73/5.22/156.46 | 679.54 | 6.0534 | 628.85 |
+| [15 min pooled](https://github.com/KILL009/NosGm/actions/runs/49162159718/job/151234405850) | 9000 | 1.71/2.72/37.44 | 963.72 | 3.3656 | 129.61 |
+| [30 min pooled](https://github.com/KILL009/NosGm/actions/runs/49162159718/job/151234405854) | 18000 | 1.55/6.04/107.84 | 869.23 | 4.8206 | 155.43 |
+| [Native-first comparison arm](https://github.com/KILL009/NosGm/actions/runs/49162159718/job/151234405828) | 3000 | 1.88/10.43/102.25 | 781.50 | 5.6297 | 209.53 |
+
+All five loads passed exact conservation with 10 scheduled TPS,
+zero EF commit errors, zero soak deadlocks/1205 events, delayed
+durability DISABLED and zero sampled file-size-change windows.
+Historical totals: **294,000 operations / 490 minutes / 37 completed
+successful workloads**, 245,000 checkpoints and 12,250 each of
+trades, listings, purchases and recollections. Count the successful
+native comparison arm only once, not as a successful comparison.
+The 30-minute run sampled WRITELOG:2 with two active permits and
+seven queued in round 16; peak admission 1546.42 ms. No change
+to DAO, pooling, gate, or durability. Synthetic scheduled loads
+do not establish real-client server capacity.
+
+**Independent supported alternative feasibility evaluation.**
+Microsoft documents SQL Server command-line setup with explicit
+system/user/log/tempdb paths on Windows, but full Express/Developer
+installation adds Windows services and machine-level state, and the
+documented greater-than-4-KB workaround can require a global registry
+setting. Those routes are not enabled under the current constraints.
+Instead add an independent ubuntu-24.04 job with Microsoft's official
+SQL Server 2022 Developer Linux container (development/test only).
+References:
+https://learn.microsoft.com/en-us/sql/database-engine/install-windows/install-sql-server-from-the-command-prompt?view=sql-server-ver16
+https://learn.microsoft.com/en-us/troubleshoot/sql/database-engine/database-file-operations/troubleshoot-os-4kb-disk-sector-size
+https://learn.microsoft.com/en-us/sql/linux/quickstart-install-connect-docker
+https://learn.microsoft.com/en-us/sql/linux/sql-server-linux-docker-container-deployment?view=sql-server-ver17
+
+The new script requires an ephemeral hosted x64 Linux runner, pulls
+the official 2022-latest image, records its image ID and repo digest,
+and uses the immutable ID for both container generations. The tag
+can change between runs; the recorded digest enables reproduction.
+A uniquely labeled private container and named volume, network none,
+no published ports or host bind mounts, and a generated masked
+password restrict this test to its own engine. sqlcmd runs inside
+the container on loopback. Validate Developer 16.x, physical file
+locations and delayed durability disabled; check a small independent
+transaction/rollback/unique-key fixture. After confirmation of an
+open uncommitted transaction, abruptly terminate only the owned
+container, recreate it using the same image and named volume, and
+verify exact balances, committed ledger and rollback of the
+uncommitted changes. Cleanup verifies resource ownership and fails
+if it cannot remove the private resources. Retain diagnostic logs.
+The smoke test is **not** the production EF6 fixture, does not
+replace or count as any of the 24 advanced cases or economic soaks,
+and does not establish native/VHDX performance equivalence.
+A future adapter for the full production harness requires a
+separate design and validation. Windows Express is not installed.
+All existing Windows LocalDB/VHDX jobs and comparisons remain
+enabled with their original failure semantics; the new independent
+job must report its own result. No Windows configuration or
+production changes. Do not merge until reviewed.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
