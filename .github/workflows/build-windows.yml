@@ -357,6 +357,45 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  controlled-private-vhdx:
+    name: LocalDB controlled private VHDX
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.number == 292)
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+      - name: Download exact compiled DLLs
+        uses: actions/download-artifact@v7
+        with:
+          name: economy-soak-compiled-dlls
+          path: bin/Release/World
+      - name: Verify forced VHDX storage and all retained SQL scenarios
+        shell: powershell
+        timeout-minutes: 20
+        run: ./scripts/verify-trade-sql-integration.ps1 -ForcePrivateVhdx
+      - name: Upload forced VHDX SQL diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: controlled-vhdx-sql-diagnostics
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Verify five-minute pooled workload on private VHDX
+        shell: powershell
+        timeout-minutes: 15
+        run: ./scripts/verify-trade-sql-integration.ps1 -SoakMinutes 5 -Pooled -ForcePrivateVhdx
+      - name: Upload forced VHDX soak diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: controlled-vhdx-soak-diagnostics
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
   modern-bridges:
     name: Compile modern .NET 10 bridge targets
     runs-on: windows-2022
