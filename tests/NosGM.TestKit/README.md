@@ -888,6 +888,53 @@ changes. No real database is involved. A native 4 KB pass does not
 prove the 8 KB redirection path; require evidence from an incompatible
 runner and fail closed if private storage or access cannot be verified.
 
+
+#### Second 30-minute pooled soak: cumulative evidence
+
+The [second 30-minute pooled job](https://github.com/KILL009/NosGm/actions/runs/49059594632/job/150910731676)
+on commit `cb989602f9c27ca2c14032cebc6df7171e8eb4f5` completed 250
+synthetic accounts, 60 rounds, 1800.00 seconds, 15,000 checkpoints and
+750 each of trades, listings, purchases and recollections: 18,000
+operations at 10.00 TPS with exact economic conservation. The runner
+used native compatible 4 KB storage, not the new private disk path.
+
+| Metric | First 30 min pooled | Second 30 min pooled |
+| --- | ---: | ---: |
+| Submit-to-commit p50 (ms) | 24.48 | 25.20 |
+| Submit-to-commit p95 (ms) | 61.87 | 68.45 |
+| Submit-to-commit p99 (ms) | 77.52 | 84.12 |
+| Submit-to-commit max (ms) | 1362.51 | 1343.47 |
+| Due-to-commit p99 (ms) | 142.92 | 157.70 |
+| Dispatch p99 (ms) | 75.58 | 81.76 |
+| Admission p99 (ms) | 0.01 | 0.00 |
+| Admission max (ms) | 1252.26 | 1254.09 |
+| Context-open p99 (ms) | 1.15 | 1.05 |
+| SQL transaction p99 (ms) | 68.45 | 76.34 |
+| Max queued / active / SQL sessions | 5 / 2 / 3 | 7 / 2 / 3 |
+| EF opens / distinct observed client IDs | 21000 / 3 | 21000 / 3 |
+| SQL commands | 223500 | 223500 |
+| Checkpoint attempts / commits | 15000 / 15000 | 15000 / 15000 |
+| Deadlock graphs / SQL 1205 | 0 / 0 | 0 / 0 |
+
+Across six successful independent soaks on the two earlier commits:
+54,000 economic operations, 45,000 checkpoints and 2,250 each of
+trades, listings, purchases and recollections, representing 90
+cumulative minutes of 250-account workloads, all passing exact
+conservation. Failed startup jobs are excluded, not counted as
+successful tests. The two 30-minute runs alone account for 36,000
+operations. These observations support repeatability of the economic
+workload, not an SLA or proof of maximum production capacity; there
+are still occasional >1 second outliers. The previous PR matrix
+failed overall due to the 15-minute LocalDB infrastructure failure,
+even though the duplicate non-soak Windows workflow passed.
+
+The Reliability 2.0 patch must pass the full PR matrix again. Require
+actual evidence of successful redirected private-disk startup,
+system and fixture file placement and cleanup on an incompatible
+8192-byte runner; native 4 KB passes cannot certify that path. Review
+the new round/tail correlation logs before changing production
+admission or checkpoint limits. Keep draft and do not merge.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
