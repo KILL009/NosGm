@@ -20,7 +20,7 @@ using NosGm.Data.Enums;
 using NosGm.Domain;
 using NosGm.Mapper.Mappers;
 
-internal static class TradeSqlIntegration
+internal static partial class TradeSqlIntegration
 {
     private static string connection;
     private static string database;
@@ -43,11 +43,18 @@ internal static class TradeSqlIntegration
             if (entry == null || entry.ProviderName != "System.Data.SqlClient")
                 throw new InvalidOperationException("Missing isolated SQL configuration.");
             var builder = new SqlConnectionStringBuilder(entry.ConnectionString);
+            var soakModes = new[] {"soak-5-pooled","soak-5-unpooled","soak-15-pooled","soak-15-unpooled","soak-30-pooled","soak-30-unpooled"};
+            bool soak = soakModes.Contains(args[0]);
+            bool pooled = soak && args[0].EndsWith("-pooled",StringComparison.Ordinal);
+            // Cleanup may use the same isolated pooled config after a soak.
+            // All standard modes retain the original unpooled requirement.
             if (builder.DataSource != @"(localdb)\NosGMTestKit_" + suffix ||
                 builder.InitialCatalog != database || !builder.IntegratedSecurity ||
                 builder.UserID.Length != 0 || builder.Password.Length != 0 ||
                 builder.AttachDBFilename.Length != 0 || builder.FailoverPartner.Length != 0 ||
-                builder.Pooling)
+                (builder.Pooling && !(pooled || args[0]=="cleanup")) ||
+                (soak && builder.Pooling!=pooled) ||
+                (builder.Pooling && (builder.MaxPoolSize!=16 || builder.MinPoolSize!=0 || builder.ConnectTimeout!=30)))
                 throw new InvalidOperationException("Refusing non-isolated SQL configuration.");
             connection = builder.ConnectionString;
             // The private fixture previously had no configured production
@@ -60,6 +67,7 @@ internal static class TradeSqlIntegration
             if (args[0] == "run") Run();
             else if (args[0] == "verify") VerifyRecovery();
             else if (args[0] == "advanced") RunAdvanced(args[1]);
+            else if (soak) RunMixedEconomySoak(int.Parse(args[0].Split('-')[1]),pooled);
             else if (args[0] == "crash-before" || args[0] == "crash-after") CrashWorker(args[0]);
             else if (args[0] == "channel-a" || args[0] == "channel-b") ChannelWorker(args[0]);
             else if (args[0] == "session-rollover") SessionRolloverWorker();
@@ -113,7 +121,8 @@ internal static class TradeSqlIntegration
     private static void Cleanup()
     {
         // Database and instance names are constructed from the validated run token.
-        var master = new SqlConnectionStringBuilder(connection) { InitialCatalog = "master" };
+        SqlConnection.ClearAllPools(); // Only this isolated harness process.
+        var master = new SqlConnectionStringBuilder(connection) { InitialCatalog = "master", Pooling = false };
         using (var c = new SqlConnection(master.ConnectionString))
         using (var cmd = c.CreateCommand())
         {
