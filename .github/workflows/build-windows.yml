@@ -468,11 +468,22 @@ jobs:
           foreach ($arm in $arms) {
               $log = Join-Path $output ($arm + ".log")
               Write-Host "[Storage comparison] order=$env:STORAGE_ORDER arm=$arm"
-              if ($arm -eq "native") {
-                  & ./scripts/verify-trade-sql-integration.ps1 -SoakMinutes 5 -Pooled -RequireNativeStorage *>&1 | Tee-Object -FilePath $log
-              } else {
-                  & ./scripts/verify-trade-sql-integration.ps1 -SoakMinutes 5 -Pooled -ForcePrivateVhdx *>&1 | Tee-Object -FilePath $log
+              $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+              if (-not (Test-Path -LiteralPath $powershell -PathType Leaf)) { throw "Windows PowerShell 5.1 is required." }
+              $script = (Resolve-Path ./scripts/verify-trade-sql-integration.ps1).Path
+              $storageFlag = if ($arm -eq "native") { "-RequireNativeStorage" } else { "-ForcePrivateVhdx" }
+              # A fresh process is essential: ReflectionOnlyLoad caches assemblies
+              # by identity inside its AppDomain. Preserve host and binary artifact.
+              $savedPreference = $ErrorActionPreference
+              try {
+                  $ErrorActionPreference = "Continue"
+                  & $powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -SoakMinutes 5 -Pooled $storageFlag 2>&1 | Tee-Object -FilePath $log | ForEach-Object { Write-Host $_ }
+                  $childExit = $LASTEXITCODE
+              } finally { $ErrorActionPreference = $savedPreference }
+              if (Test-Path -LiteralPath "artifacts/localdb-startup.log") {
+                  Copy-Item -LiteralPath "artifacts/localdb-startup.log" -Destination (Join-Path $output ($arm + "-startup.log"))
               }
+              if ($childExit -ne 0) { throw "Storage comparison arm $arm failed in child PowerShell: $childExit" }
               $lines = Get-Content -LiteralPath $log
               $expected = if ($arm -eq "native") { "Native LocalDB storage compatible; no redirection required." } else { "Controlled private VHDX lifecycle:" }
               if (-not ($lines -match [regex]::Escape($expected)) -or
@@ -480,7 +491,6 @@ jobs:
                   -not ($lines -match '\[SQL soak log IO\].*delayed_durability=DISABLED')) {
                   throw "Missing exact storage identity, durability or conservation evidence for $arm."
               }
-              Copy-Item -LiteralPath "artifacts/localdb-startup.log" -Destination (Join-Path $output ($arm + "-startup.log"))
           }
           foreach ($arm in @("native","vhdx")) {
               Write-Host "=== Paired storage summary: $arm ==="
@@ -493,6 +503,40 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: storage-comparison-${{ matrix.order }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  profile-startup-experiments:
+    name: LocalDB startup experiment / ${{ matrix.variable }}
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.number == 292)
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        variable: [baseline, APPDATA, TEMP, TMP, HOME, HOMEDRIVE, HOMEPATH, working-directory]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+      - name: Download exact compiled DLLs
+        uses: actions/download-artifact@v7
+        with:
+          name: economy-soak-compiled-dlls
+          path: bin/Release/World
+      - name: Run baseline and one-variable VHDX startup experiment
+        shell: powershell
+        timeout-minutes: 10
+        env:
+          PROFILE_EXPERIMENT: ${{ matrix.variable }}
+        run: |
+          ./scripts/verify-trade-sql-integration.ps1 -ForcePrivateVhdx -StartupOnly -ProfileExperiment $env:PROFILE_EXPERIMENT
+      - name: Upload startup experiment diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: profile-startup-${{ matrix.variable }}
           path: artifacts/
           if-no-files-found: warn
           retention-days: 14
