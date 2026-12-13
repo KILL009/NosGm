@@ -492,6 +492,9 @@ namespace NosGm.DAL.DAO
         public sealed class CheckpointTiming
         {
             public double AdmissionWaitMs { get; internal set; }
+            public double AdmissionResumeMs { get; internal set; }
+            public double ContextOpenMs { get; internal set; }
+            public double SqlTransactionMs { get; internal set; }
             public double ServiceMs { get; internal set; }
             public double TransactionAttemptsMs { get; internal set; }
             public int Attempts { get; internal set; }
@@ -513,9 +516,14 @@ namespace NosGm.DAL.DAO
             // Acquire before opening any SQL connection. No caller gets
             // success on admission alone, and no save is silently dropped.
             SaveResult result;
+            var admissionClock=System.Diagnostics.Stopwatch.StartNew();
             using (var lease = await CheckpointGate.EnterAsync().ConfigureAwait(false))
             {
-                if(timing!=null) timing.AdmissionWaitMs=lease.WaitMs;
+                if(timing!=null)
+                {
+                    timing.AdmissionWaitMs=lease.WaitMs;
+                    timing.AdmissionResumeMs=Math.Max(0,admissionClock.Elapsed.TotalMilliseconds-lease.WaitMs);
+                }
                 var serviceClock=System.Diagnostics.Stopwatch.StartNew();
                 try
                 {
@@ -561,12 +569,15 @@ namespace NosGm.DAL.DAO
                 string phase = "open";
                 bool commitStarted = false;
                 var attemptClock=System.Diagnostics.Stopwatch.StartNew();
+                System.Diagnostics.Stopwatch transactionClock=null;
                 if(timing!=null) timing.Attempts++;
                 try
                 {
                     using (var context = DataAccessHelper.CreateContext())
                     using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
                     {
+                        if(timing!=null) timing.ContextOpenMs+=attemptClock.Elapsed.TotalMilliseconds;
+                        transactionClock=System.Diagnostics.Stopwatch.StartNew();
                         phase = "account-lock-and-session-fence";
                         // Validate the generation and migration under the
                         // very first account lock. The locked owner range and
@@ -624,6 +635,7 @@ namespace NosGm.DAL.DAO
                         phase = "commit";
                         commitStarted = true;
                         transaction.Commit();
+                        transactionClock.Stop();
                         phase = "publish";
                         ItemInstanceDAO.PublishVersions(batch, written);
                         CharacterMapper.ToCharacterDTO(entity, character);
@@ -634,6 +646,7 @@ namespace NosGm.DAL.DAO
                 {
                     // Stop before any retry backoff.
                     attemptClock.Stop();
+                    if(transactionClock!=null) transactionClock.Stop();
                     var sql = FindCheckpointSqlException(ex);
                     bool deadlock = sql != null && sql.Number == 1205;
                     if (deadlock || (sql != null && (sql.Number == -2 || sql.Number == 1222)))
@@ -655,7 +668,12 @@ namespace NosGm.DAL.DAO
                 }
                 finally
                 {
-                    if(timing!=null) timing.TransactionAttemptsMs+=attemptClock.Elapsed.TotalMilliseconds;
+                    if(timing!=null)
+                    {
+                        timing.TransactionAttemptsMs+=attemptClock.Elapsed.TotalMilliseconds;
+                        if(transactionClock!=null) timing.SqlTransactionMs+=transactionClock.Elapsed.TotalMilliseconds;
+                        else timing.ContextOpenMs+=attemptClock.Elapsed.TotalMilliseconds;
+                    }
                 }
             }
             return SaveResult.Error;
