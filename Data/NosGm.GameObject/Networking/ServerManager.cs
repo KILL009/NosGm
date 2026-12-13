@@ -2384,6 +2384,7 @@ namespace NosGm.GameObject.Networking
                 // in bounded waves of 8; no hundreds of queued save events.
                 // Direct disconnect/explicit saves are never delayed here.
                 var clock = Stopwatch.StartNew();
+                var failures = new List<Exception>();
                 int channelPhase = Math.Abs(ChannelId % 8) * 250;
                 for (int offset=0; offset<targets.Count; offset+=8)
                 {
@@ -2400,18 +2401,31 @@ namespace NosGm.GameObject.Networking
                             delay=(int)Math.Max(0,due-clock.ElapsedMilliseconds);
                         }
                     }
-                    await Task.WhenAll(targets.Skip(offset).Take(8).Select(async target =>
+                    var wave = targets.Skip(offset).Take(8).Select(async target =>
                     {
                         // A replaced/disconnected character has its own
                         // explicit disconnect save. Never save the new
                         // character through an old captured session target.
                         if (ReferenceEquals(target.Session.Character,target.Character))
                             await target.Character.Event.EmitEventAsync(new CharacterSaveEvent()).ConfigureAwait(false);
-                    })).ConfigureAwait(false);
+                    }).ToArray();
+                    try { await Task.WhenAll(wave).ConfigureAwait(false); }
+                    catch
+                    {
+                        foreach (var task in wave)
+                        {
+                            if (task.IsFaulted) failures.AddRange(task.Exception.Flatten().InnerExceptions);
+                            else if (task.IsCanceled) failures.Add(new TaskCanceledException(task));
+                        }
+                        // A failed save must not prevent later targets from
+                        // being attempted; report the aggregate after draining.
+                    }
                 }
                 DAOFactory.BazaarItemDAO.RemoveOutDated();
                 Logger.Info("[SAVE] Sweep completed targets="+targets.Count+" periodic="+periodic+
                     " elapsed_ms="+clock.ElapsedMilliseconds);
+                if (failures.Count != 0)
+                    throw new AggregateException("One or more full-world save events failed.", failures);
             }
             finally { saveSweep.Release(); }
         }
