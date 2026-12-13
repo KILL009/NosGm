@@ -50,6 +50,10 @@ internal static class TradeSqlIntegration
                 builder.Pooling)
                 throw new InvalidOperationException("Refusing non-isolated SQL configuration.");
             connection = builder.ConnectionString;
+            // The private fixture previously had no configured production
+            // logger, hiding SQL exceptions behind SaveResult.Error.
+            log4net.Config.BasicConfigurator.Configure();
+            NosGm.Core.Logger.Log = log4net.LogManager.GetLogger("NosGM.TestKit.SQL");
 
             if (args[0] == "cleanup") { Cleanup(); return 0; }
             Database.SetInitializer<NosGmContext>(null);
@@ -137,6 +141,7 @@ internal static class TradeSqlIntegration
             ((IObjectContextAdapter)ctx).ObjectContext.CreateDatabase();
             Check(ctx.Database.Exists(), "isolated EF schema created");
             Execute(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"WalletRevision.sql")));
+            Execute(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"EconomyLockIndexes.sql")));
             Equal(0, Convert.ToInt32(Scalar("SELECT CASE WHEN OBJECT_ID(N'dbo.TradeOperation', N'U') IS NULL THEN 0 ELSE 1 END")),
                 "ledger absent before explicit SQL migration");
             ctx.Map.Add(new Map { MapId = 1, GridMapId = 1, Name = "TestKit", Data = new byte[0] });
@@ -1197,58 +1202,201 @@ END");
         Equal(walletRevision.Value+1,owner.PersistedWalletRevision.Value,"wallet revision advanced once");
     }
 
-    private static void ConcurrentCheckpointPerformance()
+    // Only the validated private LocalDB instance can be reached by Open().
+    // Capture SQL deadlock graphs and lock-wait samples on that instance,
+    // never a production server. The event session is stopped in finally.
+    private static void StartCheckpointDiagnostics()
     {
-        var dao = new CharacterDAO();
-        var items = new ItemInstanceDAO();
-        const int size=40, iterations=8;
-        var batches = new List<ItemInstanceDTO>[4];
-        for(int c=0;c<4;c++)
+        Execute(@"CREATE EVENT SESSION [NosGMTestKitCheckpointLocks] ON SERVER
+            ADD EVENT sqlserver.xml_deadlock_report,
+            ADD EVENT sqlserver.error_reported(WHERE ([error_number]=(1205)))
+            ADD TARGET package0.ring_buffer(SET max_memory=(2048))
+            WITH (MAX_MEMORY=4096 KB, MAX_DISPATCH_LATENCY=1 SECONDS, STARTUP_STATE=OFF)");
+        Execute("ALTER EVENT SESSION [NosGMTestKitCheckpointLocks] ON SERVER STATE=START");
+    }
+
+    private static void ReportCheckpointDiagnostics()
+    {
+        // Extended Events dispatch asynchronously. Read the ring buffer before
+        // stopping the session. Limit text output to the private fixture.
+        Thread.Sleep(1500);
+        object data = Scalar(@"SELECT CONVERT(nvarchar(max),t.target_data)
+            FROM sys.dm_xe_sessions s JOIN sys.dm_xe_session_targets t
+              ON s.address=t.event_session_address
+            WHERE s.name=N'NosGMTestKitCheckpointLocks' AND t.target_name=N'ring_buffer'");
+        Check(data!=null && data!=DBNull.Value,"private checkpoint diagnostic target present");
+        var xml = new System.Xml.XmlDocument();
+        xml.XmlResolver = null;
+        xml.LoadXml(Convert.ToString(data));
+        var deadlocks = xml.SelectNodes("//event[@name='xml_deadlock_report']");
+        var errors = xml.SelectNodes("//event[@name='error_reported']");
+        Console.WriteLine("[SQL diagnostics] deadlock_graphs={0} error_1205_events={1}",deadlocks.Count,errors.Count);
+        foreach (System.Xml.XmlNode graph in deadlocks.Cast<System.Xml.XmlNode>().Take(8))
         {
-            batches[c]=items.LoadByCharacterId(ids[c]).ToList();
-            while(batches[c].Count<size)
+            string output = graph.OuterXml;
+            Console.WriteLine("[SQL deadlock] "+output.Substring(0,Math.Min(output.Length,24000)));
+        }
+    }
+
+    private static void StopCheckpointDiagnostics()
+    {
+        Execute("IF EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name=N'NosGMTestKitCheckpointLocks') ALTER EVENT SESSION [NosGMTestKitCheckpointLocks] ON SERVER STATE=STOP");
+        Execute("IF EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name=N'NosGMTestKitCheckpointLocks') DROP EVENT SESSION [NosGMTestKitCheckpointLocks] ON SERVER");
+    }
+
+    private static List<long> SeedConcurrentOwners(int maximumWorkers,int size)
+    {
+        var owners=ids.ToList();
+        using(var ctx=DataAccessHelper.CreateContext())
+        {
+            var extra=new List<Character>();
+            for(int c=owners.Count;c<maximumWorkers;c++)
             {
-                var row=Row(300+c*100+batches[c].Count,c,(short)batches[c].Count,1);
-                Check(items.InsertOrUpdate(row,ids[c])!=null,"synthetic concurrent row");
-                batches[c].Add(row);
+                var account=new Account {Name="TestKitLoad"+c,Language="en"};
+                ctx.Account.Add(account);
+                var character=new Character {Name="TestKitLoad"+c,Account=account,MapId=1,
+                    Level=1,Hp=100,Mp=100,Gold=1000,GoldBank=2000};
+                ctx.Character.Add(character);
+                extra.Add(character);
             }
-            var owner=dao.LoadById(ids[c]);
+            ctx.SaveChanges();
+            owners.AddRange(extra.Select(c=>c.CharacterId));
+            for(int c=0;c<owners.Count;c++)
+            {
+                long owner=owners[c];
+                int count=ctx.ItemInstance.Count(i=>i.CharacterId==owner);
+                for(int slot=count;slot<size;slot++)
+                {
+                    var dto=new ItemInstanceDTO {Id=Id(10000+c*100+slot),
+                        EquipmentSerialId=Id(20000+c*100+slot),CharacterId=owner,
+                        ItemVNum=30000,Type=InventoryType.Main,Slot=(short)slot,Amount=1};
+                    var entity=new ItemInstance();
+                    Check(ItemInstanceMapper.ToItemInstance(dto,entity),"concurrent seed mapper");
+                    ctx.ItemInstance.Add(entity);
+                }
+            }
+            ctx.SaveChanges();
+        }
+        Check(owners.Count==maximumWorkers && owners.Distinct().Count()==maximumWorkers,"independent concurrent accounts");
+        return owners;
+    }
+
+    private static void RunCheckpointScale(IList<long> owners,int workerCount,int size,int iterations)
+    {
+        var dao=new CharacterDAO();
+        var items=new ItemInstanceDAO();
+        var batches=new List<ItemInstanceDTO>[workerCount];
+        var initialGold=new long[workerCount];
+        var initialBank=new long[workerCount];
+        var initialAmount=new long[workerCount];
+        for(int c=0;c<workerCount;c++)
+        {
+            batches[c]=items.LoadByCharacterId(owners[c]).OrderBy(i=>i.Id).ToList();
+            Equal(size,batches[c].Count,"concurrent seed exact rows");
+            var owner=dao.LoadById(owners[c]);
+            initialGold[c]=owner.Gold; initialBank[c]=owner.GoldBank;
+            initialAmount[c]=batches[c].Sum(i=>(long)i.Amount);
             Equal(SaveResult.Updated,dao.SaveEconomyAsync(owner,batches[c],new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
                 "concurrent benchmark warmup");
         }
         long initialTotal=Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance"));
-        var gate=new ManualResetEventSlim(false);
-        var ready=new CountdownEvent(4);
-        var workers=Enumerable.Range(0,4).Select(c=>Task.Factory.StartNew(()=>{
-            var local=new CharacterDAO();
-            var owner=local.LoadById(ids[c]);
-            var batch=batches[c];
-            var times=new List<double>();
-            ready.Signal();
-            Check(gate.Wait(30000),"concurrent benchmark start");
-            for(int run=0;run<iterations;run++)
+        long initialGoldTotal=Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Gold)) FROM dbo.[Character]"));
+        using(var gate=new ManualResetEventSlim(false))
+        using(var ready=new CountdownEvent(workerCount))
+        using(var stopMonitor=new CancellationTokenSource())
+        {
+            int[] completed=new int[workerCount];
+            int samples=0,blockedSamples=0,maxBlocked=0;
+            var monitor=Task.Factory.StartNew(()=>{
+                using(var client=Open())
+                using(var cmd=client.CreateCommand())
+                {
+                    cmd.CommandTimeout=5;
+                    cmd.CommandText=@"SELECT COUNT(*) FROM sys.dm_exec_requests
+                        WHERE database_id=DB_ID() AND session_id<>@@SPID
+                          AND (blocking_session_id>0 OR wait_type LIKE N'LCK_M_%')";
+                    while(!stopMonitor.IsCancellationRequested)
+                    {
+                        int blocked=Convert.ToInt32(cmd.ExecuteScalar());
+                        samples++;
+                        if(blocked>0) blockedSamples++;
+                        maxBlocked=Math.Max(maxBlocked,blocked);
+                        if(stopMonitor.Token.WaitHandle.WaitOne(150)) break;
+                    }
+                }
+            },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+            var workers=Enumerable.Range(0,workerCount).Select(c=>Task.Factory.StartNew(()=>{
+                var local=new CharacterDAO();
+                var owner=local.LoadById(owners[c]);
+                var batch=batches[c];
+                var times=new List<double>();
+                ready.Signal();
+                Check(gate.Wait(30000),"concurrent benchmark start");
+                for(int run=0;run<iterations;run++)
+                {
+                    owner.Gold++;
+                    batch[0].Amount++;
+                    var watch=Stopwatch.StartNew();
+                    var result=local.SaveEconomyAsync(owner,batch,new ItemInstanceDTO[0]).GetAwaiter().GetResult();
+                    Equal(SaveResult.Updated,result,"concurrent checkpoint committed worker="+c+" iteration="+run);
+                    completed[c]++;
+                    times.Add(watch.Elapsed.TotalMilliseconds);
+                }
+                return times;
+            },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default)).ToArray();
+            var elapsed=new Stopwatch();
+            try
             {
-                owner.Gold++;
-                batch[0].Amount++;
-                var watch=Stopwatch.StartNew();
-                Equal(SaveResult.Updated,local.SaveEconomyAsync(owner,batch,new ItemInstanceDTO[0]).GetAwaiter().GetResult(),
-                    "concurrent checkpoint committed");
-                times.Add(watch.Elapsed.TotalMilliseconds);
+                Check(ready.Wait(30000),"all concurrent workers ready");
+                elapsed.Start();
+                gate.Set();
+                Check(Task.WaitAll(workers,180000),"concurrent benchmark bounded completion");
+                elapsed.Stop();
+                var values=workers.SelectMany(t=>t.Result).OrderBy(t=>t).ToArray();
+                Equal(workerCount*iterations,values.Length,"all concurrent checkpoint samples");
+                Console.WriteLine("[SQL performance] concurrent workers={0} rows_per_worker={1} samples={2} p50_ms={3:F2} p95_ms={4:F2} max_ms={5:F2} commits_per_sec={6:F2}",
+                    workerCount,size,values.Length,(values[values.Length/2-1]+values[values.Length/2])/2,
+                    values[(int)Math.Ceiling(values.Length*0.95)-1],values.Last(),values.Length/elapsed.Elapsed.TotalSeconds);
+                for(int c=0;c<workerCount;c++)
+                {
+                    var durable=dao.LoadById(owners[c]);
+                    Equal(initialGold[c]+iterations,durable.Gold,"concurrent wallet exact");
+                    Equal(initialBank[c],durable.GoldBank,"concurrent bank unchanged");
+                    var durableItems=items.LoadByCharacterId(owners[c]).ToList();
+                    Equal(size,durableItems.Count,"concurrent inventory count");
+                    Equal(initialAmount[c]+iterations,durableItems.Sum(i=>(long)i.Amount),"per-owner quantity exact");
+                }
+                Equal(initialTotal+workerCount*iterations,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance")),"concurrent quantity exact");
+                Equal(initialGoldTotal+workerCount*iterations,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Gold)) FROM dbo.[Character]")),"concurrent total gold exact");
             }
-            return times;
-        },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default)).ToArray();
-        Check(ready.Wait(30000),"four workers ready");
-        var elapsed=Stopwatch.StartNew();
-        gate.Set();
-        Check(Task.WaitAll(workers,90000),"concurrent benchmark bounded completion");
-        elapsed.Stop();
-        var values=workers.SelectMany(t=>t.Result).OrderBy(t=>t).ToArray();
-        Console.WriteLine("[SQL performance] concurrent workers=4 rows_per_worker=40 samples={0} p50_ms={1:F2} p95_ms={2:F2} max_ms={3:F2} commits_per_sec={4:F2}",
-            values.Length,(values[15]+values[16])/2,values[(int)Math.Ceiling(values.Length*0.95)-1],values.Last(),
-            values.Length/elapsed.Elapsed.TotalSeconds);
-        for(int c=0;c<4;c++) { Wallet(c,1000+iterations,2000); Equal(size,items.LoadByCharacterId(ids[c]).Count(),"concurrent inventory count"); }
-        Equal(initialTotal+4*iterations,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance")),"concurrent quantity exact");
-        gate.Dispose(); ready.Dispose();
+            finally
+            {
+                gate.Set();
+                stopMonitor.Cancel();
+                Check(monitor.Wait(10000),"lock monitor bounded shutdown");
+                Console.WriteLine("[SQL diagnostics] workers={0} completed={1}/{2} lock_samples={3} blocked_samples={4} max_blocked={5} per_worker={6}",
+                    workerCount,completed.Sum(),workerCount*iterations,samples,blockedSamples,maxBlocked,string.Join(",",completed));
+            }
+        }
+    }
+
+    private static void ConcurrentCheckpointPerformance()
+    {
+        const int size=40,iterations=8;
+        // Preserve the original four-worker test and extend it with independent
+        // real SQL accounts; no mocks and no sharing a DTO between workers.
+        StartCheckpointDiagnostics();
+        try
+        {
+            var owners=SeedConcurrentOwners(32,size);
+            foreach(int workers in new[] {4,8,16,32})
+                RunCheckpointScale(owners,workers,size,iterations);
+        }
+        finally
+        {
+            try { ReportCheckpointDiagnostics(); }
+            finally { StopCheckpointDiagnostics(); }
+        }
     }
 
     private static void RunAdvanced(string token)
