@@ -1422,6 +1422,48 @@ scenario. Preserve all 24 advanced cases, Antidupe and Optimization
 cancel-in-progress setting would cancel it on a PR head update.
 No merge until the new evidence is reviewed.
 
+
+#### Completed 30-minute workload before Reliability 5.1 promotion
+
+[Job 151199941171](https://github.com/KILL009/NosGm/actions/runs/49151459883/job/151199941171)
+finished successfully on compatible native storage. Neither the 15-minute
+nor the 30-minute workload was cancelled. The 30-minute pooled run used
+250 synthetic accounts, 60 rounds, 1800.01 seconds and 10 scheduled TPS:
+15,000 checkpoints and 750 each of trades, listings, purchases and
+recollections (18,000 total). Exact conservation, 18,000 observed EF
+commits with zero errors, and zero soak deadlock graphs/SQL 1205 events
+were verified.
+
+| Phase | p50 ms | p95 ms | p99 ms | Maximum ms |
+| --- | ---: | ---: | ---: | ---: |
+| EF commit | 2.29 | 2.92 | 16.15 | 1292.48 |
+| Checkpoint SQL transaction | 17.61 | 50.53 | 61.09 | 952.64 |
+| Checkpoint submission to commit | 19.28 | 52.83 | 67.01 | 1579.34 |
+| Admission | 0.00 | 0.01 | 0.01 | 1364.29 |
+| Scheduled due to commit | 34.09 | 91.69 | 126.27 | 2405.24 |
+
+There were 25 commits at least 250 ms, 18,103 sampled log writes,
+61,601 ms cumulative log write stalls (3.4028 ms per write) and
+75,878,400 log bytes written. Data and log both remained at 9216 pages
+throughout the sampled interval; zero file-size-change windows and
+delayed durability DISABLED were verified. Round 15 contained a
+WRITELOG:3 sample with two active checkpoint permits, six queued,
+zero blocked requests and 2,227 ms cumulative log stall across five
+writes in a 1001 ms interval. A subsequent interval recorded 3,409 ms
+across 25 writes. The longest observed commit was 1292.48 ms, and a
+checkpoint with only 23.60 ms SQL transaction time waited 1364.29 ms
+for admission. This supports log-flush wait and queue amplification,
+not a proven physical-disk cause. No durability or gate change.
+
+Historical totals now stand at 222,000 operations, 370 cumulative
+minutes and 27 completed successful workloads, including the successful
+native arm of the failed paired job, counted once. Breakdown: 185,000
+checkpoints and 9,250 each of trades, listings, purchases and
+recollections. This is not a real-client capacity or SLA certification.
+All new Reliability 5.1 experiments remain unvalidated until their
+own CI results arrive. The prior run's five failed internal jobs remain
+failures, regardless of successful independent workloads.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
