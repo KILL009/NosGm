@@ -1,4 +1,5 @@
 using NosGm.Core;
+using NosGm.Core.Threading;
 using NosGm.DAL.EF;
 using NosGm.DAL.EF.Helpers;
 using NosGm.DAL.Interface;
@@ -473,8 +474,36 @@ namespace NosGm.DAL.DAO
             return null;
         }
 
+        // One gate per process, independent of the full-character save
+        // handler. Direct trade/bazaar checkpoints also use this gate.
+        private static readonly AdaptiveCheckpointGate CheckpointGate =
+            new AdaptiveCheckpointGate(2, 4, 8, 100);
+
+        public static AdaptiveCheckpointGate.Snapshot ReadCheckpointPressure()
+        {
+            return CheckpointGate.Read();
+        }
+
         public async Task<SaveResult> SaveEconomyAsync(CharacterDTO character,
             IEnumerable<ItemInstanceDTO> items, IEnumerable<ItemInstanceDTO> expectedDeletions)
+        {
+            if (character == null || character.CharacterId <= 0 || character.AccountId <= 0 ||
+                character.Gold < 0 || character.GoldBank < 0 || items == null || expectedDeletions == null)
+                return SaveResult.Error;
+            // Acquire before opening any SQL connection. No caller gets
+            // success on admission alone, and no save is silently dropped.
+            using (var lease = await CheckpointGate.EnterAsync().ConfigureAwait(false))
+            {
+                var result = await SaveEconomyCoreAsync(character, items, expectedDeletions, lease)
+                    .ConfigureAwait(false);
+                lease.Complete(result == SaveResult.Updated);
+                return result;
+            }
+        }
+
+        private async Task<SaveResult> SaveEconomyCoreAsync(CharacterDTO character,
+            IEnumerable<ItemInstanceDTO> items, IEnumerable<ItemInstanceDTO> expectedDeletions,
+            AdaptiveCheckpointGate.Lease lease)
         {
             if (character == null || character.CharacterId <= 0 || character.AccountId <= 0 ||
                 character.Gold < 0 || character.GoldBank < 0 || items == null || expectedDeletions == null)
@@ -554,6 +583,8 @@ namespace NosGm.DAL.DAO
                 {
                     var sql = FindCheckpointSqlException(ex);
                     bool deadlock = sql != null && sql.Number == 1205;
+                    if (deadlock || (sql != null && (sql.Number == -2 || sql.Number == 1222)))
+                        lease.MarkPressure();
                     string diagnostic = "[EconomyCheckpoint] phase=" + phase +
                         " attempt=" + attempt + " sql_number=" + (sql == null ? "none" : sql.Number.ToString()) +
                         " commit_started=" + commitStarted;
