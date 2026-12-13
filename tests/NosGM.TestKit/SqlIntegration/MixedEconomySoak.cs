@@ -186,6 +186,66 @@ internal static partial class TradeSqlIntegration
             phase,sorted.Length,Percentile(sorted,0.5),Percentile(sorted,0.95),Percentile(sorted,0.99),sorted.Last());
     }
 
+    private static SoakPlayer LoadSoakPlayer(long id,int rows)
+    {
+        var dao=new CharacterDAO();
+        var loaded=dao.LoadById(id);
+        var session=dao.BeginEconomySession(loaded.AccountId,id);
+        Check(session!=null && session.EconomySessionEpoch>0,"soak session");
+        var items=new ItemInstanceDAO().LoadByCharacterId(id).OrderBy(i=>i.Id).ToList();
+        Equal(rows,items.Count,"soak rows");
+        return new SoakPlayer {Wallet=session,Items=items,Gold=session.Gold,Bank=session.GoldBank,
+            Quantity=items.Sum(i=>(long)i.Amount),Revision=session.PersistedWalletRevision.Value};
+    }
+
+    private static void VerifySoakPlayer(SoakPlayer player,int rows)
+    {
+        var durable=new CharacterDAO().LoadById(player.Wallet.CharacterId);
+        Equal(player.Gold,durable.Gold,"soak owner gold");
+        Equal(player.Bank,durable.GoldBank,"soak owner bank");
+        Equal(player.Revision,durable.PersistedWalletRevision.Value,"soak owner wallet revision");
+        var durableItems=new ItemInstanceDAO().LoadByCharacterId(player.Wallet.CharacterId).ToDictionary(x=>x.Id);
+        Equal(rows,durableItems.Count,"soak owner rows");
+        Equal(player.Quantity,durableItems.Values.Sum(x=>(long)x.Amount),"soak owner quantity");
+        foreach(var expected in player.Items)
+        {
+            ItemInstanceDTO actual;
+            Check(durableItems.TryGetValue(expected.Id,out actual),"soak item identity exact");
+            Equal(expected.CharacterId,actual.CharacterId,"soak item owner");
+            Equal(expected.Amount,actual.Amount,"soak item amount");
+            Equal(expected.ItemVNum,actual.ItemVNum,"soak item template");
+            Equal(expected.Type,actual.Type,"soak item type");
+            Equal(expected.Slot,actual.Slot,"soak item slot");
+            Equal(expected.EquipmentSerialId,actual.EquipmentSerialId,"soak item serial");
+            Equal(expected.PersistedVersion,actual.PersistedVersion,"soak item rowversion");
+        }
+    }
+
+    private static void MixedEconomySmoke()
+    {
+        // Runs in the ordinary unpooled advanced suite before the long jobs.
+        // FreshFixture has already created the private database and trade ledger.
+        foreach(string migration in new[] {"BazaarListingOperation.sql","BazaarPurchaseOperation.sql","BazaarRecollectOperation.sql"})
+            Execute(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,migration)));
+        var owners=SeedConcurrentOwners(4,40);
+        var players=owners.Select(id=>LoadSoakPlayer(id,40)).ToArray();
+        long initialGold=players.Sum(p=>p.Gold), initialItems=players.Sum(p=>p.Quantity);
+        var clock=Stopwatch.StartNew(); var metrics=new SoakMetrics();
+        foreach(var player in players)
+            SoakCheckpoint(player,metrics,clock,0).GetAwaiter().GetResult();
+        SoakTrade(players[0],players[1],metrics);
+        SoakBazaar(players[2],players[3],metrics);
+        foreach(var player in players) VerifySoakPlayer(player,40);
+        Equal(4,metrics.Checkpoints,"mixed smoke four checkpoints");
+        Equal(1,metrics.Trade.Count,"mixed smoke one trade");
+        Equal(1,metrics.Listing.Count,"mixed smoke one listing");
+        Equal(1,metrics.Purchase.Count,"mixed smoke one purchase");
+        Equal(1,metrics.Recollect.Count,"mixed smoke one recollection");
+        Equal(0,Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.BazaarItem")),"mixed smoke no listings remain");
+        Equal(initialGold+4000-510,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Gold)) FROM dbo.[Character]")),"mixed smoke exact gold");
+        Equal(initialItems+4,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance")),"mixed smoke exact quantity");
+    }
+
     private static void RunMixedEconomySoak(int minutes,bool pooled)
     {
         Check(minutes==5 || minutes==15 || minutes==30,"allowed soak duration");
@@ -195,16 +255,7 @@ internal static partial class TradeSqlIntegration
         const int count=250, rows=40, period=30000;
         int rounds=minutes*60000/period;
         var owners=SeedConcurrentOwners(count,rows);
-        var dao=new CharacterDAO(); var itemDao=new ItemInstanceDAO();
-        var players=owners.Select(id=>{
-            var loaded=dao.LoadById(id);
-            var session=dao.BeginEconomySession(loaded.AccountId,id);
-            Check(session!=null && session.EconomySessionEpoch>0,"soak session");
-            var items=itemDao.LoadByCharacterId(id).OrderBy(i=>i.Id).ToList();
-            Equal(rows,items.Count,"soak rows");
-            return new SoakPlayer {Wallet=session,Items=items,Gold=session.Gold,Bank=session.GoldBank,
-                Quantity=items.Sum(i=>(long)i.Amount),Revision=session.PersistedWalletRevision.Value};
-        }).ToArray();
+        var players=owners.Select(id=>LoadSoakPlayer(id,rows)).ToArray();
         long gold=players.Sum(p=>p.Gold), bank=players.Sum(p=>p.Bank), qty=players.Sum(p=>p.Quantity);
         var commands=new PrivateCommandCounter(); var connections=new PrivateConnectionCounter();
         var metrics=Enumerable.Range(0,count/2).Select(_=>new SoakMetrics()).ToArray();
@@ -317,17 +368,7 @@ internal static partial class TradeSqlIntegration
             Equal(collects,Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.BazaarRecollectOperation")),"recollect ledger exact");
             Equal(0,Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.BazaarItem")),"no orphan listings");
             Equal(0,Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.ItemInstance WHERE Type=@type",new SqlParameter("@type",(byte)InventoryType.Bazaar))),"no orphan bazaar items");
-            foreach(var player in players)
-            {
-                var durable=dao.LoadById(player.Wallet.CharacterId);
-                Equal(player.Gold,durable.Gold,"soak owner gold");
-                Equal(player.Bank,durable.GoldBank,"soak owner bank");
-                Equal(player.Revision,durable.PersistedWalletRevision.Value,"soak owner wallet revision");
-                var durableItems=itemDao.LoadByCharacterId(player.Wallet.CharacterId).ToList();
-                Equal(rows,durableItems.Count,"soak owner rows");
-                Equal(player.Quantity,durableItems.Sum(i=>(long)i.Amount),"soak owner quantity");
-                Check(durableItems.Select(x=>x.Id).OrderBy(x=>x).SequenceEqual(player.Items.Select(x=>x.Id).OrderBy(x=>x)),"soak item identities");
-            }
+            foreach(var player in players) VerifySoakPlayer(player,rows);
             Equal(gold+1000L*checkpoints-510L*listings,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Gold)) FROM dbo.[Character]")),"soak gold faucet/sink conservation");
             Equal(bank,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,GoldBank)) FROM dbo.[Character]")),"soak bank conservation");
             Equal(qty+checkpoints,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance")),"soak item faucet conservation");
