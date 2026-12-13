@@ -1336,6 +1336,92 @@ All 24 SQL scenarios, Antidupe, full SQL durability, Optimization
 retained. No production DAO or concurrency modifications.
 New results remain pending on the exact new commit. Do not merge.
 
+
+#### Reliability 5.1: restore baseline and isolate startup experiments
+
+The [Reliability 5.0 run 49151459883](https://github.com/KILL009/NosGm/actions/runs/49151459883)
+confirmed that separating build and SQL jobs works. The build and
+ordinary SQL integration (all 24 advanced scenarios) passed.
+The forced VHDX integration and pooled soak failed at startup;
+the failure also occurred in VHDX-first comparison and the ordinary
+pooled five-minute job on an 8 KB host. The forced integration host
+reported 8192-byte native atomic/performance sectors, whereas the
+forced soak and VHDX-first comparison hosts reported 4096. The
+private VHDX was compatible in all four failures, but LocalDB
+reported event 528 and exhausted startup attempts. No economic
+workload ran in those four jobs. These observations identify a
+regression relative to the successful Reliability 4.0 4 KB-host
+VHDX tests, not which additional environment variable or working
+directory caused it. Native 8 KB support remains unresolved.
+
+The native-first comparison completed the native workload, including
+conservation and cleanup, then failed preparing the VHDX workload:
+ReflectionOnlyLoad rejected the same assembly identity loaded from
+a different temporary path in the same AppDomain. This is independent
+of SQL startup. The comparison now invokes each arm in a fresh
+Windows PowerShell 5.1 process, on the same runner and with the
+same compiled DLL artifact. Check the child exit code and preserve
+per-arm logs and startup diagnostics before proceeding. No
+incompatible native arm may be relabeled as VHDX or vice versa.
+
+| Completed workload | Operations | Commit p50/p95/p99 (ms) | Commit max (ms) | Log write stall mean (ms) | Submit p99 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Native 5 min unpooled](https://github.com/KILL009/NosGm/actions/runs/49151459883/job/151199941102) | 3000 | 1.81/2.16/4.46 | 392.11 | 1.9016 | 76.12 |
+| [Native first arm, 5 min pooled](https://github.com/KILL009/NosGm/actions/runs/49151459883/job/151199941123) | 3000 | 1.59/3.60/143.70 | 617.02 | 4.9262 | 444.35 |
+| [Native 15 min pooled](https://github.com/KILL009/NosGm/actions/runs/49151459883/job/151199941096) | 9000 | 2.27/4.25/99.26 | 1136.11 | 5.5919 | 348.83 |
+
+All three workloads recorded exact conservation, 10 scheduled TPS,
+one observed EF commit per economic operation, zero commit errors,
+zero soak deadlocks/SQL 1205 events, and delayed durability DISABLED.
+The data/log sizes stayed at 9216/1024 8-KB pages between first and
+last samples. The 15-minute job also reported zero size-change
+windows, admission p99 190.62 ms and max 2373.67 ms. These results
+do not constitute a controlled pooling/storage performance comparison.
+The 6,000 five-minute operations first brought the historical count
+to 195,000 / 325 minutes / 25 successful workloads. The completed
+15-minute run adds 9,000, bringing it to 204,000 / 340 minutes /
+26 completed workloads (170,000 checkpoints, 8,500 each of trades,
+listings, purchases and recollections). Count the successful native
+arm once even though its encompassing paired job failed. Do not
+count a failed startup or duplicate log summary as another workload.
+The 30-minute job was still running when this staging patch was
+prepared; do not cancel it or count its operations until verified.
+
+The mandatory economic and integration jobs now default to the
+Reliability 4.0 isolation baseline: process USERPROFILE and
+LOCALAPPDATA only, original working directory. All expanded read-only
+path diagnostics, file geometry, exact instance/file identity,
+fail-closed cleanup and original process environment restoration
+remain. No additional profile override is used in economic workloads.
+The experimental `-StartupOnly -ForcePrivateVhdx -ProfileExperiment`
+mode is explicitly restricted to startup diagnostics without fixture
+creation or economic operations. It still checks SQL readiness and
+private system files and requires full private lifecycle cleanup.
+It cannot stand in for the ordinary 24 scenarios or a sustained soak.
+
+The additional startup experiment matrix runs a baseline and one
+individual variable (APPDATA, TEMP, TMP, HOME, HOMEDRIVE, HOMEPATH
+or working-directory) on the same runner in separate PowerShell
+processes and fresh owned VHDX images. A baseline-only repetition
+is also included. Record actual native sector geometry and effective
+known-folder/temp paths; TEMP may not take precedence over TMP.
+Each variant changes exactly one additional factor relative to the
+baseline. Any failed invocation is reported as a failure; subsequent
+invocation requires confirmed cleanup, and no startup-only run is
+credited as an economic test. Baseline-first order and sparse host
+sampling limit causal conclusions; repeated tests across both sector
+classes are necessary before selecting a new default. No registry,
+global Windows environment, production database or durability change.
+
+Keep ordinary SQL, controlled VHDX integration/soak, the four original
+soaks, and both counterbalanced storage comparisons as independent
+jobs with mandatory success. No continue-on-error or disabled
+scenario. Preserve all 24 advanced cases, Antidupe and Optimization
+5.0 diagnostics. Stage these changes off the PR branch while its
+30-minute workload is active, because the existing workflow
+cancel-in-progress setting would cancel it on a PR head update.
+No merge until the new evidence is reviewed.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
