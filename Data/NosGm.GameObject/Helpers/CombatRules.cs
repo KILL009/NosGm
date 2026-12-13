@@ -61,8 +61,14 @@ namespace NosGm.GameObject.Helpers
             firstData == 0 ? thirdData : firstData;
         internal static int AntiDebuffChance(int bonus) => bonus >= 100 ? 97 : bonus;
 
-        internal static int DiscountMp(int amount, int usageReduction) =>
-            (short)(amount * ((100 - usageReduction) / 100D));
+        // Equipment MP discounts must not turn a cost into a resource credit.
+        // Keep the original truncation for valid percentages, without narrowing
+        // the result to Int16 (the runtime MP balance is Int32).
+        internal static int DiscountMp(int amount, int usageReduction)
+        {
+            int boundedReduction = Math.Min(100, Math.Max(0, usageReduction));
+            return (int)(Math.Max(0, amount) * ((100 - boundedReduction) / 100D));
+        }
 
         // Keep the original two property writes for a negative balance.
         internal static void DebitMp(Func<int> read, Action<int> write, int amount)
