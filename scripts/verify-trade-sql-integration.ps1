@@ -511,7 +511,7 @@ $bindingRedirects
         "NosGm.DAL.dll","Newtonsoft.Json.dll","NosGm.Core.dll","log4net.dll")
     $compilerArgs = @("/nologo","/target:exe","/platform:x64","/out:$exe",
         "/reference:System.Data.dll","/reference:System.Configuration.dll","/reference:System.Core.dll",
-        "/reference:System.ComponentModel.DataAnnotations.dll")
+        "/reference:System.ComponentModel.DataAnnotations.dll","/reference:System.Xml.dll")
     foreach ($name in $references) {
         $path = Join-Path $work $name
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing compiled dependency: $name" }
