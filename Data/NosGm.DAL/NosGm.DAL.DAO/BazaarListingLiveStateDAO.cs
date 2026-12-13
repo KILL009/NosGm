@@ -59,14 +59,6 @@ namespace NosGm.DAL.DAO
                             return BazaarListingResult.AlreadyCommitted;
                         }
 
-                        if (!context.Database.SqlQuery<long>(
-                            "SELECT CharacterId FROM dbo.[Character] WITH (UPDLOCK,HOLDLOCK) WHERE CharacterId=@id",
-                            new SqlParameter("@id", request.SellerCharacterId)).Any())
-                        {
-                            transaction.Rollback();
-                            return BazaarListingResult.StateChanged;
-                        }
-
                         if (!CharacterDAO.IsEconomySessionCurrent(context, request.SellerCharacterId, request.SellerSessionEpoch))
                             return BazaarListingResult.StateChanged;
 
