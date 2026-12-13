@@ -234,6 +234,29 @@ function Set-PrivateProcessEnvironment([bool]$UsePrivate) {
         }
     }
 }
+function Write-RunnerFingerprint {
+    # Read-only diagnostics. Never enumerate arbitrary environment variables,
+    # credentials, other instance configuration or change Windows settings.
+    $lines = @()
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+        $lines += "[Runner fingerprint] os=$($os.Caption) version=$($os.Version) build=$($os.BuildNumber) architecture=$($os.OSArchitecture)"
+    } catch { $lines += "[Runner fingerprint] OS inventory unavailable: $($_.Exception.Message)" }
+    $image = [Environment]::GetEnvironmentVariable("ImageOS","Process")
+    $version = [Environment]::GetEnvironmentVariable("ImageVersion","Process")
+    $lines += "[Runner fingerprint] image=$image image_version=$version powershell=$($PSVersionTable.PSVersion) clr=$([Environment]::Version) processors=$([Environment]::ProcessorCount)"
+    try {
+        $binaries = @((Get-Item -LiteralPath $localdb -ErrorAction Stop))
+        $binaries += @(Get-ChildItem -Path (Join-Path $env:ProgramFiles "Microsoft SQL Server\*\LocalDB\Binn\sqlservr.exe") -File -ErrorAction SilentlyContinue)
+        foreach ($binary in $binaries) {
+            $lines += "[Runner fingerprint] binary=$($binary.FullName) file_version=$($binary.VersionInfo.FileVersion) product_version=$($binary.VersionInfo.ProductVersion) sha256=$((Get-FileHash -LiteralPath $binary.FullName -Algorithm SHA256).Hash)"
+        }
+    } catch { $lines += "[Runner fingerprint] binary inventory unavailable: $($_.Exception.Message)" }
+    foreach ($line in $lines) {
+        Write-Host $line
+        Add-Content -LiteralPath $diagnostics -Value $line
+    }
+}
 function Write-StartupPathInventory {
     # Read-only: these observations are not proof that sqlservr used a path.
     $paths = [ordered]@{}
@@ -836,6 +859,14 @@ function Test-SqlReady {
                     } else { Assert-CompatibleStorage $defaultPath }
                 }
             } finally { $reader.Dispose() }
+            $command.CommandText = "SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ProductVersion')), CONVERT(nvarchar(128),SERVERPROPERTY('Edition')), CONVERT(int,SERVERPROPERTY('ProcessID'))"
+            $reader = $command.ExecuteReader()
+            try {
+                if (-not $reader.Read()) { throw "SQL engine fingerprint unavailable." }
+                $line = "[SQL engine fingerprint] version=$($reader.GetString(0)) edition=$($reader.GetString(1)) pid=$($reader.GetInt32(2))"
+                Write-Host $line
+                Add-Content -LiteralPath $diagnostics -Value $line
+            } finally { $reader.Dispose() }
             $script:privateEndpointValidated = $true
             $script:privateReadinessStage = "validated"
             Write-Host "[PASS] Private SQL system files and default data/log storage validated"
@@ -915,6 +946,21 @@ function Start-PrivateInstance([bool]$AllowCreate) {
             }
             Start-Sleep -Seconds ([int](3 * [Math]::Pow(2,$attempt-1)))
         }
+    }
+}
+function Restart-VerifiedPrivateInstance {
+    # The endpoint is valid only for the current engine generation.
+    if (-not $privateEndpointValidated) { throw "Cannot restart an unverified private endpoint." }
+    $oldPipe = $privatePipe
+    $oldEnginePid = $privateEnginePid
+    $script:privateEndpointValidated = $false
+    Invoke-LocalDb @("stop",$instance) | Out-Null
+    Start-PrivateInstance $false
+    if ($privateProfileActive) {
+        if ($privatePipe -ceq $oldPipe -and $privateEnginePid -eq $oldEnginePid) {
+            throw "Recovery did not establish a new private SQL engine generation."
+        }
+        Write-Host "[PASS] Private named pipe endpoint refreshed after restart"
     }
 }
 function Remove-RegisteredPrivateInstance {
@@ -1090,6 +1136,7 @@ try {
     New-Item -ItemType Directory -Path $work | Out-Null
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $diagnostics) | Out-Null
     Set-Content -LiteralPath $diagnostics -Value "Private LocalDB startup diagnostics" -Encoding UTF8
+    Write-RunnerFingerprint
     # Copy binaries only. Do not load World.exe.config or any real settings.
     Get-ChildItem -LiteralPath $world -Filter "*.dll" -File | Copy-Item -Destination $work
     Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20260720_TradeOperation.sql") -Destination (Join-Path $work "TradeOperation.sql")
@@ -1158,6 +1205,7 @@ $bindingRedirects
     Start-PrivateInstance $true
     $script:privateStartupValidated = $true
     if ($StartupOnly) {
+        Restart-VerifiedPrivateInstance
         Write-Host "[PASS] Isolated VHDX startup experiment $ProfileExperiment; no economic workload executed"
         return
     }
@@ -1165,16 +1213,7 @@ $bindingRedirects
     if ($SoakMinutes -eq 0) {
         Invoke-Probe "run"
         # Stop the actual database process after all client connections have closed.
-        $oldPipe = $privatePipe
-        $oldEnginePid = $privateEnginePid
-        Invoke-LocalDb @("stop",$instance) | Out-Null
-        Start-PrivateInstance $false
-        if ($privateProfileActive) {
-            if ($privatePipe -ceq $oldPipe -and $privateEnginePid -eq $oldEnginePid) {
-                throw "Recovery did not establish a new private SQL engine generation."
-            }
-            Write-Host "[PASS] Private named pipe endpoint refreshed after restart"
-        }
+        Restart-VerifiedPrivateInstance
         Invoke-Probe "verify"
         # Preserve all phase 6B checks before running independent 6C scenarios.
         Invoke-Probe "advanced"
