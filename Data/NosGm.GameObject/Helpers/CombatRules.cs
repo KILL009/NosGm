@@ -131,4 +131,73 @@ namespace NosGm.GameObject.Helpers
             return deadline < now;
         }
     }
+
+    // Pure modern-SP rules shared by the actual handlers, startup audit
+    // and database-free regression tests. No new gameplay assumptions.
+    public static class ModernSpecialistRules
+    {
+        public const int GaugeCapacity = 100;
+        public const int MaximumLevel = 3;
+
+        public const byte GaugeIncrease = 41;
+        public const byte GaugeDecrease = 42;
+        public const byte GaugeWhenHit = 31;
+        public const byte HeroSummonChance = 21;
+        public const byte HeroAttack = 31;
+        public const byte AttackPerLevel = 51;
+        public const byte DefencePerLevel = 52;
+
+        public static bool HasHandledSubtype(BCardType.CardType type, byte subType)
+        {
+            switch (type)
+            {
+                case BCardType.CardType.TokenGauge:
+                    return subType == GaugeIncrease || subType == GaugeDecrease;
+                case BCardType.CardType.TokenSpecialistEffects:
+                    return subType == GaugeWhenHit;
+                case BCardType.CardType.DimensionalSynchronization:
+                    return subType == GaugeIncrease || subType == HeroSummonChance ||
+                           subType == HeroAttack || subType == AttackPerLevel || subType == DefencePerLevel;
+                default:
+                    return false;
+            }
+        }
+
+        public static int DurationSeconds(int level)
+        {
+            switch (level)
+            {
+                case 1: return 60;
+                case 2: return 40;
+                case 3: return 15;
+                default: return 0;
+            }
+        }
+
+        // The existing model carries overflow into the next level, stops
+        // at level 3 and never demotes on a negative gauge adjustment.
+        // Bound the delta before addition so even malformed extreme data
+        // cannot wrap the gauge or require an unbounded promotion loop.
+        public static void AdvanceGauge(int gauge, int level, long delta,
+            out int nextGauge, out int nextLevel)
+        {
+            if (gauge < 0 || gauge >= GaugeCapacity || level < 0 || level > MaximumLevel)
+                throw new ArgumentOutOfRangeException(nameof(gauge), "Invalid specialist gauge state.");
+            nextLevel = level;
+            if (level == MaximumLevel)
+            {
+                nextGauge = 0;
+                return;
+            }
+
+            long bounded = Math.Max(-GaugeCapacity, Math.Min((long)GaugeCapacity * MaximumLevel, delta));
+            long total = Math.Max(0L, gauge + bounded);
+            while (total >= GaugeCapacity && nextLevel < MaximumLevel)
+            {
+                total -= GaugeCapacity;
+                nextLevel++;
+            }
+            nextGauge = nextLevel == MaximumLevel ? 0 : (int)total;
+        }
+    }
 }
