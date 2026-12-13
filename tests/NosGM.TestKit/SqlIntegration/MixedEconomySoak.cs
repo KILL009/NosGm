@@ -218,6 +218,32 @@ internal static partial class TradeSqlIntegration
             phase,sorted.Length,Percentile(sorted,0.5),Percentile(sorted,0.95),Percentile(sorted,0.99),sorted.Last());
     }
 
+    private static void ReportSoakTailCorrelation(SoakMetrics[] metrics)
+    {
+        // Each pair has exactly two checkpoints per round. Correlate the
+        // recorded timings after the workload, without changing pacing or gate
+        // behavior. Percentiles of different phases are not additive.
+        foreach(var m in metrics)
+            Check(m.Submit.Count==m.Due.Count && m.Submit.Count==m.Dispatch.Count &&
+                m.Submit.Count==m.Admission.Count && m.Submit.Count==m.Resume.Count &&
+                m.Submit.Count==m.ContextOpen.Count && m.Submit.Count==m.SqlTransaction.Count &&
+                m.Submit.Count==m.Service.Count,"correlated checkpoint phase sample counts");
+        var samples=metrics.SelectMany((m,pair)=>m.Submit.Select((submit,index)=>new {
+            Pair=pair, Round=index/2, Sequence=index%2, Submit=submit, Due=m.Due[index],
+            Dispatch=m.Dispatch[index], Admission=m.Admission[index], Resume=m.Resume[index],
+            ContextOpen=m.ContextOpen[index], SqlTransaction=m.SqlTransaction[index], Service=m.Service[index]
+        })).ToArray();
+        foreach(var round in samples.GroupBy(s=>s.Round).OrderBy(g=>g.Key))
+        {
+            var sorted=round.Select(s=>s.Submit).OrderBy(v=>v).ToArray();
+            Console.WriteLine("[SQL soak round] round={0} samples={1} submit_p99_ms={2:F2} max_ms={3:F2}",
+                round.Key+1,sorted.Length,Percentile(sorted,0.99),sorted.Last());
+        }
+        foreach(var s in samples.OrderByDescending(x=>x.Submit).Take(10))
+            Console.WriteLine("[SQL soak tail] round={0} pair={1} sequence={2} submit_ms={3:F2} due_ms={4:F2} dispatch_ms={5:F2} admission_ms={6:F2} resume_ms={7:F2} context_open_ms={8:F2} sql_transaction_ms={9:F2} service_ms={10:F2}",
+                s.Round+1,s.Pair,s.Sequence,s.Submit,s.Due,s.Dispatch,s.Admission,s.Resume,s.ContextOpen,s.SqlTransaction,s.Service);
+    }
+
     private static SoakPlayer LoadSoakPlayer(long id,int rows)
     {
         var dao=new CharacterDAO();
@@ -431,6 +457,7 @@ internal static partial class TradeSqlIntegration
             ReportSoakLatency("listing",metrics.SelectMany(m=>m.Listing));
             ReportSoakLatency("purchase",metrics.SelectMany(m=>m.Purchase));
             ReportSoakLatency("recollect",metrics.SelectMany(m=>m.Recollect));
+            ReportSoakTailCorrelation(metrics);
             Pass("mixed economy soak exact conservation "+minutes+" minutes pooled="+pooled);
         }
         finally
