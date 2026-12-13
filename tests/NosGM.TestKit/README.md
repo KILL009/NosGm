@@ -1464,6 +1464,93 @@ All new Reliability 5.1 experiments remain unvalidated until their
 own CI results arrive. The prior run's five failed internal jobs remain
 failures, regardless of successful independent workloads.
 
+
+#### Reliability 5.2: separate engine startup from client resolution
+
+Commit `4fc1d8141e9ea0e838a55bce069e347c2bccedc5` completed 14/15
+workflows in [Windows run 49156378326](https://github.com/KILL009/NosGm/actions/runs/49156378326).
+Both builds, ordinary SQL integration (24 advanced scenarios) and
+all four original soaks passed. Twelve internal jobs failed:
+forced VHDX integration/soak, both paired comparisons, and eight
+profile experiment jobs. All baseline/variant startup experiments
+failed, so no single environment variable can be identified as the
+cause. The native-first comparison completed its native workload,
+then reached the VHDX startup in its separate PowerShell process.
+ReflectionOnlyLoad did not recur; the complete comparison remains
+failed.
+
+Two failure classes must remain distinct. The forced SQL integration
+and VHDX-first comparison failed during create/start, including
+the previously observed event 528; compatible VHDX geometry does
+not guarantee engine startup. In [forced soak job 151215728426](https://github.com/KILL009/NosGm/actions/runs/49156378326/job/151215728426)
+and the HOME/TEMP/HOMEDRIVE experiments, the engine could start,
+with private master/log/error.log paths, a local pipe and SQL
+error-log readiness messages. Nevertheless System.Data.SqlClient
+reported SQL Network Interfaces error 50, "The specified LocalDB
+instance does not exist." This supports a separate client-name
+resolution problem, not a proven explanation for all event 528
+failures. No registry or machine-wide workaround is applied.
+
+| Completed native workload | Operations | Commit p50/p95/p99 (ms) | Commit max (ms) | Log write stall mean (ms) | Checkpoint submit p99 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [5 min unpooled](https://github.com/KILL009/NosGm/actions/runs/49156378326/job/151215728401) | 3000 | 1.75/4.35/13.56 | 109.64 | 2.0472 | 85.39 |
+| [5 min pooled](https://github.com/KILL009/NosGm/actions/runs/49156378326/job/151215728422) | 3000 | 2.53/4.26/8.08 | 185.62 | 2.7810 | 78.50 |
+| [15 min pooled](https://github.com/KILL009/NosGm/actions/runs/49156378326/job/151215728423) | 9000 | 1.46/3.21/51.36 | 1428.44 | 3.6767 | 174.15 |
+| [30 min pooled](https://github.com/KILL009/NosGm/actions/runs/49156378326/job/151215728430) | 18000 | 2.17/3.88/12.22 | 800.93 | 2.8876 | 91.56 |
+| [Native-first comparison arm](https://github.com/KILL009/NosGm/actions/runs/49156378326/job/151215728390) | 3000 | 2.50/4.86/7.53 | 235.64 | 3.1365 | 76.27 |
+
+All five recorded exact conservation, 10 scheduled TPS, zero commit
+errors, zero soak deadlock graphs and SQL 1205 events, delayed
+durability DISABLED and zero sampled file-size-change windows.
+Count the successful comparison arm once, not as a successful
+complete comparison. Historical totals: 258,000 operations,
+430 cumulative minutes, 32 successful workloads, comprising
+215,000 checkpoints and 10,750 each of trades, listings, purchases
+and recollections. These are synthetic workloads, not actual
+World-server capacity certification. In the 30-minute run, round 9
+sampled LOGBUFFER:1 and WRITELOG:3 with both permits occupied and
+11 queued; admission max 2066.76 ms. No production changes.
+
+Reliability 5.2 retains ordinary native exact-name connections and
+the baseline profile isolation. On redirected storage only, obtain
+the pipe from fresh SqlLocalDB info for the exact randomized
+running instance. Microsoft documents direct local pipe connections:
+https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/sql-server-express-localdb
+https://learn.microsoft.com/en-us/sql/tools/sqllocaldb-utility.
+Accept only the single local np pipe of the LocalDB format, not
+arbitrary hostnames, TCP endpoints, default instances or remote
+pipes. Require a unique live sqlservr process with matching engine
+name, current owner SID, LocalDB executable path and exact private
+master.mdf, mastlog.ldf and error.log startup arguments. Validate
+the owned VHDX and reject reparse files. Check SQL-reported process
+ID, IsLocalDB and exact system-file locations using read-only
+master queries before allowing any workload. A positive parser
+self-test and six rejection cases run before instance creation.
+
+Clear endpoint state and local client pools on start; resolve
+again after each restart, and require a new engine generation on
+the explicit recovery restart. Rewrite and round-trip the generated
+child configuration only after verified readiness; recheck the
+live endpoint before each invocation. Forward the exact pipe/PID
+and private volume/directory in process-local environment and
+restore them afterward. Every C# child mode (including crash,
+channel and cleanup workers) checks the pipe format, token-derived
+directory/marker, live SQL PID and system and existing fixture
+files before database access. Preserve the native guard and original
+pool limits. No production connection strings are read. A failed
+pipe probe is not permission to use a default or alternative server.
+
+Distinguish engine-create/engine-start from pipe resolution, client
+connect and SQL identity/file verification in diagnostics. Retain
+the bounded startup attempts, event 528 and private error-log
+collection, and fail closed on identity mismatches. Do not claim a
+solution for 8 KB host startup or error 50 until actual CI proves
+it. Preserve PowerShell process isolation, all independent jobs,
+eight profile experiments, four original soaks, two storage
+comparisons, mandatory forced VHDX SQL/soak, all 24 SQL scenarios,
+Antidupe, full durability and Optimization 5.0 diagnostics.
+No global Windows settings, production DAO or concurrency changes.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
