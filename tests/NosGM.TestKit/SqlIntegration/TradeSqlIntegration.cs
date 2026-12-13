@@ -1757,7 +1757,8 @@ END");
             new KeyValuePair<string,Action>("real SQL deadlock victim rollback and safe checkpoint retry", CheckpointDeadlockRetry),
             new KeyValuePair<string,Action>("concurrent checkpoint performance and conservation", ConcurrentCheckpointPerformance),
             new KeyValuePair<string,Action>("adaptive checkpoint admission and pressure recovery", AdaptiveCheckpointPressure),
-            new KeyValuePair<string,Action>("sustained 64 128 250 fenced synthetic players", SustainedSyntheticPlayers)
+            new KeyValuePair<string,Action>("sustained 64 128 250 fenced synthetic players", SustainedSyntheticPlayers),
+            new KeyValuePair<string,Action>("mixed economy smoke trade purchase recollection", MixedEconomySmoke)
         };
         foreach (var scenario in cases)
         {
