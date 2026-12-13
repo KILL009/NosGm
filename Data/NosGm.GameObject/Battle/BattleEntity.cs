@@ -2614,13 +2614,18 @@ namespace NosGm.GameObject.Battle
             Character.Session.SendPacket(Character.GenerateStat());
         }
 
+        // The cast admission check and actual debit must use the same
+        // equipment discount calculation.
+        public int GetDiscountedMpCost(int amount)
+        {
+            int usageReduction = CellonOptions == null ? 0 : CellonOptions
+                .Where(s => s.Type == CellonOptionType.MPUsage).Sum(s => s.Value);
+            return CombatRules.DiscountMp(amount, usageReduction);
+        }
+
         public void DecreaseMp(int amount)
         {
-            if (CellonOptions != null)
-            {
-                amount = CombatRules.DiscountMp(amount, CellonOptions.Where(s => s.Type == CellonOptionType.MPUsage)
-                    .Sum(s => s.Value));
-            }
+            amount = GetDiscountedMpCost(amount);
 
             if (GetBuff(CardType.HealingBurningAndCasting,
                     (byte)AdditionalTypes.HealingBurningAndCasting.HPDecreasedByConsumingMP)[0] is int
