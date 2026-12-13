@@ -1248,35 +1248,47 @@ END");
     private static List<long> SeedConcurrentOwners(int maximumWorkers,int size)
     {
         var owners=ids.ToList();
-        using(var ctx=DataAccessHelper.CreateContext())
+        // Keep the EF change tracker bounded when seeding 250 players.
+        for(int offset=owners.Count;offset<maximumWorkers;offset+=16)
         {
-            var extra=new List<Character>();
-            for(int c=owners.Count;c<maximumWorkers;c++)
+            using(var ctx=DataAccessHelper.CreateContext())
             {
-                var account=new Account {Name="TestKitLoad"+c,Language="en"};
-                ctx.Account.Add(account);
-                var character=new Character {Name="TestKitLoad"+c,Account=account,MapId=1,
-                    Level=1,Hp=100,Mp=100,Gold=1000,GoldBank=2000};
-                ctx.Character.Add(character);
-                extra.Add(character);
-            }
-            ctx.SaveChanges();
-            owners.AddRange(extra.Select(c=>c.CharacterId));
-            for(int c=0;c<owners.Count;c++)
-            {
-                long owner=owners[c];
-                int count=ctx.ItemInstance.Count(i=>i.CharacterId==owner);
-                for(int slot=count;slot<size;slot++)
+                var extra=new List<Character>();
+                for(int c=offset;c<Math.Min(offset+16,maximumWorkers);c++)
                 {
-                    var dto=new ItemInstanceDTO {Id=Id(10000+c*100+slot),
-                        EquipmentSerialId=Id(20000+c*100+slot),CharacterId=owner,
-                        ItemVNum=30000,Type=InventoryType.Main,Slot=(short)slot,Amount=1};
-                    var entity=new ItemInstance();
-                    Check(ItemInstanceMapper.ToItemInstance(dto,entity),"concurrent seed mapper");
-                    ctx.ItemInstance.Add(entity);
+                    var account=new Account {Name="TestKitLoad"+c,Language="en"};
+                    ctx.Account.Add(account);
+                    var character=new Character {Name="TestKitLoad"+c,Account=account,MapId=1,
+                        Level=1,Hp=100,Mp=100,Gold=1000,GoldBank=2000};
+                    ctx.Character.Add(character);
+                    extra.Add(character);
                 }
+                ctx.SaveChanges();
+                owners.AddRange(extra.Select(c=>c.CharacterId));
             }
-            ctx.SaveChanges();
+        }
+        for(int offset=0;offset<owners.Count;offset+=8)
+        {
+            using(var ctx=DataAccessHelper.CreateContext())
+            {
+                ctx.Configuration.AutoDetectChangesEnabled=false;
+                for(int c=offset;c<Math.Min(offset+8,owners.Count);c++)
+                {
+                    long owner=owners[c];
+                    int count=ctx.ItemInstance.Count(i=>i.CharacterId==owner);
+                    for(int slot=count;slot<size;slot++)
+                    {
+                        var dto=new ItemInstanceDTO {Id=Id(10000+c*100+slot),
+                            EquipmentSerialId=Id(100000+c*100+slot),CharacterId=owner,
+                            ItemVNum=30000,Type=InventoryType.Main,Slot=(short)slot,Amount=1};
+                        var entity=new ItemInstance();
+                        Check(ItemInstanceMapper.ToItemInstance(dto,entity),"concurrent seed mapper");
+                        ctx.ItemInstance.Add(entity);
+                    }
+                }
+                ctx.ChangeTracker.DetectChanges();
+                ctx.SaveChanges();
+            }
         }
         Check(owners.Count==maximumWorkers && owners.Distinct().Count()==maximumWorkers,"independent concurrent accounts");
         return owners;
@@ -1479,6 +1491,215 @@ END");
         }
     }
 
+    // This gate test uses production admission control, not a test double.
+    private static void AdaptiveCheckpointPressure()
+    {
+        var gate=new NosGm.Core.Threading.AdaptiveCheckpointGate(2,4,8,10000);
+        var first=Enumerable.Range(0,4).Select(_=>gate.EnterAsync().Result).ToArray();
+        var queued=Enumerable.Range(0,40).Select(_=>gate.EnterAsync()).ToArray();
+        Equal(4,gate.Read().Active,"initial admission ceiling");
+        Equal(40,gate.Read().Waiting,"all queued requests retained");
+        first[0].MarkPressure(); first[0].Complete(true); first[0].Dispose();
+        Equal(2,gate.Read().Limit,"pressure halves admission limit");
+        Check(!queued[0].IsCompleted,"lower limit drains existing leases");
+        for(int i=1;i<4;i++) { first[i].Complete(true); first[i].Dispose(); }
+        for(int i=0;i<queued.Length;i++)
+        {
+            Check(queued[i].Wait(10000),"FIFO request admitted");
+            var lease=queued[i].Result;
+            lease.Complete(true); lease.Dispose();
+        }
+        var final=gate.Read();
+        Equal(44L,final.Completed,"all admitted requests completed");
+        Equal(0L,final.Failed,"no gate failures");
+        Equal(0,final.Active,"all leases released");
+        Equal(0,final.Waiting,"no abandoned waiters");
+        Check(final.Increases>0 && final.Decreases>0,"adaptive decrease and recovery exercised");
+        Check(final.PeakActive<=8,"hard concurrency ceiling");
+    }
+
+    private sealed class PrivateCommandCounter : System.Data.Entity.Infrastructure.Interception.DbCommandInterceptor
+    {
+        private long reads,scalars,writes;
+        public long Total { get { return Interlocked.Read(ref reads)+Interlocked.Read(ref scalars)+Interlocked.Read(ref writes); } }
+        public override void ReaderExecuting(System.Data.Common.DbCommand command,
+            System.Data.Entity.Infrastructure.Interception.DbCommandInterceptionContext<System.Data.Common.DbDataReader> context)
+        { Interlocked.Increment(ref reads); }
+        public override void ScalarExecuting(System.Data.Common.DbCommand command,
+            System.Data.Entity.Infrastructure.Interception.DbCommandInterceptionContext<object> context)
+        { Interlocked.Increment(ref scalars); }
+        public override void NonQueryExecuting(System.Data.Common.DbCommand command,
+            System.Data.Entity.Infrastructure.Interception.DbCommandInterceptionContext<int> context)
+        { Interlocked.Increment(ref writes); }
+    }
+
+    private static double Percentile(double[] sorted,double percentile)
+    {
+        Check(sorted.Length>0,"nonempty latency samples");
+        return sorted[Math.Max(0,(int)Math.Ceiling(sorted.Length*percentile)-1)];
+    }
+
+    private static void RunSustainedPlayers(IList<long> owners,int count,int rows,int rounds,int periodMs)
+    {
+        var dao=new CharacterDAO();
+        var itemDao=new ItemInstanceDAO();
+        var players=new CharacterDTO[count];
+        var inventories=new List<ItemInstanceDTO>[count];
+        var gold=new long[count]; var bank=new long[count]; var quantity=new long[count];
+        var revision=new long[count];
+        for(int i=0;i<count;i++)
+        {
+            var loaded=dao.LoadById(owners[i]);
+            // Real fenced session acquisition on the disposable SQL account.
+            players[i]=dao.BeginEconomySession(loaded.AccountId,loaded.CharacterId);
+            Check(players[i]!=null && players[i].EconomySessionEpoch>0,"sustained fenced session");
+            inventories[i]=itemDao.LoadByCharacterId(owners[i]).OrderBy(x=>x.Id).ToList();
+            Equal(rows,inventories[i].Count,"sustained inventory size");
+            gold[i]=players[i].Gold; bank[i]=players[i].GoldBank;
+            quantity[i]=inventories[i].Sum(x=>(long)x.Amount);
+            revision[i]=players[i].PersistedWalletRevision.Value;
+            Equal(SaveResult.Updated,dao.SaveEconomyAsync(players[i],inventories[i],
+                new ItemInstanceDTO[0]).GetAwaiter().GetResult(),"sustained warmup");
+        }
+        long totalGold=Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Gold)) FROM dbo.[Character]"));
+        long totalItems=Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance"));
+        var before=CharacterDAO.ReadCheckpointPressure();
+        var counter=new PrivateCommandCounter();
+        var completed=new int[count];
+        int samples=0,blockedSamples=0,maxBlocked=0,maxSessions=0,maxActive=0,maxQueued=0;
+        using(var stop=new CancellationTokenSource())
+        using(var stopMonitor=new CancellationTokenSource())
+        {
+            var monitor=Task.Factory.StartNew(()=>{
+                using(var client=Open())
+                using(var cmd=client.CreateCommand())
+                {
+                    cmd.CommandTimeout=5;
+                    cmd.CommandText=@"SELECT
+                        (SELECT COUNT(*) FROM sys.dm_exec_requests WHERE database_id=DB_ID()
+                          AND session_id<>@@SPID AND (blocking_session_id>0 OR wait_type LIKE N'LCK_M_%')),
+                        (SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE database_id=DB_ID()
+                          AND is_user_process=1 AND session_id<>@@SPID)";
+                    while(!stopMonitor.IsCancellationRequested)
+                    {
+                        using(var reader=cmd.ExecuteReader())
+                        {
+                            Check(reader.Read(),"SQL pressure sample");
+                            int blocked=reader.GetInt32(0),sessions=reader.GetInt32(1);
+                            samples++; if(blocked>0) blockedSamples++;
+                            maxBlocked=Math.Max(maxBlocked,blocked);
+                            maxSessions=Math.Max(maxSessions,sessions);
+                        }
+                        var snapshot=CharacterDAO.ReadCheckpointPressure();
+                        maxActive=Math.Max(maxActive,snapshot.Active);
+                        maxQueued=Math.Max(maxQueued,snapshot.Waiting);
+                        if(stopMonitor.Token.WaitHandle.WaitOne(150)) break;
+                    }
+                }
+            },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+            System.Data.Entity.Infrastructure.Interception.DbInterception.Add(counter);
+            var clock=Stopwatch.StartNew();
+            // One outstanding checkpoint per player. Round zero deliberately
+            // bursts; later rounds stagger over the accelerated 15s period.
+            // No queued SQL context, no missed scheduled delta, no retries
+            // outside the production DAO, and no artificial player threads.
+            var workers=Enumerable.Range(0,count).Select(async i=>{
+                var local=new CharacterDAO();
+                var player=players[i]; var items=inventories[i];
+                var submitted=new List<double>(); var scheduled=new List<double>();
+                for(int round=0;round<rounds;round++)
+                {
+                    long due=round==0 ? 0 : round*(long)periodMs + (long)i*periodMs/count;
+                    int delay=(int)Math.Max(0,due-clock.ElapsedMilliseconds);
+                    if(delay>0) await Task.Delay(delay,stop.Token).ConfigureAwait(false);
+                    stop.Token.ThrowIfCancellationRequested();
+                    player.Gold++; items[0].Amount++;
+                    var watch=Stopwatch.StartNew();
+                    Equal(SaveResult.Updated,await local.SaveEconomyAsync(player,items,
+                        new ItemInstanceDTO[0]).ConfigureAwait(false),"sustained checkpoint player="+i+" round="+round);
+                    submitted.Add(watch.Elapsed.TotalMilliseconds);
+                    scheduled.Add(Math.Max(0,clock.Elapsed.TotalMilliseconds-due));
+                    completed[i]++;
+                }
+                return new[] {submitted,scheduled};
+            }).ToArray();
+            try
+            {
+                Check(Task.WaitAll(workers,180000),"sustained workers completed within bound");
+                clock.Stop();
+                var after=CharacterDAO.ReadCheckpointPressure();
+                var latency=workers.SelectMany(t=>t.Result[0]).OrderBy(v=>v).ToArray();
+                var dueLatency=workers.SelectMany(t=>t.Result[1]).OrderBy(v=>v).ToArray();
+                int expected=count*rounds;
+                Equal(expected,latency.Length,"all scheduled commits measured");
+                Check(completed.All(c=>c==rounds),"every synthetic player saved every round");
+                Equal((long)expected,after.Completed-before.Completed,"gate exact completed count");
+                Equal(0L,after.Failed-before.Failed,"no gate failures under sustained load");
+                Equal(0,after.Active,"no active leases remain");
+                Equal(0,after.Waiting,"no queued leases remain");
+                Check(after.PeakActive<=8,"SQL admission never exceeded hard ceiling");
+                Console.WriteLine("[SQL sustained] players={0} rows={1} rounds={2} samples={3} elapsed_s={4:F2} p50_ms={5:F2} p95_ms={6:F2} p99_ms={7:F2} max_ms={8:F2} tps={9:F2}",
+                    count,rows,rounds,expected,clock.Elapsed.TotalSeconds,Percentile(latency,0.5),Percentile(latency,0.95),
+                    Percentile(latency,0.99),latency.Last(),expected/clock.Elapsed.TotalSeconds);
+                Console.WriteLine("[SQL sustained] players={0} due_p95_ms={1:F2} due_p99_ms={2:F2} commands={3} commands_per_commit={4:F2} mean_gate_wait_ms={5:F2} increases={6} decreases={7} pressure_events={8}",
+                    count,Percentile(dueLatency,0.95),Percentile(dueLatency,0.99),counter.Total,counter.Total/(double)expected,
+                    (after.TotalWaitMs-before.TotalWaitMs)/expected,after.Increases-before.Increases,
+                    after.Decreases-before.Decreases,after.PressureEvents-before.PressureEvents);
+                // Unregister before verification queries so the command count
+                // is only the measured checkpoints and their safe retries.
+                System.Data.Entity.Infrastructure.Interception.DbInterception.Remove(counter);
+                for(int i=0;i<count;i++)
+                {
+                    var durable=dao.LoadById(owners[i]);
+                    Equal(gold[i]+rounds,durable.Gold,"sustained wallet exact");
+                    Equal(bank[i],durable.GoldBank,"sustained bank unchanged");
+                    Equal(revision[i]+rounds,durable.PersistedWalletRevision.Value,"sustained wallet revision exact");
+                    var durableItems=itemDao.LoadByCharacterId(owners[i]).ToList();
+                    Equal(rows,durableItems.Count,"sustained item identities retained");
+                    Check(durableItems.Select(x=>x.Id).OrderBy(x=>x).SequenceEqual(inventories[i].Select(x=>x.Id).OrderBy(x=>x)),
+                        "sustained inventory identities exact");
+                    Equal(quantity[i]+rounds,durableItems.Sum(x=>(long)x.Amount),"sustained per-owner quantity exact");
+                }
+                Equal(totalGold+expected,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Gold)) FROM dbo.[Character]")),"sustained global gold exact");
+                Equal(totalItems+expected,Convert.ToInt64(Scalar("SELECT SUM(CONVERT(bigint,Amount)) FROM dbo.ItemInstance")),"sustained global quantity exact");
+            }
+            finally
+            {
+                stop.Cancel();
+                try
+                {
+                    if(workers.Any(t=>!t.IsCompleted))
+                        Check(Task.WaitAll(workers,180000),"sustained outstanding transactions drained");
+                }
+                finally
+                {
+                    System.Data.Entity.Infrastructure.Interception.DbInterception.Remove(counter);
+                    stopMonitor.Cancel();
+                    Check(monitor.Wait(10000),"sustained monitor stopped");
+                    Console.WriteLine("[SQL sustained diagnostics] players={0} completed={1}/{2} samples={3} blocked_samples={4} max_blocked={5} max_sql_sessions={6} max_active={7} max_queued={8}",
+                        count,completed.Sum(),count*rounds,samples,blockedSamples,maxBlocked,maxSessions,maxActive,maxQueued);
+                }
+            }
+        }
+    }
+
+    private static void SustainedSyntheticPlayers()
+    {
+        const int rows=40,rounds=4,periodMs=15000;
+        StartCheckpointDiagnostics();
+        try
+        {
+            var owners=SeedConcurrentOwners(250,rows);
+            foreach(int count in new[] {64,128,250})
+                RunSustainedPlayers(owners,count,rows,rounds,periodMs);
+        }
+        finally
+        {
+            try { ReportCheckpointDiagnostics(); }
+            finally { StopCheckpointDiagnostics(); }
+        }
+    }
+
     private static void RunAdvanced(string token)
     {
         var failures = new List<string>();
@@ -1504,7 +1725,9 @@ END");
             new KeyValuePair<string,Action>("monotonic wallet ABA and stale economic plans", WalletRevisionAba),
             new KeyValuePair<string,Action>("differential checkpoint preserves unchanged versions", DifferentialCheckpoint),
             new KeyValuePair<string,Action>("real SQL deadlock victim rollback and safe checkpoint retry", CheckpointDeadlockRetry),
-            new KeyValuePair<string,Action>("concurrent checkpoint performance and conservation", ConcurrentCheckpointPerformance)
+            new KeyValuePair<string,Action>("concurrent checkpoint performance and conservation", ConcurrentCheckpointPerformance),
+            new KeyValuePair<string,Action>("adaptive checkpoint admission and pressure recovery", AdaptiveCheckpointPressure),
+            new KeyValuePair<string,Action>("sustained 64 128 250 fenced synthetic players", SustainedSyntheticPlayers)
         };
         foreach (var scenario in cases)
         {
