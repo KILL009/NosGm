@@ -396,6 +396,70 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  paired-storage-comparison:
+    name: Economic storage comparison / ${{ matrix.order }}
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.number == 292)
+    runs-on: windows-2022
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        order: [native-first, vhdx-first]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+      - name: Download exact compiled DLLs
+        uses: actions/download-artifact@v7
+        with:
+          name: economy-soak-compiled-dlls
+          path: bin/Release/World
+      - name: Compare fresh five-minute pooled fixtures on the same runner
+        shell: powershell
+        timeout-minutes: 30
+        env:
+          STORAGE_ORDER: ${{ matrix.order }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $arms = switch ($env:STORAGE_ORDER) {
+              "native-first" { @("native","vhdx") }
+              "vhdx-first" { @("vhdx","native") }
+              default { throw "Unexpected paired storage order." }
+          }
+          $output = Join-Path $PWD "artifacts/storage-comparison"
+          New-Item -ItemType Directory -Force -Path $output | Out-Null
+          foreach ($arm in $arms) {
+              $log = Join-Path $output ($arm + ".log")
+              Write-Host "[Storage comparison] order=$env:STORAGE_ORDER arm=$arm"
+              if ($arm -eq "native") {
+                  & ./scripts/verify-trade-sql-integration.ps1 -SoakMinutes 5 -Pooled -RequireNativeStorage *>&1 | Tee-Object -FilePath $log
+              } else {
+                  & ./scripts/verify-trade-sql-integration.ps1 -SoakMinutes 5 -Pooled -ForcePrivateVhdx *>&1 | Tee-Object -FilePath $log
+              }
+              $lines = Get-Content -LiteralPath $log
+              $expected = if ($arm -eq "native") { "Native LocalDB storage compatible; no redirection required." } else { "Controlled private VHDX lifecycle:" }
+              if (-not ($lines -match [regex]::Escape($expected)) -or
+                  -not ($lines -match '\[PASS\] SQL mixed economy soak exact conservation 5 minutes pooled=True') -or
+                  -not ($lines -match '\[SQL soak log IO\].*delayed_durability=DISABLED')) {
+                  throw "Missing exact storage identity, durability or conservation evidence for $arm."
+              }
+              Copy-Item -LiteralPath "artifacts/localdb-startup.log" -Destination (Join-Path $output ($arm + "-startup.log"))
+          }
+          foreach ($arm in @("native","vhdx")) {
+              Write-Host "=== Paired storage summary: $arm ==="
+              Get-Content -LiteralPath (Join-Path $output ($arm + ".log")) |
+                  Where-Object { $_ -match '\[SQL soak\]|\[SQL soak commit\]|\[SQL soak commit coverage\]|\[SQL soak log IO\]|\[SQL soak growth summary\]|\[SQL soak latency\] phase=(submit_to_commit|admission|sql_transaction) ' } |
+                  ForEach-Object { Write-Host $_ }
+          }
+      - name: Upload paired storage diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: storage-comparison-${{ matrix.order }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
   modern-bridges:
     name: Compile modern .NET 10 bridge targets
     runs-on: windows-2022
