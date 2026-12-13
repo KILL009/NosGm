@@ -412,16 +412,14 @@ function Remove-PrivateStorage {
         # Check the original process environment too. An implementation that
         # ignores the overrides must not leave a registered native instance
         # unnoticed. This is a read-only name enumeration, never an alias action.
-        try {
-            Set-PrivateProcessEnvironment $false
-            if (Test-PrivateInstance) {
-                throw "Private name remains registered in the native profile; refusing to release its storage."
-            }
-            if (Test-Path -LiteralPath $nativeInstancePath) {
-                throw "Unexpected native private instance directory remains; refusing storage release."
-            }
-        } finally {
-            Set-PrivateProcessEnvironment $true
+        # Restore all process paths before detaching the disk. In particular,
+        # TEMP/TMP must not point at a volume that is being dismounted.
+        Set-PrivateProcessEnvironment $false
+        if (Test-PrivateInstance) {
+            throw "Private name remains registered in the native profile; refusing to release its storage."
+        }
+        if (Test-Path -LiteralPath $nativeInstancePath) {
+            throw "Unexpected native private instance directory remains; refusing storage release."
         }
         if ($identityMismatch) {
             throw "Unexpected LocalDB identity: retain the disposable image for runner teardown rather than risk detaching storage from an unidentified instance."
@@ -600,6 +598,9 @@ function Assert-PrivateStartupStorage {
         if (Test-Path -LiteralPath $nativeInstancePath) {
             $script:identityMismatch = $true
             throw "Unexpected native-profile directory for private instance."
+        }
+        if ([IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([char]92) -ine [IO.Path]::GetFullPath($privateTemp).TrimEnd([char]92)) {
+            throw "Process temporary directory did not resolve to the private VHDX."
         }
         foreach ($directory in @($privateProfile,$privateLocalAppData,$privateTemp,$privateProfileEnvironment["APPDATA"],$instanceParent)) {
             $entry = Get-Item -LiteralPath $directory -Force
