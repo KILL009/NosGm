@@ -756,6 +756,65 @@ distributed production SQL pool. Full World/multichannel, family
 packets, failure recovery, production deployment and real-client
 load remain release gates. Do not merge until reviewed.
 
+
+#### CI evidence: 250-player mixed economy, December 12, 2026
+
+Source commit: `f2f55def5a8ad3e518a2e14de397efd35a093950`.
+[Windows CI run 49053847432](https://github.com/KILL009/NosGm/actions/runs/49053847432)
+passed all 24 advanced SQL scenarios and both bridge builds. Three
+independent mixed workload jobs passed exact conservation; the 5-minute
+pooled job failed before workload startup, after LocalDB creation/start
+failed on a runner with 8192-byte native sectors. This is not an economic
+failure, nor does it count as a successful run.
+
+| Workload (250 accounts) | Checkpoints | Trades | Listings | Purchases | Recollections | Total | TPS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [5 min unpooled](https://github.com/KILL009/NosGm/actions/runs/49053847432/job/150891774093) | 2500 | 125 | 125 | 125 | 125 | 3000 | 10.00 |
+| [15 min pooled](https://github.com/KILL009/NosGm/actions/runs/49053847432/job/150891774117) | 7500 | 375 | 375 | 375 | 375 | 9000 | 10.00 |
+| [30 min pooled](https://github.com/KILL009/NosGm/actions/runs/49053847432/job/150891774137) | 15000 | 750 | 750 | 750 | 750 | 18000 | 10.00 |
+| Total across successful jobs | 25000 | 1250 | 1250 | 1250 | 1250 | 30000 | N/A |
+
+| Metric (ms unless count) | 5 min unpooled | 15 min pooled | 30 min pooled |
+| --- | ---: | ---: | ---: |
+| Submit-to-commit p50 | 16.16 | 26.96 | 24.48 |
+| Submit-to-commit p95 | 43.01 | 69.83 | 61.87 |
+| Submit-to-commit p99 | 547.08 | 144.71 | 77.52 |
+| Due-to-commit p99 | 885.66 | 220.41 | 142.92 |
+| Admission p99 | 188.86 | 0.01 | 0.01 |
+| Context open p99 | 3.12 | 1.17 | 1.15 |
+| SQL transaction p99 | 200.02 | 78.37 | 68.45 |
+| Maximum queued | 7 | 8 | 5 |
+| Maximum blocked SQL requests | 2 | 2 | 1 |
+| EF opens | 3500 | 10500 | 21000 |
+| Distinct observed client connection IDs | 3500 | 3 | 3 |
+| SQL commands | 37250 | 111750 | 223500 |
+| Deadlock graphs / error 1205 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+All successful jobs passed exact per-owner and global gold, bank, item,
+revision and ledger conservation, including the explicit faucet/sink
+accounting. No orphan bazaar rows or extra operations were accepted.
+The observed p99 difference (547.08 to 77.52 ms, 85.83% lower) is
+descriptive, not a controlled pooling experiment: runner and duration
+differ. Ten TPS is the configured workload rate, not maximum capacity.
+The 30-minute job measured 1800.01 seconds, 15000 checkpoint attempts
+for 15000 commits and a maximum submit-to-commit latency of 1362.51 ms.
+No claim of production World capacity follows from these DAO tests.
+
+[Failed 5-minute pooled job](https://github.com/KILL009/NosGm/actions/runs/49053847432/job/150891774124):
+the compatible-storage junction pointed to a generic leaf named
+`instance`, and LocalDB printed that name instead of the expected
+private token. This is a suspected contributor, not a proven engine
+root cause. The staged infrastructure correction
+(`eebad9a2ea14b7e4a0bd8dcd0ccb20cd3cb38626`) preserves the private name
+on redirected storage, checks registration and junction identity,
+adds bounded startup/readiness/cleanup retries and private diagnostics.
+It never recreates a database during recovery or retries economic
+failures. A fresh full PR run must pass all 24 advanced cases and all
+four soak jobs, especially the 5-minute pooled case. Validation of
+the redirected-storage path itself requires a runner that actually
+uses it; a native-storage pass alone does not prove that path fixed.
+Keep the PR draft and unmerged pending review.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
