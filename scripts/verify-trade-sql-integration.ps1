@@ -1,4 +1,9 @@
+param(
+    [ValidateSet(0,5,15,30)][int]$SoakMinutes = 0,
+    [switch]$Pooled
+)
 $ErrorActionPreference = "Stop"
+if ($Pooled -and $SoakMinutes -eq 0) { throw "Pooling is limited to isolated soak mode." }
 Set-StrictMode -Version Latest
 
 # No database parameters or production connection strings are accepted.
@@ -266,7 +271,7 @@ function Write-PrivateDiagnostics {
 # can interpret dot-property assignments as connection-string keywords, e.g.
 # DataSource rather than the supported "Data Source". Use canonical indexer
 # keys and the CLR getter explicitly, then round-trip every safety setting.
-function New-PrivateConnectionString([string]$Catalog, [int]$TimeoutSeconds) {
+function New-PrivateConnectionString([string]$Catalog, [int]$TimeoutSeconds, [bool]$UsePool = $false) {
     if (($Catalog -cne "master" -and $Catalog -cne $db) -or
         ($TimeoutSeconds -ne 5 -and $TimeoutSeconds -ne 30) -or
         $instance -cnotmatch '^NosGMTestKit_[0-9a-f]{32}$' -or
@@ -278,14 +283,18 @@ function New-PrivateConnectionString([string]$Catalog, [int]$TimeoutSeconds) {
     $builder["Data Source"] = "(localdb)\$instance"
     $builder["Initial Catalog"] = $Catalog
     $builder["Integrated Security"] = $true
-    $builder["Pooling"] = $false
+    if ($UsePool -and ($Catalog -cne $db -or $SoakMinutes -eq 0 -or -not $Pooled)) { throw "Unexpected pooled connection request." }
+    $builder["Pooling"] = $UsePool
+    $builder["Max Pool Size"] = 16
+    $builder["Min Pool Size"] = 0
     $builder["Connect Timeout"] = $TimeoutSeconds
     $value = $builder.get_ConnectionString()
     $roundTrip = [System.Data.SqlClient.SqlConnectionStringBuilder]::new($value)
     if ([string]$roundTrip["Data Source"] -cne "(localdb)\$instance" -or
         [string]$roundTrip["Initial Catalog"] -cne $Catalog -or
         -not [bool]$roundTrip["Integrated Security"] -or
-        [bool]$roundTrip["Pooling"] -or
+        ([bool]$roundTrip["Pooling"] -ne $UsePool) -or
+        [int]$roundTrip["Max Pool Size"] -ne 16 -or [int]$roundTrip["Min Pool Size"] -ne 0 -or
         [int]$roundTrip["Connect Timeout"] -ne $TimeoutSeconds -or
         -not [string]::IsNullOrEmpty([string]$roundTrip["User ID"]) -or
         -not [string]::IsNullOrEmpty([string]$roundTrip["Password"]) -or
@@ -454,7 +463,7 @@ function Get-IsolatedBindingRedirects([string]$Directory) {
 # Fail before any LocalDB creation if either connection string cannot be
 # constructed or parsed on the actual Windows PowerShell runner.
 $readinessConnection = New-PrivateConnectionString "master" 5
-$testConnection = New-PrivateConnectionString $db 30
+$testConnection = New-PrivateConnectionString $db 30 ([bool]$Pooled)
 $escapedTestConnection = [System.Security.SecurityElement]::Escape($testConnection)
 Write-Host "[PASS] Isolated SQL connection string preflight (PowerShell $($PSVersionTable.PSVersion))"
 try {
@@ -465,6 +474,8 @@ try {
     Get-ChildItem -LiteralPath $world -Filter "*.dll" -File | Copy-Item -Destination $work
     Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20260720_TradeOperation.sql") -Destination (Join-Path $work "TradeOperation.sql")
     Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20260720_BazaarListingOperation.sql") -Destination (Join-Path $work "BazaarListingOperation.sql")
+    Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20260720_BazaarPurchaseOperation.sql") -Destination (Join-Path $work "BazaarPurchaseOperation.sql")
+    Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20260720_BazaarRecollectOperation.sql") -Destination (Join-Path $work "BazaarRecollectOperation.sql")
     Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20261212_EconomicConcurrency.sql") -Destination (Join-Path $work "EconomicConcurrency.sql")
     Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20261212_WalletRevision.sql") -Destination (Join-Path $work "WalletRevision.sql")
     Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20261212_EconomyLockIndexes.sql") -Destination (Join-Path $work "EconomyLockIndexes.sql")
@@ -525,14 +536,20 @@ $bindingRedirects
     $instanceAttempted = $true
     Start-PrivateInstance $true
     $databaseMayExist = $true
-    Invoke-Probe "run"
-    # Stop the actual database process after all client connections have closed.
-    Invoke-LocalDb @("stop",$instance) | Out-Null
-    Start-PrivateInstance $false
-    Invoke-Probe "verify"
-    # Preserve all phase 6B checks before running independent 6C scenarios.
-    Invoke-Probe "advanced"
-    Write-Host "[PASS] SQL Server LocalDB integration and recovery"
+    if ($SoakMinutes -eq 0) {
+        Invoke-Probe "run"
+        # Stop the actual database process after all client connections have closed.
+        Invoke-LocalDb @("stop",$instance) | Out-Null
+        Start-PrivateInstance $false
+        Invoke-Probe "verify"
+        # Preserve all phase 6B checks before running independent 6C scenarios.
+        Invoke-Probe "advanced"
+        Write-Host "[PASS] SQL Server LocalDB integration and recovery"
+    } else {
+        $poolMode = if ($Pooled) { "pooled" } else { "unpooled" }
+        Invoke-Probe "soak-$SoakMinutes-$poolMode"
+        Write-Host "[PASS] Isolated mixed economy soak ($SoakMinutes minutes, $poolMode)"
+    }
 }
 catch {
     $primaryFailure = $_
