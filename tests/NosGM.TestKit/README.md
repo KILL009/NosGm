@@ -1098,6 +1098,74 @@ can affect comparisons; compare on matched runners before changing
 production admission limits. No production DAO or gate change.
 Keep the PR draft and unmerged pending full new CI evidence.
 
+
+#### Reliability 3.0 validation and profile-isolation experiment
+
+Commit `95e25abfdf936ed4a09190e91142cc3a57936fbf` passed 14 of 15
+workflows in [Windows run 49120755518](https://github.com/KILL009/NosGm/actions/runs/49120755518).
+Both builds, the ordinary SQL integration suite and all four original
+soaks passed. The mandatory controlled VHDX job failed before
+its SQL workloads; its additional pooled soak was skipped.
+
+| 250-account soak | Operations | Submit p50/p95/p99 (ms) | Admission p99 (ms) |
+| --- | ---: | ---: | ---: |
+| [5 min unpooled](https://github.com/KILL009/NosGm/actions/runs/49120755518/job/151104546884) | 3000 | 22.94/61.85/442.00 | 156.39 |
+| [5 min pooled](https://github.com/KILL009/NosGm/actions/runs/49120755518/job/151104546675) | 3000 | 20.70/49.63/115.50 | 0.00 |
+| [15 min pooled](https://github.com/KILL009/NosGm/actions/runs/49120755518/job/151104546603) | 9000 | 17.85/45.20/146.11 | 0.01 |
+| [30 min pooled](https://github.com/KILL009/NosGm/actions/runs/49120755518/job/151104546659) | 18000 | 24.09/61.66/132.26 | 0.01 |
+
+All four reported 10.00 scheduled TPS, exact conservation and zero
+deadlock graphs or SQL 1205 events. The additional 33,000 operations
+bring the historical total to 153,000 across 18 successful independent
+soaks, 255 cumulative minutes, 127,500 checkpoints and 6,375 each of
+trades, listings, purchases and recollections. No actual World-server
+capacity certification is implied.
+
+In the 30-minute job, Diagnostics 5.0 recorded 200,250 EF readers
+(p99 4.42 ms, max 579.45 ms), 23,250 nonqueries (p99 14.05 ms,
+max 146.27 ms), and zero command errors. Round 53 had two SQL
+transactions lasting 4180.34 and 3945.74 ms with zero admission
+wait. Two consecutive sampled windows had both permits occupied,
+10 then 14 queued, WRITELOG:2, no blocked requests, and request
+wait maxima of 2687 and 3694 ms. Max admission was 3696.73 ms.
+This is direct sampled evidence of transaction log flush waits
+coinciding with queue amplification, not proof of the underlying
+physical disk cause. In the same run maximum sampled worker usage
+was four and IO completion worker usage zero; sampled observations
+cannot rule out brief scheduler pauses. File IO write-stall counters
+are cumulative across database files and requests, not wall-clock
+time. Do not relax durability or Antidupe, or alter gate limits on
+this basis.
+
+[Controlled VHDX job 151104546645](https://github.com/KILL009/NosGm/actions/runs/49120755518/job/151104546645)
+confirmed successful private volume mount, 512/4096 sector geometry,
+and exact volume GUID/access paths, but SqlLocalDB create reported
+the automatic name MSSQLLocalDB instead of the requested private
+name. Exact registration failed on all four attempts. No command
+was explicitly directed at the automatic instance; do not infer
+that the native API had no side effects merely from its message.
+No economic workload ran. Private storage cleanup reported success.
+
+The next experiment avoids junctions and volume-root mounts:
+create an ordinary, unique profile-shaped directory on the owned
+VHDX and set USERPROFILE and LOCALAPPDATA for the test process
+only, restoring both in finally. This is an experimental environment
+override, not a supported LocalDB system-file relocation API.
+Microsoft documents named instances and user-profile storage:
+https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/sql-server-express-localdb.
+LocalDB may use known-folder APIs that ignore environment overrides;
+if it does, the required controlled job must fail, not fall back
+to native storage. Verify the exact named instance and its actual
+private directory before starting, reject any native-path
+registration, and verify all system files through SQL before
+allowing fixture creation. Abort immediately when create returns
+a different instance name or an unexpected registration. Never
+start, stop, delete or connect to the default alias. Retain all
+existing test scenarios and the controlled VHDX job. No global
+environment or registry edits, no shared profile movement, no
+production code changes. Validation remains pending on Windows;
+a successful forced 4 KB run would still not certify an 8 KB host.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
