@@ -609,6 +609,75 @@ hosted runners and fixture sizes limit comparability. These are not
 full World server or 250-player load tests. Other legacy writers still
 require integration/ordering review. Keep draft until all gates pass.
 
+### Economic persistence optimization 3.0
+
+The previous 2.0 CI run passed 21/21 advanced SQL scenarios and all 480
+concurrent checkpoints. At 4/8/16/32 workers the p95 was
+93.91/233.75/439.65/903.64 ms and observed throughput was
+53.31/55.83/61.97/56.67 TPS. The 32-worker run sampled up to 29 blocked
+requests. Single-worker medians were 20.14/29.42/47.11 ms for 3/40/100
+items. Retain these as historical, not controlled same-host A/B results.
+
+The production atomic checkpoint now acquires a FIFO, process-local
+adaptive permit **before** opening its SQL context. The initial limit
+is four, with a minimum of two and a hard ceiling of eight. Service
+latency and observed deadlocks/lock timeouts reduce the ceiling;
+24 healthy completions under demand can increase it by one. The
+100 ms service target is an initial tuning hypothesis, not an SLA.
+No queued checkpoint is accepted as committed, dropped, or rebased.
+Waiters retain their original snapshots; the existing database
+session fence, wallet/item revisions, serializable transaction and
+1205-only precommit retry policy still decide correctness. A permit
+is retained through retries; no uncertain commit is replayed.
+Queue length, wait/service times and adaptive limit are observable;
+aggregate production logs contain no balances or connection strings.
+
+World retains its two-minute periodic save timer but spreads a sweep
+in waves of at most eight across a 30-second window with a small
+channel phase offset. Overlapping periodic ticks coalesce while an
+existing sweep is active; explicit sweeps wait and run without
+staggering. Shutdown skips pacing delays. Disconnect events retain
+their direct save route. Full-character ancillary saves have a
+separate eight-permit cap and fixed account-stripe serialization;
+there is no recursive acquisition of the atomic checkpoint gate.
+An event failure does not stop dispatch of later sweep waves.
+A coalesced timer tick is not a guarantee of persistence for every
+live mutation; failed saves and disconnect behavior remain release
+gates, as do equipment option, mail, and family packet integration.
+
+The initial locked account query now checks the session generation
+and wallet-revision trigger together. The existing locked account-owner
+range and character association validation remain, avoiding the
+duplicate session lookup without weakening the fence. No production
+pool settings, credentials or connection lifetimes are changed:
+contexts still open/dispose per attempt. The private SQL harness keeps
+pooling disabled, so its observed sessions cannot size a live pool.
+Admission is per process, not a cluster-wide capacity guarantee.
+
+All 21 prior advanced cases remain, including the unpaced 4/8/16/32
+worker scenario (now subject to production admission). Two new cases
+exercise the actual adaptive gate and shared stagger math, and
+run 64/128/250 distinct fenced synthetic SQL accounts with 40 objects
+each. Each level performs an initial burst plus three staggered
+rounds using an accelerated 15-second interval: 256/512/1000 commits,
+1768 total if all complete, approximately one minute per level.
+Per-player wallets, wallet revisions, bank balances, item identities,
+quantities and global totals are asserted. The fixture reports
+submit-to-commit p50/p95/p99/max, due-to-commit p95/p99, wall-clock TPS
+(including scheduled idle time), EF command count and commands per
+commit, admission wait, limit changes, pressure events, sampled
+active/queued requests and SQL sessions/locks. Diagnostic collection
+runs only on the disposable instance. These are synthetic checkpoint
+workloads, not 250 connected World clients or a long-duration soak.
+
+No additional database migration is required by 3.0. The three
+previous economic migrations are still required. CI must validate
+all new and retained tests before the draft can be considered for
+merge; evaluate the gate's effects on the intentionally unpaced
+benchmarks and actual multi-channel workloads before tuning.
+Full World, real pool/network, family operations, failure recovery,
+and longer 250-player mixed workload remain release gates.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
