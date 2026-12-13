@@ -1255,6 +1255,87 @@ summary lines as additional workloads. No performance gains are
 claimed until the new CI results are available. Keep draft and
 unmerged.
 
+
+#### Reliability 5.0: real 8 KB host failure and independent CI
+
+Commit `e4051c26b2b11d8be400278d48443645b9be361a` completed 14/15
+workflows in [Windows run 49137606842](https://github.com/KILL009/NosGm/actions/runs/49137606842).
+[Build job 151154913035](https://github.com/KILL009/NosGm/actions/runs/49137606842/job/151154913035)
+compiled the server and SQL harness, but LocalDB failed before its
+ordinary integration workload. Native storage reported logical 512,
+atomic/performance 8192 and effective 4096 bytes. The isolated VHDX
+reported 512/4096, and the randomized profile directory was verified
+on that image. LocalDB nevertheless failed creation/start on four
+attempts. Application events from SQLLocalDB 15.0 reported ID 528
+during each failure. The exact underlying engine error is unknown:
+no private engine error-log content was printed. Cleanup succeeded.
+The four original soaks, VHDX integration/soak and paired comparisons
+were skipped due to the build dependency. No additional economic
+operations or new advanced SQL passes may be counted. Historical
+evidence remains 189,000 operations / 315 minutes / 23 soaks, with
+24 advanced scenarios passing on native and VHDX in the prior commit.
+
+Microsoft documents the general LocalDB startup error and SQL Server's
+512/4096-byte sector support, including LocalDB:
+https://learn.microsoft.com/en-us/sql/relational-databases/express-localdb-error-messages/localdb-error-sql-server-startup-failed
+https://learn.microsoft.com/en-us/troubleshoot/sql/database-engine/database-file-operations/troubleshoot-os-4kb-disk-sector-size
+Event 528 alone does not prove a particular file, permissions problem
+or sector mismatch. Microsoft's global registry workaround is not
+used. Do not infer that compatible geometry at the instance directory
+establishes compatibility of every path the engine accesses.
+
+Reliability 5.0 retains the successful process-private USERPROFILE
+and LOCALAPPDATA strategy and additionally isolates APPDATA, TEMP,
+TMP, HOME, HOMEDRIVE and HOMEPATH on the same verified owned volume.
+These are process-only environment changes, with round-trip checks
+and actual GetTempPath resolution. The LocalDB utility is invoked
+from the private profile working directory while those overrides
+are active. Original values are restored before detaching the VHDX
+and in finally, including originally absent variables. No shared
+profile, Windows known-folder settings, system binaries, registry
+or machine/user environment is modified. The native path remains
+unchanged. This is an experimental mitigation, not a supported
+guarantee that LocalDB obeys every override.
+
+The startup inventory reports actual geometry of process paths,
+original profile paths, known folders, program data, system root
+and LocalDB binary directory. Incompatible known folders are
+diagnostic evidence only, not proof of engine access. On failures
+the harness reports the exact private instance file inventory and
+engine logs, including unexpected token-specific native directory
+if present (never another instance or reparse target). It captures
+command-line parameters of an extant SQL process only if it includes
+the exact private instance token, plus bounded attributed Application
+events and numeric hexadecimal tokens for unattributed LocalDB API
+events. It fails closed on a native-profile instance directory or
+wrong identity; no unknown instance is started, stopped or deleted.
+Successful readiness still requires the exact private system files
+and the production EF-generated fixture schema. An 8 KB-host success
+must be demonstrated by actual CI logs; the previous 4 KB-host
+forced VHDX success remains valid but cannot certify this scenario.
+
+CI now stages the same compiled World DLLs for all applicable events
+after the legacy build and non-SQL runtime checks. Ordinary SQL
+integration/recovery is a separate job on every event on which the
+build runs, including main and other PRs. The controlled VHDX SQL
+integration and controlled VHDX soak also run as independent jobs.
+The four original matrix soaks and two counterbalanced comparison
+jobs still depend on successful compilation, not on SQL integration
+success. No continue-on-error, conditional bypass of ordinary SQL,
+or test suppression is introduced. The overall Windows workflow
+must still fail if any enabled mandatory SQL job fails. A paired
+comparison requires a genuinely compatible native arm; an 8 KB
+runner cannot produce a valid native/VHDX pair, and is reported
+as a failure rather than substituted or mislabeled. Other SQL
+jobs remain independently runnable. Branch protection settings
+were not changed; administrators should retain the existing Windows
+workflow gate and verify any job-name-specific required checks.
+
+All 24 SQL scenarios, Antidupe, full SQL durability, Optimization
+5.0 commit/log/growth instrumentation and scheduled workloads are
+retained. No production DAO or concurrency modifications.
+New results remain pending on the exact new commit. Do not merge.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test
