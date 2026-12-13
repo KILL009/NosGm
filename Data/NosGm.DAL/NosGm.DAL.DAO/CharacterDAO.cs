@@ -479,6 +479,8 @@ namespace NosGm.DAL.DAO
         private static readonly AdaptiveCheckpointGate CheckpointGate =
             new AdaptiveCheckpointGate(2, 4, 8, 100);
 
+        private static long checkpointObservations;
+
         public static AdaptiveCheckpointGate.Snapshot ReadCheckpointPressure()
         {
             return CheckpointGate.Read();
@@ -492,13 +494,25 @@ namespace NosGm.DAL.DAO
                 return SaveResult.Error;
             // Acquire before opening any SQL connection. No caller gets
             // success on admission alone, and no save is silently dropped.
+            SaveResult result;
             using (var lease = await CheckpointGate.EnterAsync().ConfigureAwait(false))
             {
-                var result = await SaveEconomyCoreAsync(character, items, expectedDeletions, lease)
+                result = await SaveEconomyCoreAsync(character, items, expectedDeletions, lease)
                     .ConfigureAwait(false);
                 lease.Complete(result == SaveResult.Updated);
-                return result;
             }
+            // Aggregate process-local pressure metrics only. Never log
+            // connection strings, DTO contents, balances or item identities.
+            if (System.Threading.Interlocked.Increment(ref checkpointObservations) % 128 == 0)
+            {
+                var pressure = CheckpointGate.Read();
+                Logger.Info("[EconomyCheckpointPressure] limit=" + pressure.Limit +
+                    " active=" + pressure.Active + " waiting=" + pressure.Waiting +
+                    " completed=" + pressure.Completed + " failed=" + pressure.Failed +
+                    " pressure_events=" + pressure.PressureEvents +
+                    " ewma_service_ms=" + pressure.ServiceEwmaMs.ToString("F2",System.Globalization.CultureInfo.InvariantCulture));
+            }
+            return result;
         }
 
         private async Task<SaveResult> SaveEconomyCoreAsync(CharacterDTO character,
