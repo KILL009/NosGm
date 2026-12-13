@@ -2353,15 +2353,67 @@ namespace NosGm.GameObject.Networking
             }
         }
 
-        public async Task SaveAll()
-        {
-            await Task.WhenAll(Sessions.Select(async sess =>
-            {
-                await sess.Character.Event.EmitEventAsync(new CharacterSaveEvent());
-            }));
-            DAOFactory.BazaarItemDAO.RemoveOutDated();
+        // Single producer for all full-world save sweeps. Explicit saves
+        // (shutdown, Miniland, admin) wait for the current sweep, then run
+        // without staggering. Only periodic timer ticks may coalesce.
+        private readonly SemaphoreSlim saveSweep = new SemaphoreSlim(1, 1);
 
-            //LOGGER($"[SAVE] SaveAll finished succesfully. Saved {Sessions.Count()} Sessions");
+        public Task SaveAll()
+        {
+            return SaveAll(false);
+        }
+
+        public async Task SaveAll(bool periodic)
+        {
+            if (periodic)
+            {
+                if (InShutdown || !await saveSweep.WaitAsync(0).ConfigureAwait(false))
+                {
+                    Logger.Info("[SAVE] Periodic sweep coalesced; existing sweep or shutdown owns persistence.");
+                    return;
+                }
+            }
+            else await saveSweep.WaitAsync().ConfigureAwait(false);
+
+            try
+            {
+                var targets = Sessions.Where(s => s?.Character != null)
+                    .Select(s => new { Session=s, Character=s.Character })
+                    .OrderBy(s => s.Character.CharacterId).ToList();
+                // Spread the existing two-minute periodic sweep across 30s,
+                // in bounded waves of 8; no hundreds of queued save events.
+                // Direct disconnect/explicit saves are never delayed here.
+                var clock = Stopwatch.StartNew();
+                int channelPhase = Math.Abs(ChannelId % 8) * 250;
+                for (int offset=0; offset<targets.Count; offset+=8)
+                {
+                    if (periodic && !InShutdown)
+                    {
+                        long due = channelPhase + 30000L * offset / targets.Count;
+                        int delay = (int)Math.Max(0, due-clock.ElapsedMilliseconds);
+                        // Check shutdown during the wait so a final sweep does
+                        // not have to wait out a full stagger interval.
+                        while (delay>0 && !InShutdown)
+                        {
+                            int slice=Math.Min(delay,250);
+                            await Task.Delay(slice).ConfigureAwait(false);
+                            delay=(int)Math.Max(0,due-clock.ElapsedMilliseconds);
+                        }
+                    }
+                    await Task.WhenAll(targets.Skip(offset).Take(8).Select(async target =>
+                    {
+                        // A replaced/disconnected character has its own
+                        // explicit disconnect save. Never save the new
+                        // character through an old captured session target.
+                        if (ReferenceEquals(target.Session.Character,target.Character))
+                            await target.Character.Event.EmitEventAsync(new CharacterSaveEvent()).ConfigureAwait(false);
+                    })).ConfigureAwait(false);
+                }
+                DAOFactory.BazaarItemDAO.RemoveOutDated();
+                Logger.Info("[SAVE] Sweep completed targets="+targets.Count+" periodic="+periodic+
+                    " elapsed_ms="+clock.ElapsedMilliseconds);
+            }
+            finally { saveSweep.Release(); }
         }
 
         public async Task ShutdownTaskAsync(int Time = 5)
