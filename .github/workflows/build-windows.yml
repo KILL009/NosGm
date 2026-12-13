@@ -570,6 +570,30 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  sql-developer-infrastructure:
+    name: SQL Server Developer / isolated Linux infrastructure
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.number == 292)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+      - name: Validate infrastructure script syntax
+        shell: bash
+        run: bash -n scripts/verify-sql-developer-infrastructure.sh
+      - name: Evaluate isolated SQL Server Developer and crash recovery
+        shell: bash
+        timeout-minutes: 15
+        run: bash scripts/verify-sql-developer-infrastructure.sh
+      - name: Upload independent SQL Developer diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sql-developer-infrastructure-diagnostics
+          path: artifacts/sql-developer/
+          if-no-files-found: warn
+          retention-days: 14
+
   modern-bridges:
     name: Compile modern .NET 10 bridge targets
     runs-on: windows-2022
