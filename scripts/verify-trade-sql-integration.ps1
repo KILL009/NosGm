@@ -467,6 +467,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20260720_BazaarListingOperation.sql") -Destination (Join-Path $work "BazaarListingOperation.sql")
     Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20261212_EconomicConcurrency.sql") -Destination (Join-Path $work "EconomicConcurrency.sql")
     Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20261212_WalletRevision.sql") -Destination (Join-Path $work "WalletRevision.sql")
+    Copy-Item -LiteralPath (Join-Path $root "Database/Migrations/20261212_EconomyLockIndexes.sql") -Destination (Join-Path $work "EconomyLockIndexes.sql")
     $bindingRedirects = Get-IsolatedBindingRedirects $work
     $config = @"
 <?xml version="1.0" encoding="utf-8"?>
@@ -507,7 +508,7 @@ $bindingRedirects
     if (-not (Test-Path -LiteralPath $csc -PathType Leaf)) { throw "Framework C# compiler missing." }
     $references = @("EntityFramework.dll","NosGm.DAL.EF.dll","NosGm.DAL.DAO.dll",
         "NosGm.Data.dll","NosGm.Domain.dll","NosGm.Mapper.dll","NosGm.DAL.Interface.dll",
-        "NosGm.DAL.dll","Newtonsoft.Json.dll")
+        "NosGm.DAL.dll","Newtonsoft.Json.dll","NosGm.Core.dll","log4net.dll")
     $compilerArgs = @("/nologo","/target:exe","/platform:x64","/out:$exe",
         "/reference:System.Data.dll","/reference:System.Configuration.dll","/reference:System.Core.dll",
         "/reference:System.ComponentModel.DataAnnotations.dll")
