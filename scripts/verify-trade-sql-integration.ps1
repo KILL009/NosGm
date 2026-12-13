@@ -30,6 +30,7 @@ $privateStorageTarget = $null
 $privateStorageCreated = $false
 $privateDiskCreated = $false
 $privateJunctionAttempted = $false
+$privateSqlDirectory = $null
 $local = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
 if ($null -ne $local) {
     $localdb = $local.Source
@@ -101,6 +102,60 @@ function Assert-CompatibleStorage([string]$Path) {
         throw "SQL storage sector preflight failed for $Path. SQL Server requires 512/4096-byte sectors."
     }
 }
+# LocalDB runs as the current user. Apply explicit access only to the new
+# private backing directory and its own database files, never shared ACLs.
+function Set-PrivateSqlFileAccess([bool]$RepairFiles) {
+    if (-not $privateStorageCreated -or [string]::IsNullOrEmpty($privateStorageTarget) -or
+        $instance -cne "NosGMTestKit_$token" -or $token -cnotmatch '^[0-9a-f]{32}$' -or
+        (Split-Path -Leaf $privateStorageTarget) -cne $instance -or
+        $env:GITHUB_ACTIONS -ne "true" -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") {
+        throw "Refusing non-private SQL file access changes."
+    }
+    $target = Get-Item -LiteralPath $privateStorageTarget -Force
+    if (-not $target.PSIsContainer -or ($target.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Private backing directory is not an ordinary directory."
+    }
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    try { $sid = $identity.User; $account = $identity.Name } finally { $identity.Dispose() }
+    $acl = Get-Acl -LiteralPath $target.FullName
+    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+        $sid, [System.Security.AccessControl.FileSystemRights]::FullControl,
+        ([System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit),
+        [System.Security.AccessControl.PropagationFlags]::None,
+        [System.Security.AccessControl.AccessControlType]::Allow)
+    $acl.SetAccessRule($rule)
+    Set-Acl -LiteralPath $target.FullName -AclObject $acl
+    Write-Host "[Private SQL access] LocalDB owner=$account SID=$sid; private directory ACL set."
+    Add-Content -LiteralPath $diagnostics -Value ("Private directory ACL: " + (Get-Acl -LiteralPath $target.FullName).Sddl)
+    # A write/read/delete probe checks effective access, not just ACL syntax.
+    $probePath = Join-Path $target.FullName ("access-probe-" + $token + ".tmp")
+    $probe = [IO.File]::Open($probePath,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    try {
+        $probe.WriteByte(123); $probe.Position = 0
+        if ($probe.ReadByte() -ne 123) { throw "Private storage access probe failed." }
+    } finally { $probe.Dispose(); [IO.File]::Delete($probePath) }
+    if ($RepairFiles) {
+        # Only invoked after the exact private instance is stopped, before
+        # any economic database exists. Do not repair arbitrary children.
+        foreach ($file in @(Get-ChildItem -LiteralPath $target.FullName -File -Force |
+                Where-Object { $_.Name -match '^(master|mastlog|model|modellog|msdbdata|msdblog|tempdb|templog)\.(mdf|ldf)$' })) {
+            if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Unexpected reparse point on a private SQL system file."
+            }
+            Add-Content -LiteralPath $diagnostics -Value ("Private system file before repair: " + $file.Name + " attributes=" + $file.Attributes + " ACL=" + (Get-Acl -LiteralPath $file.FullName).Sddl)
+            $fileAcl = Get-Acl -LiteralPath $file.FullName
+            $fileRule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+                $sid,[System.Security.AccessControl.FileSystemRights]::FullControl,
+                [System.Security.AccessControl.AccessControlType]::Allow)
+            $fileAcl.SetAccessRule($fileRule)
+            Set-Acl -LiteralPath $file.FullName -AclObject $fileAcl
+            if ($file.IsReadOnly) { $file.IsReadOnly = $false }
+            $handle = [IO.File]::Open($file.FullName,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::ReadWrite)
+            $handle.Dispose()
+            Write-Host "[Private SQL access] Verified read/write access to $($file.Name)"
+        }
+    }
+}
 function Initialize-PrivateStorage {
     if ($instance -cne "NosGMTestKit_$token" -or $token -cnotmatch '^[0-9a-f]{32}$' -or
         $env:GITHUB_ACTIONS -ne "true" -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") {
@@ -124,15 +179,16 @@ function Initialize-PrivateStorage {
         return
     }
 
-    # Prefer the existing runner temp volume if it has compatible sectors.
-    # Otherwise create a new, private virtual disk. Never change a physical
-    # disk, registry key, existing LocalDB directory, or default instance.
+    # Native storage is incompatible. Prefer a dedicated private virtual disk
+    # rather than the shared runner temp volume: the latter had OS error 5
+    # opening master.mdf and mastlog.ldf despite compatible sector geometry.
+    # Never change a physical disk, registry key or default instance.
     if (Test-Path -LiteralPath $privateStorageRoot) { throw "Private storage path already exists." }
     New-Item -ItemType Directory -Path $privateStorageRoot | Out-Null
     $script:privateStorageCreated = $true
-    if (Get-StorageCompatibility $privateStorageRoot) {
-        $script:privateStorageTarget = Join-Path $privateStorageRoot $instance
-    } else {
+    $tempCompatible = Get-StorageCompatibility $privateStorageRoot
+    Write-Host "[Storage] Runner temp compatibility=$tempCompatible; using private disk for redirected instance."
+    & {
         $newVhd = Get-Command New-VHD -ErrorAction SilentlyContinue
         $imageCreated = $false
         if ($null -ne $newVhd) {
@@ -190,6 +246,7 @@ function Initialize-PrivateStorage {
     }
     New-Item -ItemType Directory -Path $privateStorageTarget | Out-Null
     Assert-CompatibleStorage $privateStorageTarget
+    Set-PrivateSqlFileAccess $false
     $script:privateJunctionAttempted = $true
     New-Item -ItemType Junction -Path $instancePath -Target $privateStorageTarget | Out-Null
     # Verify the actual redirected directory, not just the backing volume.
@@ -369,17 +426,34 @@ function Test-SqlReady {
             try { while ($reader.Read()) { $paths += $reader.GetString(0) } }
             finally { $reader.Dispose() }
             if ($paths.Count -lt 8) { throw "Unexpected system database file count." }
+            $allowedDirectories = @($instancePath)
+            if ($privateJunctionAttempted) { $allowedDirectories += $privateStorageTarget }
+            $allowedDirectories = @($allowedDirectories | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd([char]92) })
             foreach ($file in $paths) {
-                $directory = Split-Path -Parent $file
+                $directory = [IO.Path]::GetFullPath((Split-Path -Parent $file)).TrimEnd([char]92)
+                if ($allowedDirectories -notcontains $directory) { throw "SQL system file escaped the private instance directory." }
                 Assert-CompatibleStorage $directory
             }
+            $command.CommandText = "SELECT physical_name FROM sys.master_files WHERE database_id=1 AND file_id=1"
+            $masterFile = [string]$command.ExecuteScalar()
+            $masterDirectory = [IO.Path]::GetFullPath((Split-Path -Parent $masterFile)).TrimEnd([char]92)
+            if ($allowedDirectories -notcontains $masterDirectory) { throw "Unexpected master database directory." }
+            Assert-CompatibleStorage $masterDirectory
+            $script:privateSqlDirectory = $masterDirectory
             $command.CommandText = "SELECT CONVERT(nvarchar(4000),SERVERPROPERTY('InstanceDefaultDataPath')), CONVERT(nvarchar(4000),SERVERPROPERTY('InstanceDefaultLogPath'))"
             $reader = $command.ExecuteReader()
             try {
                 if (-not $reader.Read()) { throw "SQL default data and log paths unavailable." }
                 for ($i = 0; $i -lt 2; $i++) {
                     if ($reader.IsDBNull($i)) { throw "SQL default database path unavailable." }
-                    Assert-CompatibleStorage ($reader.GetString($i))
+                    $defaultPath = $reader.GetString($i)
+                    if ($privateJunctionAttempted) {
+                        # LocalDB may retain its native user-profile default
+                        # on an 8 KB volume. The harness creates every database
+                        # with explicit files beside verified private master.
+                        $compatible = Get-StorageCompatibility $defaultPath
+                        Write-Host "[Storage] SQL default path compatible=$compatible; not used for fixture creation."
+                    } else { Assert-CompatibleStorage $defaultPath }
                 }
             } finally { $reader.Dispose() }
             Write-Host "[PASS] Private SQL system files and default data/log storage validated"
@@ -422,8 +496,10 @@ function Start-PrivateInstance([bool]$AllowCreate) {
             # exact private instance. No destructive recreation, no default
             # instance, and never restart or repeat a failed economic probe.
             if ($AllowCreate -and -not $databaseMayExist -and (Test-PrivateInstance)) {
-                try { Invoke-LocalDb @("stop",$instance) | Out-Null }
+                $stopped = $false
+                try { Invoke-LocalDb @("stop",$instance) | Out-Null; $stopped = $true }
                 catch { Write-Warning "Private startup stop failed: $($_.Exception.Message)" }
+                if ($stopped -and $privateJunctionAttempted) { Set-PrivateSqlFileAccess $true }
             }
             Start-Sleep -Seconds ([int](3 * [Math]::Pow(2,$attempt-1)))
         }
@@ -451,8 +527,15 @@ function Remove-RegisteredPrivateInstance {
     }
 }
 function Invoke-Probe([string]$Mode) {
-    & $exe $Mode $token
-    if ($LASTEXITCODE -ne 0) { throw "SQL integration mode $Mode failed ($LASTEXITCODE)." }
+    if ([string]::IsNullOrEmpty($privateSqlDirectory)) { throw "Private SQL file placement not verified." }
+    $previous = [Environment]::GetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_DIRECTORY","Process")
+    try {
+        [Environment]::SetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_DIRECTORY",$privateSqlDirectory,"Process")
+        & $exe $Mode $token
+        if ($LASTEXITCODE -ne 0) { throw "SQL integration mode $Mode failed ($LASTEXITCODE)." }
+    } finally {
+        [Environment]::SetEnvironmentVariable("NOSGM_TESTKIT_PRIVATE_SQL_DIRECTORY",$previous,"Process")
+    }
 }
 
 # Inspect assembly manifests without executing assemblies or importing World settings.
