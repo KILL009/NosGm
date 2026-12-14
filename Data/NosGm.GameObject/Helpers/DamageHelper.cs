@@ -15,6 +15,20 @@ namespace NosGm.GameObject.Helpers
 
         private static DamageHelper _instance;
 
+        private static readonly bool TraceBlazeHound = string.Equals(
+            Environment.GetEnvironmentVariable("NOSGM_SP_TRACE"), "1", StringComparison.Ordinal);
+        private static long _nextBlazeHoundTrace;
+
+        private static void TraceZeroBlazeHound(BattleEntity attacker, string reason)
+        {
+            if (!TraceBlazeHound || attacker?.MapMonster?.MonsterVNum != 1045) return;
+            long now = DateTime.UtcNow.Ticks;
+            long previous = System.Threading.Interlocked.Read(ref _nextBlazeHoundTrace);
+            if (now < previous || System.Threading.Interlocked.CompareExchange(
+                ref _nextBlazeHoundTrace, now + TimeSpan.TicksPerSecond * 5, previous) != previous) return;
+            NosGm.Core.Logger.Info($"[SP_ZERO_DAMAGE] Monster=1045 Reason={reason} HitMode=1");
+        }
+
         #endregion
 
         #region Properties
@@ -215,6 +229,7 @@ namespace NosGm.GameObject.Helpers
             if (defender?.Character != null && defender.Character.LastPVPRevive > DateTime.Now.AddSeconds(-10)
                 || attacker?.Character != null && attacker.Character.LastPVPRevive > DateTime.Now.AddSeconds(-10))
             {
+                TraceZeroBlazeHound(attacker, "RecentPvpRevive");
                 hitMode = 1;
                 return 0;
             }
@@ -226,6 +241,7 @@ namespace NosGm.GameObject.Helpers
             if (defender?.Character != null && defender.Character.HasGodMode
                 || defender?.Mate?.Owner != null && defender.Mate.Owner.HasGodMode)
             {
+                TraceZeroBlazeHound(attacker, "GodMode");
                 hitMode = 1;
                 return 0;
             }
