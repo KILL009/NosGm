@@ -3,6 +3,7 @@ using NosGm.Core;
 using NosGm.Domain;
 using NosGm.GameObject;
 using NosGm.GameObject.Battle;
+using NosGm.GameObject.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Linq;
