@@ -132,21 +132,16 @@ namespace Game.Configuration.BCards
     // Independent state: SP12 synchronization remains untouched.
     public static class SharpnessRuntime
     {
-        private sealed class State
-        {
-            public int Points;
-        }
-
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<NosGm.GameObject.Character, State>
-            States = new System.Runtime.CompilerServices.ConditionalWeakTable<NosGm.GameObject.Character, State>();
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<NosGm.GameObject.Character, SharpnessCounter>
+            States = new System.Runtime.CompilerServices.ConditionalWeakTable<NosGm.GameObject.Character, SharpnessCounter>();
 
         private static readonly bool Trace = string.Equals(
             Environment.GetEnvironmentVariable("NOSGM_SP_TRACE"), "1", StringComparison.Ordinal);
 
         public static void Reset(NosGm.GameObject.Character character)
         {
-            if (character != null && States.TryGetValue(character, out State state))
-                lock (state) state.Points = 0;
+            if (character != null && States.TryGetValue(character, out SharpnessCounter state))
+                state.Reset();
         }
 
         // Invoked once at accepted cast sites, not once per AoE target.
@@ -158,32 +153,24 @@ namespace Game.Configuration.BCards
 
             int gain = DragonKnightRules.SharpnessGain(skill.SkillVNum, skill.BCards);
             if (gain == 0) return;
-            State state = States.GetValue(character, _ => new State());
+            SharpnessCounter state = States.GetValue(character, _ => new SharpnessCounter());
             lock (state)
             {
                 if (!character.UseSp || character.Morph != PinpointCriticalRules.DragonKnightMorph ||
                     character.IsDisposed || character.Hp <= 0) return;
                 var entity = character.BattleEntity;
                 if (entity == null || entity.MapInstance == null) return;
-                int before = state.Points;
-                state.Points = DragonKnightRules.Accumulate(before, gain);
-                bool activated = false;
-                if (state.Points >= DragonKnightRules.ActivationThreshold &&
-                    !entity.HasBuff(PinpointCriticalRules.SharpLance))
+                bool activated = state.Record(gain, () =>
                 {
+                    if (entity.HasBuff(PinpointCriticalRules.SharpLance)) return false;
                     var buff = new NosGm.GameObject.Buff(PinpointCriticalRules.SharpLance, character.Level);
-                    if (buff.Card?.BCards != null && buff.Card.BCards.Any(DragonKnightRules.IsSharpnessCostRow))
-                    {
-                        entity.AddBuff(buff, entity);
-                        if (entity.HasBuff(PinpointCriticalRules.SharpLance))
-                        {
-                            state.Points = DragonKnightRules.ConsumeSharpLance(state.Points);
-                            activated = true;
-                        }
-                    }
-                }
+                    if (buff.Card?.BCards == null || !buff.Card.BCards.Any(DragonKnightRules.IsSharpnessCostRow))
+                        return false;
+                    entity.AddBuff(buff, entity);
+                    return entity.HasBuff(PinpointCriticalRules.SharpLance);
+                }, out int before, out int after);
                 if (Trace || activated)
-                    Logger.Info($"[SP_SHARPNESS] Skill={skill.SkillVNum} Before={before} Gain={gain} After={state.Points} SharpLanceActivated={activated}");
+                    Logger.Info($"[SP_SHARPNESS] Skill={skill.SkillVNum} Before={before} Gain={gain} After={after} SharpLanceActivated={activated}");
             }
         }
     }
