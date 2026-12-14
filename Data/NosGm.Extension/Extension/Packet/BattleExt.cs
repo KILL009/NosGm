@@ -1,3 +1,4 @@
+using Game.Configuration.BCards;
 using NosGm.Configuration;
 using NosGm.Core;
 using NosGm.Data;
@@ -1712,6 +1713,8 @@ namespace NosGm.Extension.Extension.Packet
                                 return;
                             }
 
+                            SharpnessRuntime.RecordCast(Session.Character, ski.Skill);
+
                             if (Session.Character.UseSp && ski.Skill.CastEffect != -1)
                             {
                                 Session.SendPackets(Session.Character.GenerateQuicklist());
@@ -2270,6 +2273,7 @@ namespace NosGm.Extension.Extension.Packet
                                         }
 
                                         ski.LastUse = DateTime.Now;
+                                        SharpnessRuntime.RecordCast(Session.Character, ski.Skill);
 
                                         // We will check if there's a cooldown reduction in queue
                                         if (cooldownReduction != 0)
@@ -2569,6 +2573,7 @@ namespace NosGm.Extension.Extension.Packet
                                         #endregion
 
                                         ski.LastUse = DateTime.Now;
+                                        SharpnessRuntime.RecordCast(Session.Character, ski.Skill);
 
                                         // We will check if there's a cooldown reduction in queue
                                         if (cooldownReduction != 0)
@@ -2753,6 +2758,7 @@ namespace NosGm.Extension.Extension.Packet
                                         }
 
                                         ski.LastUse = DateTime.Now;
+                                        SharpnessRuntime.RecordCast(Session.Character, ski.Skill);
 
                                         // We will check if there's a cooldown reduction in queue
                                         if (cooldownReduction != 0)
