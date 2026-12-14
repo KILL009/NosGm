@@ -1480,6 +1480,22 @@ namespace NosGm.GameObject.Helpers
                 if (attacker.EntityType == EntityType.Monster || attacker.EntityType == EntityType.Npc)
                     totalDamage += CombatRules.MonsterDamageBonus((byte)attacker.Level);
 
+                // Pinpoint's base damage increase applies only to the audited
+                // direct skills and targets carrying a pierced-armour effect.
+                // The additional multiplier for fully pierced armour is still
+                // unverified; do not infer or stack an extra modifier.
+                if (skill != null && ReferenceEquals(realAttacker, attacker) &&
+                    attacker.Character?.UseSp == true &&
+                    attacker.Character.Morph == PinpointCriticalRules.DragonKnightMorph &&
+                    (skill.SkillVNum == 1722 || skill.SkillVNum == 1724 ||
+                     skill.SkillVNum == 1727 || skill.SkillVNum == 1731))
+                {
+                    int pinpointPercent = DragonKnightRules.PinpointPercent(skill.SkillVNum, skill.BCards);
+                    totalDamage = DragonKnightRules.ApplyPinpoint(totalDamage, pinpointPercent,
+                        defender.HasBuff(DragonKnightRules.PiercedArmour) ||
+                        defender.HasBuff(DragonKnightRules.FullyPiercedArmour));
+                }
+
                 if (realAttacker != attacker) totalDamage /= 2;
             }
 
