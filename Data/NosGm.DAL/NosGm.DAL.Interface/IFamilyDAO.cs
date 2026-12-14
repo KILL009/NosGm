@@ -10,6 +10,8 @@ namespace NosGm.DAL.Interface
 
         DeleteResult Delete(long familyId);
 
+        DeleteResult DismissEmptyWarehouse(long familyId, long actorId, long sessionEpoch);
+
         SaveResult InsertOrUpdate(ref FamilyDTO family);
 
         IEnumerable<FamilyDTO> LoadAll();

@@ -58,6 +58,10 @@ namespace NosGm.DAL.DAO
                             return BazaarListingResult.AlreadyCommitted;
                         }
 
+                        if (!CharacterDAO.IsEconomySessionCurrent(context, request.SellerCharacterId, request.SellerSessionEpoch) ||
+                            (request.SellerSessionEpoch > 0 && !ItemInstanceMapper.HasBaseline(request.SourceBefore)))
+                            return BazaarListingResult.StateChanged;
+
                         Character seller = context.Character
                             .FirstOrDefault(character => character.CharacterId == request.SellerCharacterId);
                         EfItemInstance source = context.ItemInstance
@@ -66,8 +70,12 @@ namespace NosGm.DAL.DAO
                             .FirstOrDefault(item => item.VNum == request.SourceBefore.ItemVNum);
 
                         if (seller == null || source == null || itemDefinition == null ||
+                            (request.SellerSessionEpoch > 0 && !request.SellerWalletRevisionBefore.HasValue) ||
+                            (request.SellerWalletRevisionBefore.HasValue && request.SellerWalletRevisionBefore != seller.EconomyWalletRevision) ||
                             seller.AccountId != request.SellerAccountId ||
                             seller.Gold != request.GoldBefore ||
+                            (ItemInstanceMapper.HasBaseline(request.SourceBefore) &&
+                             request.SourceBefore.PersistedVersion != ItemInstanceMapper.CaptureVersion(source)) ||
                             !SameState(source, request.SourceBefore, request.SellerCharacterId))
                         {
                             transaction.Rollback();
@@ -175,6 +183,8 @@ namespace NosGm.DAL.DAO
 
                         request.Listing.BazaarItemId = listingEntity.BazaarItemId;
                         InsertOperation(context, request, fullTransfer);
+                        context.Entry(seller).Reload();
+                        request.SellerWalletRevisionAfter = seller.EconomyWalletRevision;
                         transaction.Commit();
                         return BazaarListingResult.Success;
                     }

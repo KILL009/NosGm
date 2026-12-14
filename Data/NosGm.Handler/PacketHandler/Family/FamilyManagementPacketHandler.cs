@@ -80,17 +80,18 @@ namespace NosGm.Handler.PacketHandler.Family
                         return;
                     }
 
-                    famChar.Authority = FamilyAuthority.Head;
-                    DAOFactory.FamilyCharacterDAO.InsertOrUpdate(ref famChar);
-
-                    Session.Character.Family.Warehouse.ForEach(s =>
+                    if (!DAOFactory.FamilyCharacterDAO.TransferHeadAndWarehouse(
+                        Session.Character.Family.FamilyId, Session.Character.CharacterId,
+                        Session.Character.EconomySessionEpoch, targetId))
                     {
-                        s.CharacterId = famChar.CharacterId;
-                        DAOFactory.ItemInstanceDAO.InsertOrUpdate(s);
-                    });
+                        MessageExtension.SendGrey(Session, "[Server] Family state changed. Try again.");
+                        return;
+                    }
+                    // Only publish the new authority after SQL commits every
+                    // warehouse row and both membership roles.
+                    famChar.Authority = FamilyAuthority.Head;
                     Session.Character.FamilyCharacter.Authority = FamilyAuthority.Familydeputy;
-                    FamilyCharacterDTO chara2 = Session.Character.FamilyCharacter;
-                    DAOFactory.FamilyCharacterDAO.InsertOrUpdate(ref chara2);
+                    ServerManager.Instance.FamilyRefresh(Session.Character.Family.FamilyId);
                     MessageExtension.SendGrey(Session, "[Server] Executed successfully");
                     break;
 

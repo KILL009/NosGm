@@ -44,17 +44,13 @@ namespace NosGm.Handler.PacketHandler.Family
                 return;
             }
 
-            fam.FamilyCharacters.ForEach(s =>
+            if (DAOFactory.FamilyDAO.DismissEmptyWarehouse(fam.FamilyId,
+                Session.Character.CharacterId, Session.Character.EconomySessionEpoch) !=
+                global::NosGm.Data.Enums.DeleteResult.Deleted)
             {
-                var chara = DAOFactory.CharacterDAO.LoadById(s.Character.CharacterId);
-
-                chara.LastFamilyLeave = DateTime.Now.Ticks;
-                DAOFactory.CharacterDAO.InsertOrUpdate(chara);
-
-                DAOFactory.FamilyCharacterDAO.Delete(s.Character.CharacterId);
-            });
-            fam.FamilyLogs.ForEach(s => DAOFactory.FamilyLogDAO.Delete(s.FamilyLogId));
-            DAOFactory.FamilyDAO.Delete(fam.FamilyId);
+                Session.SendPacket("info Family state changed or warehouse is not empty.");
+                return;
+            }
             ServerManager.Instance.FamilyRefresh(fam.FamilyId);
 
             Logger.LogUserEvent("GUILDDISMISS", Session.GenerateIdentity(), $"[FamilyDismiss][{fam.FamilyId}]");

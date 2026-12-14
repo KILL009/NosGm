@@ -20,7 +20,12 @@ namespace Plugins.BasicImplementations.Event.Characters
         // Character persistence fans out into many DAO calls. Keep disconnect storms
         // below the default SqlClient pool limit instead of allowing hundreds of
         // async-void saves to compete for connections at once.
-        private static readonly SemaphoreSlim SaveConcurrency = new SemaphoreSlim(16, 16);
+        private static readonly SemaphoreSlim SaveConcurrency = new SemaphoreSlim(8, 8);
+        // Bound ancillary DAO fan-out and serialize overlapping full saves
+        // of the same account. A fixed stripe array never grows with logins.
+        // Acquire the stripe before the global permit; no SQL lock is held.
+        private static readonly SemaphoreSlim[] AccountSaveStripes =
+            Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
         protected override void Handle(CharacterSaveEvent e, CancellationToken cancellation)
         {
@@ -45,15 +50,18 @@ namespace Plugins.BasicImplementations.Event.Characters
                 return;
             }
 
-            await SaveConcurrency.WaitAsync(cancellation).ConfigureAwait(false);
+            var stripe = AccountSaveStripes[(int)((ulong)character.AccountId % (ulong)AccountSaveStripes.Length)];
+            await stripe.WaitAsync(cancellation).ConfigureAwait(false);
             try
             {
-                await HandleSaveAsync(character).ConfigureAwait(false);
+                await SaveConcurrency.WaitAsync(cancellation).ConfigureAwait(false);
+                try
+                {
+                    await HandleSaveAsync(character).ConfigureAwait(false);
+                }
+                finally { SaveConcurrency.Release(); }
             }
-            finally
-            {
-                SaveConcurrency.Release();
-            }
+            finally { stripe.Release(); }
         }
 
         private static async Task HandleSaveAsync(Character character)
@@ -62,24 +70,31 @@ namespace Plugins.BasicImplementations.Event.Characters
             {
                 #region Character Save
 
-                CharacterDTO characterDTO = character.DeepCopy();
-
-                await DAOFactory.CharacterDAO.InsertOrUpdateAsync(characterDTO).ConfigureAwait(false);
+                if (character.Inventory != null)
+                {
+                    if (!character.TrySaveEconomicCheckpoint())
+                    {
+                        Logger.Warn("Atomic economic checkpoint rejected for " + character.CharacterId);
+                        return;
+                    }
+                }
+                else
+                {
+                    var characterDTO = character.DeepCopy();
+                    var result = await DAOFactory.CharacterDAO.InsertOrUpdateAsync(characterDTO).ConfigureAwait(false);
+                    if (result != global::NosGm.Data.Enums.SaveResult.Updated &&
+                        result != global::NosGm.Data.Enums.SaveResult.Inserted) return;
+                    character.MarkWalletPersisted(characterDTO.Gold, characterDTO.GoldBank);
+                    character.PersistedWalletRevision = characterDTO.PersistedWalletRevision;
+                }
 
                 #endregion
 
                 #region Inventory Save
                 if (character.Inventory != null)
                 {
-                    // load and concat inventory with equipment
+                    // The wallet and inventory rows have already committed together.
                     List<ItemInstance> inventories = character.Inventory.GetAllItems();
-                    IEnumerable<Guid> currentlySavedInventoryIds = DAOFactory.ItemInstanceDAO.LoadSlotAndTypeByCharacterId(character.CharacterId);
-                    IEnumerable<CharacterDTO> characters = DAOFactory.CharacterDAO.LoadAllByAccount(character.Session.Account.AccountId);
-                    foreach (CharacterDTO characteraccount in characters.Where(s => s.CharacterId != character.CharacterId))
-                    {
-                        currentlySavedInventoryIds = currentlySavedInventoryIds.Concat(DAOFactory.ItemInstanceDAO.LoadByCharacterId(characteraccount.CharacterId).Where(s => s.Type == InventoryType.Warehouse).Select(i => i.Id).ToList());
-                    }
-
                     IEnumerable<MinilandObjectDTO> currentlySavedMinilandObjectEntries = DAOFactory.MinilandObjectDAO.LoadByCharacterId(character.CharacterId).ToList();
                     foreach (MinilandObjectDTO mobjToDelete in currentlySavedMinilandObjectEntries.Except(
                         character.MinilandObjects))
@@ -94,12 +109,7 @@ namespace Plugins.BasicImplementations.Event.Characters
                         }
                     }
 
-                    DAOFactory.ItemInstanceDAO.DeleteGuidList(currentlySavedInventoryIds.Except(inventories.Select(i => i.Id)));
-
-                    // create or update all which are new or do still exist
                     List<ItemInstance> saveInventory = inventories.Where(s => s.Type != InventoryType.Bazaar && s.Type != InventoryType.FamilyWareHouse).ToList();
-
-                    await DAOFactory.ItemInstanceDAO.InsertOrUpdateFromListAsync(saveInventory).ConfigureAwait(false);
 
                     foreach (ItemInstance itemInstance in saveInventory)
                     {

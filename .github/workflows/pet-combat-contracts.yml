@@ -13,6 +13,8 @@ on:
       - Data/NosGm.GameObject/Helpers/StaticPacketHelper.cs
       - Data/NosGm.Handler/PacketHandler/Mate/**
       - scripts/verify-pet-combat-contracts.ps1
+      - scripts/verify-legacy-restore-assets.ps1
+      - Data/NosGm.PathFinder.Benchmark/PathFinderBenchmark.csproj
   push:
     branches:
       - main
@@ -25,6 +27,8 @@ on:
       - Data/NosGm.GameObject/Helpers/StaticPacketHelper.cs
       - Data/NosGm.Handler/PacketHandler/Mate/**
       - scripts/verify-pet-combat-contracts.ps1
+      - scripts/verify-legacy-restore-assets.ps1
+      - Data/NosGm.PathFinder.Benchmark/PathFinderBenchmark.csproj
 
 permissions:
   contents: read
@@ -43,128 +47,223 @@ jobs:
   compile:
     name: Compile pet AI and packet handlers
     runs-on: windows-2022
+    timeout-minutes: 45
+
+    env:
+      SOLUTION: NosGm.sln
+      CONFIGURATION: Release
+      PLATFORM: x64
+      # Inherited by NuGet.exe and every nested MSBuild evaluation.
+      NosGmLegacyBuild: "true"
+      ARTIFACTS: artifacts/pet-compile
+
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
-      - name: Install .NET 10 SDK
+      # Use the proven legacy solution build, including the real project graph
+      # and PackageReference plus packages.config restoration. Do not inject
+      # references from arbitrary cached package versions or remove dependencies.
+      - name: Install .NET 9 compatibility SDK
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 9.0.x
 
-      - name: Restore SDK projects
-        shell: pwsh
-        run: dotnet restore ./Data/NosGm.GameObject/NosGm.GameObject.csproj
-
-      - name: Restore legacy packages.config projects
-        shell: pwsh
-        run: nuget restore ./NosGm.sln -NonInteractive -Verbosity quiet
-
-      - name: Supply isolated build compatibility settings
+      - name: Select compatible SDK imports for legacy MSBuild
         shell: pwsh
         run: |
-          @'
-          <Project>
-            <PropertyGroup Condition="'$(OutputPath)' == ''">
-              <BaseOutputPath>$(MSBuildThisFileDirectory)artifacts\pet-compile\</BaseOutputPath>
-              <OutputPath>$(BaseOutputPath)$(MSBuildProjectName)\$(Configuration)\</OutputPath>
-            </PropertyGroup>
-          </Project>
-          '@ | Set-Content -LiteralPath ./Directory.Build.props -Encoding utf8
-
-          function Find-RestoredAssembly([string]$Package, [string]$FileName) {
-            $packageRoot = Join-Path "$env:USERPROFILE\.nuget\packages" $Package
-            $assembly = Get-ChildItem `
-              -LiteralPath $packageRoot `
-              -Filter $FileName `
-              -File `
-              -Recurse | Select-Object -First 1
-            if ($null -eq $assembly) {
-              throw "Restored assembly was not found: $Package/$FileName"
-            }
-            return [Security.SecurityElement]::Escape($assembly.FullName)
+          $sdkLine = dotnet --list-sdks |
+            Where-Object { $_ -match '^9\.0\.' } |
+            Select-Object -Last 1
+          if ([string]::IsNullOrWhiteSpace($sdkLine)) {
+            throw ".NET 9 compatibility SDK was not installed."
+          }
+          if ($sdkLine -notmatch '^([^\s]+)\s+\[(.+)\]$') {
+            throw "Unable to parse installed SDK location: $sdkLine"
           }
 
-          function Find-FrameworkAssembly([string]$Package, [string]$FileName) {
-            $packageRoot = Join-Path "$env:USERPROFILE\.nuget\packages" $Package
-            $assemblies = @(Get-ChildItem `
-              -LiteralPath $packageRoot `
-              -Filter $FileName `
-              -File `
-              -Recurse)
-            $assembly = $assemblies |
-              Where-Object { $_.FullName -match '\\lib\\net4[0-9]+\\' } |
-              Select-Object -First 1
-            if ($null -eq $assembly) {
-              $assembly = $assemblies |
-                Where-Object { $_.FullName -match '\\lib\\netstandard2\.0\\' } |
-                Select-Object -First 1
-            }
-            if ($null -eq $assembly) {
-              $assembly = $assemblies | Select-Object -First 1
-            }
-            if ($null -eq $assembly) {
-              throw "Restored framework assembly was not found: $Package/$FileName"
-            }
-            return [Security.SecurityElement]::Escape($assembly.FullName)
+          $sdkVersion = $Matches[1]
+          $sdkBase = $Matches[2]
+          $sdkPath = Join-Path (Join-Path $sdkBase $sdkVersion) "Sdks"
+          if (-not (Test-Path -LiteralPath (Join-Path $sdkPath "Microsoft.NET.Sdk\Sdk") -PathType Container)) {
+            throw "Microsoft.NET.Sdk was not found under $sdkPath"
           }
 
-          $log4netPath = Find-RestoredAssembly "log4net" "log4net.dll"
-          $newtonsoftPath = Find-RestoredAssembly "newtonsoft.json" "Newtonsoft.Json.dll"
-          $systemReactivePath = Find-FrameworkAssembly "system.reactive" "System.Reactive.dll"
-          $mongoBsonPath = Find-FrameworkAssembly "mongodb.bson" "MongoDB.Bson.dll"
-          $mongoDriverCorePath = Find-FrameworkAssembly "mongodb.driver.core" "MongoDB.Driver.Core.dll"
-          $mongoDriverPath = Find-FrameworkAssembly "mongodb.driver" "MongoDB.Driver.dll"
-          @"
-          <Project>
-            <ItemGroup>
-              <Reference Include="log4net">
-                <HintPath>$log4netPath</HintPath>
-                <Private>true</Private>
-              </Reference>
-              <Reference Include="Newtonsoft.Json">
-                <HintPath>$newtonsoftPath</HintPath>
-                <Private>true</Private>
-              </Reference>
-            </ItemGroup>
-            <ItemGroup Condition="'`$(PetContractBuild)' == 'true' And '`$(MSBuildProjectName)' == 'NosGm.Extension'">
-              <ProjectReference Remove="..\NosGm.Program\NosGm.Master.Server\NosGm.Master.Server.csproj" />
-              <Reference Include="System.Reactive">
-                <HintPath>$systemReactivePath</HintPath>
-                <Private>true</Private>
-              </Reference>
-              <Reference Include="System.Web" />
-            </ItemGroup>
-            <ItemGroup Condition="'`$(PetContractBuild)' == 'true' And '`$(MSBuildProjectName)' == 'NosGm.Handler'">
-              <Reference Include="System.Reactive">
-                <HintPath>$systemReactivePath</HintPath>
-                <Private>true</Private>
-              </Reference>
-              <Reference Include="System.Net.Http" />
-              <Reference Include="MongoDB.Bson">
-                <HintPath>$mongoBsonPath</HintPath>
-                <Private>true</Private>
-              </Reference>
-              <Reference Include="MongoDB.Driver.Core">
-                <HintPath>$mongoDriverCorePath</HintPath>
-                <Private>true</Private>
-              </Reference>
-              <Reference Include="MongoDB.Driver">
-                <HintPath>$mongoDriverPath</HintPath>
-                <Private>true</Private>
-              </Reference>
-            </ItemGroup>
-          </Project>
-          "@ | Set-Content -LiteralPath ./Directory.Build.targets -Encoding utf8
+          "MSBuildSDKsPath=$sdkPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "MSBuildEnableWorkloadResolver=false" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Build GameObject project
-        shell: pwsh
-        run: dotnet build ./Data/NosGm.GameObject/NosGm.GameObject.csproj --configuration Release --no-restore --property:Platform=AnyCPU
+          Write-Host "Legacy job SDK imports: $sdkVersion"
+          Write-Host "Legacy MSBuild SDK path: $sdkPath"
+          Write-Host "Repository global.json remains on .NET 10; legacy workloads are disabled."
 
-      - name: Build Extension project without unrelated server graph
-        shell: pwsh
-        run: dotnet build ./Data/NosGm.Extension/NosGm.Extension.csproj --configuration Release --no-restore --property:Platform=AnyCPU --property:BuildProjectReferences=false --property:PetContractBuild=true
+      - name: Set up Visual Studio MSBuild
+        uses: microsoft/setup-msbuild@v3
+        with:
+          vs-version: '[17.0,18.0)'
+          msbuild-architecture: x64
 
-      - name: Build pet packet handlers without unrelated server graph
+      - name: Show build tools
         shell: pwsh
-        run: dotnet build ./Data/NosGm.Handler/NosGm.Handler.csproj --configuration Release --no-restore --property:Platform=AnyCPU --property:BuildProjectReferences=false --property:PetContractBuild=true
+        run: |
+          msbuild -version
+          nuget help | Select-Object -First 1
+
+      - name: Verify legacy bridge target evaluation before restore
+        shell: pwsh
+        run: |
+          $bridges = @(
+            "Data/NosGm.Domain/NosGm.Domain.csproj",
+            "Data/NosGm.Algorithm/NosGm.Algorithm.csproj",
+            "Data/NosGm.ChickenAPI/ChickenAPI.DAL/ChickenAPI.DAL.csproj",
+            "Data/NosGm.Configuration/NosGm.Configuration.csproj",
+            "Data/NosGm.DAL/NosGm.Data/NosGm.Data.csproj",
+            "Data/NosGm.XMLModel/NosGm.XMLModel.csproj",
+            "Data/NosGm.Authentication.Client/NosGm.Authentication.Client.csproj",
+            "Data/NosGm.Cluster.Contracts/NosGm.Cluster.Contracts.csproj"
+          )
+          if ($env:NosGmLegacyBuild -ne "true") { throw "Legacy mode must be inherited by NuGet." }
+          foreach ($project in $bridges) {
+            # No /p:NosGmLegacyBuild here: exercise the environment-only
+            # evaluation path used by NuGet's project graph discovery.
+            $result = & msbuild $project /nologo /nr:false /getProperty:TargetFramework,TargetFrameworks,NosGmLegacyBuild
+            if ($LASTEXITCODE -ne 0) { throw "Bridge evaluation failed: $project" }
+            $properties = ($result -join [Environment]::NewLine | ConvertFrom-Json).Properties
+            if ($properties.TargetFramework -ne "net481" -or
+                -not [string]::IsNullOrEmpty($properties.TargetFrameworks) -or
+                $properties.NosGmLegacyBuild -ne "true") {
+              throw "Unexpected legacy target evaluation: $project"
+            }
+            Write-Host "[PASS] $project -> net481 (inherited legacy mode)"
+          }
+
+      - name: Validate MSBuild packages.config restore fallback
+        shell: powershell
+        run: |
+          msbuild "$env:SOLUTION" `
+            /t:Restore `
+            /m `
+            /nologo `
+            /nr:false `
+            /v:minimal `
+            /p:RestorePackagesConfig=true `
+            /p:NosGmLegacyBuild=true `
+            /p:Configuration="$env:CONFIGURATION" `
+            /p:Platform="$env:PLATFORM"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Restore NuGet packages
+        shell: pwsh
+        run: |
+          # The previous invocation omitted the legacy property during
+          # NuGet's MSBuild discovery, causing NETSDK1045 even with /p
+          # supplied in the separate MSBuild restore step.
+          $output = & nuget restore "$env:SOLUTION" -NonInteractive -Verbosity normal 2>&1
+          $exitCode = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($exitCode -ne 0) { exit $exitCode }
+          if (($output -join [Environment]::NewLine) -match 'NETSDK1045|Error reading msbuild project information') {
+            throw "NuGet failed to evaluate the SDK project graph."
+          }
+
+      - name: Final authoritative restore with build configuration
+        shell: pwsh
+        run: |
+          # NuGet.exe can re-evaluate projects with its own defaults. Restore
+          # once more using exactly the same solution platform as the build,
+          # and force fresh SDK asset generation after that discovery pass.
+          msbuild "$env:SOLUTION" `
+            /t:Restore `
+            /m `
+            /nologo `
+            /nr:false `
+            /v:minimal `
+            /p:RestorePackagesConfig=true `
+            /p:RestoreForce=true `
+            /p:NosGmLegacyBuild=true `
+            /p:Configuration="$env:CONFIGURATION" `
+            /p:Platform="$env:PLATFORM"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify restored SDK framework and runtime assets
+        shell: pwsh
+        run: ./scripts/verify-legacy-restore-assets.ps1 -Solution "$env:SOLUTION" -Configuration "$env:CONFIGURATION" -Platform "$env:PLATFORM"
+
+      - name: Prepare compile diagnostics
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path "$env:ARTIFACTS" | Out-Null
+
+      - name: Build complete solution
+        shell: pwsh
+        run: |
+          $output = & msbuild "$env:SOLUTION" `
+            /t:Build `
+            /m `
+            /nologo `
+            /nr:false `
+            /v:minimal `
+            /p:NosGmLegacyBuild=true `
+            /p:Configuration="$env:CONFIGURATION" `
+            /p:Platform="$env:PLATFORM" `
+            /bl:"$env:ARTIFACTS\build.binlog" `
+            /fl `
+            /flp:"logfile=$env:ARTIFACTS\build.log;verbosity=normal" 2>&1
+          $exitCode = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($exitCode -ne 0) { exit $exitCode }
+
+      - name: Verify compiled pet dependency graph
+        shell: powershell
+        run: |
+          $expected = @("NosGm.GameObject.dll", "NosGm.Extension.dll", "NosGm.Handler.dll")
+          foreach ($name in $expected) {
+            $path = Join-Path "bin/Release/World" $name
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              throw "Pet compile did not produce $path"
+            }
+            $identity = [System.Reflection.AssemblyName]::GetAssemblyName((Resolve-Path -LiteralPath $path).Path)
+            if ($identity.Name -ne [IO.Path]::GetFileNameWithoutExtension($name)) {
+              throw "Unexpected compiled assembly identity: $($identity.FullName)"
+            }
+            Write-Host "[PASS] $($identity.FullName)"
+          }
+
+      - name: Upload pet build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pet-combat-build-diagnostics
+          path: artifacts/pet-compile/
+          if-no-files-found: warn
+          retention-days: 14
+
+  modern-bridges:
+    name: Compile modern .NET 10 bridge targets
+    runs-on: windows-2022
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Install stable .NET 10 SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Verify isolated modern SDK selection
+        shell: pwsh
+        run: |
+          # This is a separate runner, with no legacy job environment.
+          if ($env:NosGmLegacyBuild -eq "true" -or
+              -not [string]::IsNullOrEmpty($env:MSBuildSDKsPath)) {
+            throw "Unexpected legacy SDK override in modern job."
+          }
+          $version = dotnet --version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^10\.0\.') {
+            throw "Expected stable .NET 10 SDK; got $version"
+          }
+          Write-Host "Modern SDK: $version"
+
+      - name: Restore and build both targets of every bridge
+        shell: powershell -NoLogo -NoProfile -NonInteractive -File {0}
+        run: ./scripts/verify-dotnet10-foundation.ps1 -BuildPhase Bridges

@@ -204,6 +204,7 @@ namespace NosGm.Handler.PacketHandler.Inventory
                     return;
                 }
 
+                var sourceSnapshot = sourceItem.DeepCopy();
                 short movedAmount = sourceItem.Amount;
 
                 Session.Character.Inventory.MoveItem(
@@ -236,13 +237,16 @@ namespace NosGm.Handler.PacketHandler.Inventory
                     return;
                 }
 
-                DAOFactory.ItemInstanceDAO.InsertOrUpdate(
-                    destinationAfterMove);
-
-                if (sourceAfterMove != null)
+                if (!Session.Character.TrySaveEconomicCheckpoint())
                 {
-                    DAOFactory.ItemInstanceDAO.InsertOrUpdate(
-                        sourceAfterMove);
+                    // Destination was empty before the move. Restore only the
+                    // affected in-memory slots; never refresh a stale SQL baseline.
+                    Session.Character.Inventory.Remove(destinationAfterMove.Id);
+                    if (sourceAfterMove != null)
+                        Session.Character.Inventory.Remove(sourceAfterMove.Id);
+                    Session.Character.Inventory[sourceSnapshot.Id] = sourceSnapshot;
+                    ResyncInventories();
+                    return;
                 }
 
                 string sourcePacket =
