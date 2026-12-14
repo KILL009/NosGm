@@ -1,0 +1,26 @@
+# Specialist & Skill System 4.0 — Dragon Knight
+
+Scope: based on merged #298 (6586b67f5834). No changes to SP12 handlers, SQL schema, production data or paused #292.
+
+## Evidence from supplied client DAT, SQL and English translations
+
+- Skill 1721 Lunge +5, 1722 Long Lunge +20, 1724 Lance Dash +30, 1725 Holy Whirlwind +50, 1726 Lance Throw +40, 1727 Triple Lunge +60: type 120/21; all direct rows have zero second/third values and no level flags.
+- Card 1462 Sharp Lance: 120/22 FirstData=250, zero other parameters, duration 150 tenths of a second; the client text says 250 points are lost. The original files do not establish activation thresholds. The provisional 300-point activation/cap policy is informed by the community rotation report (https://www.nostar.fr/es/forum/1494740184925995211). Consumption occurs when the buff is successfully admitted; timing, overflow, gain on cast rather than successful hit, and stage transitions need live verification. No claim of complete retail parity. Polished Lance (1460) and Pointed Lance (1461) are not automatically granted.
+- Type 118/21: skills 1722, 1724, 1727 and 1731 have base modifiers 15%, 15%, 25%, 50%. Card 1470 is Pierced Armour; 1471 is Fully Pierced Armour. Apply the evidenced base modifier once per impact before mitigation, for either card. The additional fully-pierced multiplier is unknown; do not stack or invent it. The 118/11 and 118/12 marker rows remain visible in diagnostics.
+- Type 118/52: direct Lunge row FirstData=1462, SecondData=1472 (Serious Wound). Translation specifies that an attack while the condition is active applies the target effect. Use the existing normal buff admission, not a forced debuff, and only on a resolved positive-damage hit (not miss/immunity), same live target and active Dragon Knight. Atomic per-hit gate; immediate application avoids reusable timer cancellation. Other 118/52 shapes remain pending.
+- For exact already-consumed critical/damage and resource rows, classify at dispatch by actual row and caster, rather than suppressing all type 118 or 120 warnings. Startup type-level audit still conservatively reports incomplete families.
+
+## Lifecycle and validation
+
+Independent per-character weakly keyed counter, serialized gain/activation/debit, reset on UseSp/Morph changes. Normal accepted targeted and self-area cast entry points award once, outside target loops. No client gauge packet was guessed. No global cast pipeline redesign; direct scripted or alternative paths and buff cleanup on rapid re-equip need live verification. Ordinary legacy admission/cooldown semantics are preserved. The Sharp Lance buff is added through the standard server buff path and the debit is conditional on successful admission.
+
+TestKit reuses the production counter/rules and tests six gain rows, duplicate rows, wrong IDs, resource cap, buff rejection, threshold/debit, 1,000 concurrent gain attempts, reset, conditional critical/damage/wound row matching and arithmetic limits. Existing tests remain. These tests do not prove live packet or combat behavior; await CI.
+
+## Live console audit
+
+- 41/32 on Card 6 Rage: translation indicates attack time decreases; decoded magnitude 4. Unit and precise application point not established; leave missing-handler diagnostic.
+- 62/11 on Card 1473 Draconium Shield: translation indicates no HP consumption. Duration 20 tenths of a second. Cannot infer that it blocks all incoming damage, or which consumption paths it affects. Leave pending; do not grant generic invulnerability.
+- Blaze Hound VNum 1045: screenshot had HitMode=1, Damage=0. In current DamageHelper there are two explicit assignments of HitMode=1: recent PvP revive and GodMode (including owner of a mate). This is a hypothesis, not proven root cause. Set NOSGM_SP_TRACE=1 before starting World to enable [SP_ZERO_DAMAGE] reason logs (rate limited, 5 seconds) for this monster, and [SP_SHARPNESS] progress. No damage bypass or GodMode override.
+- NosMall configuration and unauthenticated TCP connect/disconnect are outside this PR.
+
+Keep PR draft until CI and live checks. Do not import the supplied SQL; no raw exports are included.
