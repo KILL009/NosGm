@@ -212,7 +212,8 @@ namespace Game.Configuration
                         (effect.HitContext.HitMode == 0 || effect.HitContext.HitMode == 3) &&
                         effect.Target.Hp > 0 &&
                         effect.Caster.HasBuff(PinpointCriticalRules.SharpLance) &&
-                        effect.Caster.CanAttackEntity(effect.Target))
+                        effect.Caster.CanAttackEntity(effect.Target) &&
+                        effect.HitContext.TryMarkDragonKnightWound())
                         effect.Target.AddBuff(new Buff(DragonKnightRules.SeriousWound, effect.CasterLevel),
                             effect.Caster);
                 }, evnt, exception => Logger.Error("[SP_PINPOINT_WOUND_FAILED]", exception));
