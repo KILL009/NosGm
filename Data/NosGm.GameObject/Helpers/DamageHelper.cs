@@ -1373,11 +1373,23 @@ namespace NosGm.GameObject.Helpers
                     .Sum(s => s.Value);
             }
 
+            // The modern bonuses belong to this impact only. Never store them
+            // in the mutable BattleEntity statistics across targets/casts.
+            int pinpointChance = 0, pinpointDamage = 0;
+            if (skill != null && realAttacker.Character != null && ReferenceEquals(realAttacker, attacker))
+            {
+                PinpointCriticalRules.GetBonuses(attacker.Character.Morph, attacker.Character.UseSp,
+                    skill.SkillVNum, attacker.HasBuff(PinpointCriticalRules.SharpLance),
+                    skill.BCards, out pinpointChance, out pinpointDamage);
+            }
+            int effectiveCritRate = PinpointCriticalRules.AddBonus(attacker.CritRate, pinpointDamage);
+
             if (GetDefenderBenefitingBuffs(CardType.StealBuff, (byte)AdditionalTypes.StealBuff.ReduceCriticalReceivedChance) is int[] ReduceCriticalReceivedChance)
             {
                 if (ServerManager.RandomNumber() < ReduceCriticalReceivedChance[0])
                 {
                     attacker.CritRate -= (int)(attacker.CritRate * ReduceCriticalReceivedChance[1] / 100D);
+                    effectiveCritRate -= (int)(effectiveCritRate * ReduceCriticalReceivedChance[1] / 100D);
                 }
             }
 
@@ -1389,30 +1401,32 @@ namespace NosGm.GameObject.Helpers
                 }
             }
 
+            int effectiveCritChance = PinpointCriticalRules.AddBonus(attacker.CritChance, pinpointChance);
+
             if (skill?.SkillVNum == 1124 && GetAttackerBenefitingBuffs(CardType.SniperAttack, (byte)AdditionalTypes.SniperAttack.ReceiveCriticalFromSniper)[0] is int ReceiveCriticalFromSniper)
             {
                 if (ReceiveCriticalFromSniper > 0)
                 {
-                    attacker.CritChance = ReceiveCriticalFromSniper;
+                    attacker.CritChance = effectiveCritChance = ReceiveCriticalFromSniper;
                 }
             }
 
             if (defender.HasBuff(CardType.SpecialCritical, (byte)AdditionalTypes.SpecialCritical.AlwaysReceives))
             {
-                attacker.CritChance = 100;
+                attacker.CritChance = effectiveCritChance = 100;
             }
 
 
             if (defender.HasBuff(CardType.SpecialCritical, (byte)AdditionalTypes.SpecialCritical.NeverReceives) /*buff c45 swordman armor*/ || defender.Buffs.ContainsKey(419))
             {
-                attacker.CritChance = 0;
+                attacker.CritChance = effectiveCritChance = 0;
             }
 
 
             if (skill?.SkillVNum == 1248
-                || (CombatRules.RollBelow(ServerManager.RandomNumber(), attacker.CritChance) && attacker.AttackType != AttackType.Magical && !attacker.HasBuff(CardType.SpecialCritical, (byte)AdditionalTypes.SpecialCritical.NeverInflict)))
+                || (CombatRules.RollBelow(ServerManager.RandomNumber(), effectiveCritChance) && attacker.AttackType != AttackType.Magical && !attacker.HasBuff(CardType.SpecialCritical, (byte)AdditionalTypes.SpecialCritical.NeverInflict)))
             {
-                normalDamage = CombatRules.ApplyCritical(normalDamage, attacker.CritRate,
+                normalDamage = CombatRules.ApplyCritical(normalDamage, effectiveCritRate,
                     defender.EntityType == EntityType.Player);
 
                 if (GetDefenderBenefitingBuffs(CardType.VulcanoElementBuff, (byte)AdditionalTypes.VulcanoElementBuff.CriticalDefence)[0] is int CriticalDefence)
