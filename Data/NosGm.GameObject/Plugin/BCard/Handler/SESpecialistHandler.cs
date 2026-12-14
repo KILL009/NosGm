@@ -3,6 +3,7 @@ using NosGm.Core;
 using NosGm.Domain;
 using NosGm.GameObject;
 using NosGm.GameObject.Battle;
+using NosGm.GameObject.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -64,14 +65,13 @@ namespace Game.Configuration.BCards
     /// </summary>
     internal static class AuthoritativeModernSpecialistStateStore
     {
-        private const int MaximumGauge = 100;
-        private const int MaximumSynchronizationLevel = 3;
+        private const int MaximumSynchronizationLevel = ModernSpecialistRules.MaximumLevel;
         private const int DuplicateFallbackMilliseconds = 750;
 
         private static readonly ConditionalWeakTable<Character, ModernSpecialistState> States =
             new ConditionalWeakTable<Character, ModernSpecialistState>();
 
-        public static void ChangeGauge(BattleEntity entity, int delta, BCardEvent evnt, string source)
+        public static void ChangeGauge(BattleEntity entity, long delta, BCardEvent evnt, string source)
         {
             Character character = entity?.Character;
             if (character == null || delta == 0)
@@ -102,13 +102,12 @@ namespace Game.Configuration.BCards
                     return;
                 }
 
-                int nextGauge = Math.Max(0, state.Gauge + delta);
-                while (nextGauge >= MaximumGauge &&
-                       state.SynchronizationLevel < MaximumSynchronizationLevel)
+                ModernSpecialistRules.AdvanceGauge(state.Gauge, state.SynchronizationLevel, delta,
+                    out int nextGauge, out int nextLevel);
+                while (state.SynchronizationLevel < nextLevel)
                 {
-                    nextGauge -= MaximumGauge;
                     state.SynchronizationLevel++;
-                    int durationSeconds = GetSynchronizationDurationSeconds(state.SynchronizationLevel);
+                    int durationSeconds = ModernSpecialistRules.DurationSeconds(state.SynchronizationLevel);
                     state.ExpiresAtUtc = DateTime.UtcNow.AddSeconds(durationSeconds);
 
                     Logger.Info(
@@ -117,12 +116,7 @@ namespace Game.Configuration.BCards
                         $"Source={source} SkillVNum={FormatSkill(evnt)}");
                 }
 
-                if (state.SynchronizationLevel >= MaximumSynchronizationLevel)
-                {
-                    nextGauge = 0;
-                }
-
-                state.Gauge = Math.Min(nextGauge, MaximumGauge - 1);
+                state.Gauge = nextGauge;
                 state.LastActivityUtc = DateTime.UtcNow;
 
                 Logger.Info(
@@ -194,21 +188,6 @@ namespace Game.Configuration.BCards
             return state.Rules.TryGetValue(rule, out ConfiguredRule configuredRule)
                 ? configuredRule.Value
                 : 0;
-        }
-
-        private static int GetSynchronizationDurationSeconds(int level)
-        {
-            switch (level)
-            {
-                case 1:
-                    return 60;
-                case 2:
-                    return 40;
-                case 3:
-                    return 15;
-                default:
-                    return 0;
-            }
         }
 
         private static bool ShouldSuppressRepeatedSkillApplication(
@@ -388,8 +367,8 @@ namespace Game.Configuration.BCards
 
     public sealed class A01AuthoritativeTokenGaugeHandler : IBCardHandler
     {
-        private const byte IncreaseGauge = 41;
-        private const byte DecreaseGauge = 42;
+        private const byte IncreaseGauge = ModernSpecialistRules.GaugeIncrease;
+        private const byte DecreaseGauge = ModernSpecialistRules.GaugeDecrease;
 
         public BCardType.CardType ActionType => BCardType.CardType.TokenGauge;
 
@@ -405,14 +384,14 @@ namespace Game.Configuration.BCards
                 case IncreaseGauge:
                     AuthoritativeModernSpecialistStateStore.ChangeGauge(
                         evnt.Caster,
-                        Math.Abs(evnt.FirstData),
+                        Math.Abs((long)evnt.FirstData),
                         evnt,
                         "TokenGauge.Increase");
                     break;
                 case DecreaseGauge:
                     AuthoritativeModernSpecialistStateStore.ChangeGauge(
                         evnt.Caster,
-                        -Math.Abs(evnt.FirstData),
+                        -Math.Abs((long)evnt.FirstData),
                         evnt,
                         "TokenGauge.Decrease");
                     break;
@@ -425,7 +404,7 @@ namespace Game.Configuration.BCards
 
     public sealed class A02AuthoritativeTokenSpecialistEffectsHandler : IBCardHandler
     {
-        private const byte IncreaseGaugeWhenHit = 31;
+        private const byte IncreaseGaugeWhenHit = ModernSpecialistRules.GaugeWhenHit;
 
         public BCardType.CardType ActionType => BCardType.CardType.TokenSpecialistEffects;
 
@@ -444,7 +423,7 @@ namespace Game.Configuration.BCards
 
             BattleEntity target = evnt.Target;
             int bcardId = evnt.BCard.BCardId;
-            int gaugeGain = Math.Abs(evnt.FirstData);
+            long gaugeGain = Math.Abs((long)evnt.FirstData);
             int maximumTriggers = evnt.BCard.SecondData > 0 ? evnt.BCard.SecondData : 1;
             int triggers = 0;
             DateTime observedLastDefence = target.LastDefence;
@@ -497,11 +476,11 @@ namespace Game.Configuration.BCards
 
     public sealed class A03AuthoritativeDimensionalSynchronizationHandler : IBCardHandler
     {
-        private const byte HeroSummonChance = 21;
-        private const byte HeroAttack = 31;
-        private const byte IncreaseGauge = 41;
-        private const byte AttackPerSynchronizationLevel = 51;
-        private const byte DefencePerSynchronizationLevel = 52;
+        private const byte HeroSummonChance = ModernSpecialistRules.HeroSummonChance;
+        private const byte HeroAttack = ModernSpecialistRules.HeroAttack;
+        private const byte IncreaseGauge = ModernSpecialistRules.GaugeIncrease;
+        private const byte AttackPerSynchronizationLevel = ModernSpecialistRules.AttackPerLevel;
+        private const byte DefencePerSynchronizationLevel = ModernSpecialistRules.DefencePerLevel;
 
         public BCardType.CardType ActionType => BCardType.CardType.DimensionalSynchronization;
 
@@ -518,7 +497,7 @@ namespace Game.Configuration.BCards
                 case IncreaseGauge:
                     AuthoritativeModernSpecialistStateStore.ChangeGauge(
                         evnt.Caster,
-                        Math.Abs(evnt.FirstData),
+                        Math.Abs((long)evnt.FirstData),
                         evnt,
                         "DimensionalSynchronization.Increase");
                     return;
