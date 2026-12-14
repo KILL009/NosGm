@@ -200,12 +200,17 @@ namespace Game.Configuration
             }
 
             if (dragonKnight && DragonKnightRules.IsConditionalWound(evnt.BCard) &&
-                evnt.ExecutionPhase == BCardExecutionPhase.Hit && evnt.HitContext != null &&
-                ReferenceEquals(evnt.HitContext.Target, evnt.Target))
+                evnt.ExecutionPhase == BCardExecutionPhase.Hit && evnt.HitContext?.DamageResult != null &&
+                evnt.HitContext.Target != null && evnt.Target.MapInstance != null &&
+                evnt.HitContext.Target.UserType == evnt.Target.UserType &&
+                evnt.HitContext.Target.MapEntityId == evnt.Target.MapEntityId &&
+                ReferenceEquals(evnt.HitContext.Target.MapInstance, evnt.Target.MapInstance))
             {
                 BCardDispatch.Execute<BCardEvent>(effect =>
                 {
-                    if (effect.HitContext.FinalDamage > 0 && effect.Target.Hp > 0 &&
+                    if (effect.HitContext.FinalDamage > 0 &&
+                        (effect.HitContext.HitMode == 0 || effect.HitContext.HitMode == 3) &&
+                        effect.Target.Hp > 0 &&
                         effect.Caster.HasBuff(PinpointCriticalRules.SharpLance) &&
                         effect.Caster.CanAttackEntity(effect.Target))
                         effect.Target.AddBuff(new Buff(DragonKnightRules.SeriousWound, effect.CasterLevel),
