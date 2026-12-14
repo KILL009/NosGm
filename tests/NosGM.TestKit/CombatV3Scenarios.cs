@@ -58,6 +58,7 @@ internal static class CombatV3Scenarios
         ModernSpecialistGauge();
         ModernSpecialistImport();
         PinpointCritical();
+        DragonKnightSharpness();
         Console.WriteLine("[PASS] Combat v3 components: dedicated PvP map policy, HP/MP shield boundaries, notification count and composed resource consumption.");
     }
 
@@ -105,6 +106,67 @@ internal static class CombatV3Scenarios
             Check(rejected, "malformed modern row rejected at preflight with line information");
         }
         Console.WriteLine($"[PASS] Modern specialist import: {cases} legacy parity cases, wide values, malformed rows and SP12 isolation.");
+    }
+
+    private static void DragonKnightSharpness()
+    {
+        BCardDTO Row(short skill, byte type, byte subtype, int first, int second = 0) => new BCardDTO
+        { SkillVNum = skill, Type = type, SubType = subtype, FirstData = first, SecondData = second };
+        var gains = new[] { Row(1721,120,21,5), Row(1722,120,21,20), Row(1724,120,21,30),
+            Row(1725,120,21,50), Row(1726,120,21,40), Row(1727,120,21,60) };
+        foreach (var row in gains)
+        {
+            Check(DragonKnightRules.SharpnessGain(row.SkillVNum.Value, new[]{row,row}) == row.FirstData &&
+                DragonKnightRules.IsSharpnessGainRow(row), "audited resource row, no duplicate gain");
+        }
+        Check(!DragonKnightRules.IsSharpnessGainRow(Row(1721,120,21,100)) &&
+            !DragonKnightRules.IsSharpnessGainRow(Row(1744,120,31,10)), "unknown and gravity rows not covered");
+        var cost = new BCardDTO { CardId = 1462, Type = 120, SubType = 22, FirstData = 250 };
+        Check(DragonKnightRules.IsSharpnessCostRow(cost), "audited debit row");
+        cost.CardId = 1463;
+        Check(!DragonKnightRules.IsSharpnessCostRow(cost), "unrelated buff remains pending");
+        foreach (var row in new[]{Row(1722,118,21,15),Row(1724,118,21,15),Row(1727,118,21,25),Row(1731,118,21,50)})
+        {
+            Check(DragonKnightRules.PinpointPercent(row.SkillVNum.Value,new[]{row,row})==row.FirstData &&
+                DragonKnightRules.IsImplementedPinpointCalculation(row), "pinpoint direct row");
+            Check(DragonKnightRules.ApplyPinpoint(1000,row.FirstData,true)==1000+10*row.FirstData &&
+                DragonKnightRules.ApplyPinpoint(1000,row.FirstData,false)==1000, "pierced armour conditional damage");
+        }
+        Check(DragonKnightRules.IsImplementedPinpointCalculation(Row(1729,118,41,10,1462)) &&
+            DragonKnightRules.IsImplementedPinpointCalculation(Row(1731,118,31,50,1462)), "critical classification");
+        Check(!DragonKnightRules.IsImplementedPinpointCalculation(Row(1729,118,41,10,1463)) &&
+            !DragonKnightRules.IsImplementedPinpointCalculation(Row(1724,118,21,99)) &&
+            !DragonKnightRules.IsImplementedPinpointCalculation(new BCardDTO { CardId=1471,Type=118,SubType=12 }),
+            "unverified shapes stay visible");
+        Check(DragonKnightRules.IsConditionalWound(Row(1721,118,52,1462,1472)) &&
+            !DragonKnightRules.IsConditionalWound(Row(1746,118,52,1469,66)), "wound isolation");
+        Check(DragonKnightRules.ApplyPinpoint(int.MaxValue,50,true)==int.MaxValue &&
+            DragonKnightRules.ApplyPinpoint(0,50,true)==0 &&
+            DragonKnightRules.Accumulate(int.MaxValue,int.MaxValue)==300 &&
+            DragonKnightRules.ConsumeSharpLance(int.MinValue)==0, "numeric boundaries");
+        var counter = new SharpnessCounter();
+        bool active = false;
+        int activations = 0;
+        bool Activate()
+        {
+            if (active) return false;
+            active = true;
+            activations++;
+            return true;
+        }
+        for (int n=0;n<59;n++)
+            Check(!counter.Record(5,Activate,out _,out int p) && p==(n+1)*5,"before threshold");
+        Check(counter.Record(5,Activate,out int before,out int after) &&
+            before==295 && after==50 && activations==1,"threshold and debit");
+        System.Threading.Tasks.Parallel.For(0,1000,index=>counter.Record(5,Activate,out _,out _));
+        Check(!counter.Record(0,Activate,out before,out after) && after==300 && activations==1,
+            "concurrent casts cannot reactivate while buff active");
+        active=false;
+        Check(!counter.Record(0,()=>false,out before,out after) && after==300,"failed buff admission no debit");
+        Check(counter.Record(5,Activate,out before,out after) && after==50 && activations==2,"next activation");
+        counter.Reset();
+        Check(!counter.Record(5,Activate,out before,out after) && before==0 && after==5,"specialist reset");
+        Console.WriteLine("[PASS] Dragon Knight Sharpness: audited rows, conditional damage, boundary, rejected buff, concurrent gain/debit and reset.");
     }
 
     private static void PinpointCritical()
