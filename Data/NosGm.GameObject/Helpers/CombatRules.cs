@@ -170,6 +170,96 @@ namespace NosGm.GameObject.Helpers
             (int)Math.Min(int.MaxValue, (long)current + Math.Max(0, bonus));
     }
 
+    // Exact direct-skill shapes observed in the December 13 DAT/SQL exports.
+    // Do not generalize these effects to other morphs or arbitrary BCard rows.
+    public static class DragonKnightRules
+    {
+        public const short PiercedArmour = 1470;
+        public const short FullyPiercedArmour = 1471;
+        public const short SeriousWound = 1472;
+        public const int SharpLanceCost = 250;
+        // Community rotation evidence reports 300; this is a provisional
+        // activation threshold, not a value established by the DAT format.
+        public const int ActivationThreshold = 300;
+
+        public static bool IsDirect(BCardDTO row, short skill, byte type, byte subtype) =>
+            row != null && row.SkillVNum == skill && row.Type == type && row.SubType == subtype &&
+            !row.CardId.HasValue && !row.ItemVNum.HasValue && !row.NpcMonsterVNum.HasValue &&
+            row.CastType == 0 && !row.IsLevelScaled && !row.IsLevelDivided && row.ThirdData == 0;
+
+        public static int SharpnessGain(short skill, IEnumerable<BCardDTO> rows)
+        {
+            int expected;
+            switch (skill)
+            {
+                case 1721: expected = 5; break;
+                case 1722: expected = 20; break;
+                case 1724: expected = 30; break;
+                case 1725: expected = 50; break;
+                case 1726: expected = 40; break;
+                case 1727: expected = 60; break;
+                default: return 0;
+            }
+            if (rows != null)
+                foreach (var row in rows)
+                    if (IsDirect(row, skill, 120, 21) && row.FirstData == expected && row.SecondData == 0)
+                        return expected;
+            return 0;
+        }
+
+        public static bool IsSharpnessGainRow(BCardDTO row) =>
+            row != null && row.SkillVNum.HasValue && SharpnessGain(row.SkillVNum.Value, new[] { row }) > 0;
+
+        public static bool IsSharpnessCostRow(BCardDTO row) =>
+            row != null && row.Type == 120 && row.SubType == 22 && row.CardId == PinpointCriticalRules.SharpLance &&
+            !row.SkillVNum.HasValue && !row.ItemVNum.HasValue && !row.NpcMonsterVNum.HasValue &&
+            row.CastType == 0 && !row.IsLevelScaled && !row.IsLevelDivided &&
+            row.FirstData == SharpLanceCost && row.SecondData == 0 && row.ThirdData == 0;
+
+        public static bool IsConditionalWound(BCardDTO row) =>
+            IsDirect(row, 1721, 118, 52) && row.FirstData == PinpointCriticalRules.SharpLance &&
+            row.SecondData == SeriousWound;
+
+        public static int PinpointPercent(short skill, IEnumerable<BCardDTO> rows)
+        {
+            int expected;
+            switch (skill)
+            {
+                case 1722:
+                case 1724: expected = 15; break;
+                case 1727: expected = 25; break;
+                case 1731: expected = 50; break;
+                default: return 0;
+            }
+            if (rows != null)
+                foreach (var row in rows)
+                    if (IsDirect(row, skill, 118, 21) && row.FirstData == expected && row.SecondData == 0)
+                        return expected;
+            return 0;
+        }
+
+        public static bool IsImplementedPinpointCalculation(BCardDTO row)
+        {
+            if (row == null || !row.SkillVNum.HasValue) return false;
+            short skill = row.SkillVNum.Value;
+            if (PinpointPercent(skill, new[] { row }) > 0) return true;
+            PinpointCriticalRules.GetBonuses(45, true, skill, true, new[] { row }, out int chance, out int damage);
+            return chance > 0 || damage > 0;
+        }
+
+        public static int ApplyPinpoint(int damage, int percent, bool pierced) =>
+            !pierced || damage <= 0 || percent <= 0 || percent > 100 ? damage :
+                (int)Math.Min(int.MaxValue, damage + (long)damage * percent / 100);
+
+        // Called under one per-character lock. No cast or target loop may
+        // debit the points twice; the caller commits only after buff admission.
+        public static int Accumulate(int current, int gain) =>
+            (int)Math.Min(ActivationThreshold, Math.Max(0L, current) + Math.Max(0L, gain));
+
+        public static int ConsumeSharpLance(int current) =>
+            Math.Max(0, current - SharpLanceCost);
+    }
+
     // Pure modern-SP rules shared by the actual handlers, startup audit
     // and database-free regression tests. No new gameplay assumptions.
     public static class ModernSpecialistRules
