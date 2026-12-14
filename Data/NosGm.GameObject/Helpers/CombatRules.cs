@@ -208,7 +208,8 @@ namespace NosGm.GameObject.Helpers
         }
 
         public static bool IsSharpnessGainRow(BCardDTO row) =>
-            row != null && row.SkillVNum.HasValue && SharpnessGain(row.SkillVNum.Value, new[] { row }) > 0;
+            row != null && row.Type == 120 && row.SubType == 21 && row.SkillVNum.HasValue &&
+            SharpnessGain(row.SkillVNum.Value, new[] { row }) > 0;
 
         public static bool IsSharpnessCostRow(BCardDTO row) =>
             row != null && row.Type == 120 && row.SubType == 22 && row.CardId == PinpointCriticalRules.SharpLance &&
@@ -240,7 +241,7 @@ namespace NosGm.GameObject.Helpers
 
         public static bool IsImplementedPinpointCalculation(BCardDTO row)
         {
-            if (row == null || !row.SkillVNum.HasValue) return false;
+            if (row == null || row.Type != 118 || !row.SkillVNum.HasValue) return false;
             short skill = row.SkillVNum.Value;
             if (PinpointPercent(skill, new[] { row }) > 0) return true;
             PinpointCriticalRules.GetBonuses(45, true, skill, true, new[] { row }, out int chance, out int damage);
@@ -257,7 +258,32 @@ namespace NosGm.GameObject.Helpers
             (int)Math.Min(ActivationThreshold, Math.Max(0L, current) + Math.Max(0L, gain));
 
         public static int ConsumeSharpLance(int current) =>
-            Math.Max(0, current - SharpLanceCost);
+            (int)Math.Max(0L, (long)current - SharpLanceCost);
+    }
+
+    // One instance per character. The same lock covers gain, activation
+    // and debit. A rejected buff application leaves the accumulated points.
+    internal sealed class SharpnessCounter
+    {
+        private int _points;
+
+        internal void Reset()
+        {
+            lock (this) _points = 0;
+        }
+
+        internal bool Record(int gain, Func<bool> activate, out int before, out int after)
+        {
+            lock (this)
+            {
+                before = _points;
+                _points = DragonKnightRules.Accumulate(_points, gain);
+                bool activated = _points >= DragonKnightRules.ActivationThreshold && activate();
+                if (activated) _points = DragonKnightRules.ConsumeSharpLance(_points);
+                after = _points;
+                return activated;
+            }
+        }
     }
 
     // Pure modern-SP rules shared by the actual handlers, startup audit
