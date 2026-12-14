@@ -1,3 +1,4 @@
+using NosGm.Parser.Import;
 using NosGm.Domain;
 using NosGm.GameObject.Helpers;
 
@@ -54,7 +55,54 @@ internal static class CombatV3Scenarios
         Check(hp == 85 && mp == 60 && additionalHp == 0 && additionalMp == 0 &&
             hpNotices == 2 && mpNotices == 1, "composed shield and debit");
         ModernSpecialistGauge();
+        ModernSpecialistImport();
         Console.WriteLine("[PASS] Combat v3 components: dedicated PvP map policy, HP/MP shield boundaries, notification count and composed resource consumption.");
+    }
+
+    private static void ModernSpecialistImport()
+    {
+        // Synthetic rows use the exact layout consumed by ImportSkills.
+        // Compare ordinary values to legacy decoding, not guessed game effects.
+        int cases = 0;
+        for (int type = 118; type <= 123; type++)
+        for (int index = 0; index <= 23; index++)
+        for (int first = -32; first <= 32; first++)
+        {
+            string[] fields = {"", "BASIC", "0", type.ToString(), index.ToString(), first.ToString(), "-7", "11"};
+            Check(ModernSkillBCardDecoder.TryDecode(fields, 1234, out var row), "modern row decoded");
+            Check(row.SkillVNum == 1234 && row.Type == type &&
+                row.SubType == (index + 1) * 10 + 1 + (first < 0 ? 1 : 0) &&
+                row.FirstData == Math.Abs(first) / 4 && row.SecondData == -1 && row.ThirdData == 2 &&
+                row.IsLevelScaled == (first % 4 != 0) && row.IsLevelDivided == (first % 4 == 2),
+                "modern import legacy parity");
+            cases++;
+        }
+        Check(ModernSkillBCardDecoder.TryDecode(new[]{"","BASIC","0","120","2",
+            int.MinValue.ToString(),int.MaxValue.ToString(),int.MinValue.ToString()},1234,out var extreme)
+            && extreme.FirstData == 536870912 && extreme.SecondData == 536870911 &&
+            extreme.ThirdData == -536870912 && extreme.SubType == 32, "no Int16 or Int32 magnitude overflow");
+        foreach (string type in new[]{"0","117","124","125","130","255"})
+            Check(!ModernSkillBCardDecoder.TryDecode(new[]{"","BASIC","0",type,"0","8","0","0"},
+                1234,out _), "legacy/SP12 decoder untouched");
+        Check(ModernSkillBCardDecoder.ValidateRows(new[]{"\tVNUM\t1234",
+            "\tBASIC\t0\t120\t1\t8\t0\t0","\tBASIC\t0\t124\t3\t8\t0\t0",
+            "\tVNUM\t1235","\tBASIC\t0\t122\t2\t16\t0\t0"}) == 2, "preflight counts only modern rows");
+        foreach (string[] bad in new[]{
+            new[]{"\tBASIC\t0\t120\t0\t4\t0\t0"},
+            new[]{"\tVNUM\t1234","\tBASIC\t0\t118"},
+            new[]{"\tVNUM\t1234","\tBASIC\t0\t119\t25\t4\t0\t0"},
+            new[]{"\tVNUM\t1234","\tBASIC\t0\t121\t-1\t4\t0\t0"},
+            new[]{"\tVNUM\t1234","\tBASIC\t0\t122\t0\tbad\t0\t0"},
+            new[]{"\tVNUM\t1234","\tBASIC\t0\t123\t0\t4\t2147483648\t0"},
+            new[]{"\tVNUM\t1234","\tVNUM","\tBASIC\t0\t120\t0\t4\t0\t0"}
+        })
+        {
+            bool rejected = false;
+            try { ModernSkillBCardDecoder.ValidateRows(bad); }
+            catch (FormatException ex) { rejected = ex.Message.Contains("Skill.dat line"); }
+            Check(rejected, "malformed modern row rejected at preflight with line information");
+        }
+        Console.WriteLine($"[PASS] Modern specialist import: {cases} legacy parity cases, wide values, malformed rows and SP12 isolation.");
     }
 
     private static void ModernSpecialistGauge()

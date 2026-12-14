@@ -25,6 +25,10 @@ namespace NosGm.Parser.Import
 
         public void Import()
         {
+            // Preflight the exact source snapshot before any destructive BCard refresh.
+            var skillLines = File.ReadAllLines(FileSkillDat, Encoding.GetEncoding(1252));
+            int modernRows = ModernSkillBCardDecoder.ValidateRows(skillLines);
+            Logger.Log.Info($"[SP_MODERN_IMPORT] Validated {modernRows} skill BASIC rows of types 118–123");
             var existingSkills = DAOFactory.SkillDAO.LoadAll().Select(x => x.SkillVNum).ToHashSet();
 
             var skills = new List<SkillDTO>();
@@ -47,10 +51,8 @@ namespace NosGm.Parser.Import
 
             var counter = 0;
             var continueToRead = false;
-            using (var skillIdStream = new StreamReader(FileSkillDat, Encoding.GetEncoding(1252)))
             {
-                string line;
-                while ((line = skillIdStream.ReadLine()) != null)
+                foreach (string line in skillLines)
                 {
                     var currentLine = line.Split('\t');
 
@@ -149,8 +151,14 @@ namespace NosGm.Parser.Import
                     }
                     else if (currentLine.Length > 2 && currentLine[1] == "BASIC")
                     {
-                        // Always Parse Bcard
+                        // Modern specialist rows were validated before any DAO mutation.
+                        if (ModernSkillBCardDecoder.TryDecode(currentLine, skill.SkillVNum, out BCardDTO modernCard))
+                        {
+                            skillCards.Add(modernCard);
+                            continue;
+                        }
 
+                        // Preserve the existing decoder for all other families.
                         var type = (byte)int.Parse(currentLine[3]);
                         if (type == 0 || type == 255) continue;
 

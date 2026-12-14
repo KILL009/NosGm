@@ -41,6 +41,7 @@
     <Compile Include="../../Data/NosGm.Algorithm/SecondaryDamageService/ISecondaryDamageService.cs" Link="Production/Combat/ISecondaryDamageService.cs" />
     <Compile Include="../../Data/NosGm.Domain/BCardPipelineMonitor.cs" Link="Production/Combat/BCardPipelineMonitor.cs" />
     <Compile Include="../../Data/NosGm.DAL/NosGm.Data/BCardDTO.cs" Link="Production/Combat/BCardDTO.cs" />
+    <Compile Include="../../Data/NosGm.Program/NosGm.Parser/Import/ModernSkillBCardDecoder.cs" Link="Production/Parser/ModernSkillBCardDecoder.cs" />
     <Compile Include="../../Data/NosGm.GameObject/Helpers/BuffHelper.cs" Link="Production/Combat/BuffHelper.cs" />
     <Compile Include="../../Data/NosGm.GameObject/Helpers/CombatRules.cs" Link="Production/Combat/CombatRules.cs" />
     <Compile Include="../../Data/NosGm.Domain/BCardType.cs" Link="Production/Combat/BCardType.cs" />

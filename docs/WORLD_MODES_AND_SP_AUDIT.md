@@ -125,3 +125,50 @@ The previous source used Int32 gauge addition and Math.Abs(Int32) on data-driven
 Startup adds [SP_MORPH_AUDIT] for every loaded player morph and [SP_SUBTYPE_AUDIT] for modern item/skill BCard rows. Coverage values distinguish missing handler registration, known source switch case and unverified subtype. These are diagnostic classifications, not proof of runtime correctness. The audit requires a running World with its current data to enumerate actual loaded rows.
 
 Validation added: 280,400 bounded legacy arithmetic comparisons, Int32/Int64 extreme delta cases, existing duration checks and 1,024 subtype classifications. CI and live client replay remain required. No SQL schema, economic persistence, LocalDB/VHDX or global Windows changes; no modification to PR #292.
+
+## Specialist & Skill System 2.0: data integrity and evidence (13 December 2026)
+
+PR #296 was merged after all 13 workflows passed. This independent phase
+targets the unresolved families 118–123 without changing SP12, its gauge,
+or any economic persistence code.
+
+The community client-export reference
+(https://gist.github.com/noszanou/04f87cbde1db24870b72c88048f70bf3)
+identifies conditional armor/critical effects (118), heat-dependent
+modifiers (119), heat/sharpness/gravity resources (120), conditional
+resource effects (121), resource management (122) and pet-related and
+other effects (123). These descriptions are evidence of effect families,
+not a complete specification of the current client's formulas, IDs,
+limits, event phases or lifetimes. The repository's generated English
+BCard catalog and a current Skill.dat export were not available during
+this review. No speculative combat handler is registered.
+
+The existing ImportSkills BASIC decoder narrowed all three decoded
+parameters to Int16 even though BCardDTO and the EF entity use Int32.
+For 118–123 only, ModernSkillBCardDecoder now retains decoded Int32
+values, safely handles the magnitude of Int32.MinValue, validates subtype
+index/byte range and reports malformed numeric fields. The existing
+sign, scaling, division and subtype conventions are preserved, including
+negative remainder behavior; those conventions require separate client
+verification. Other types (including 124/125/130) retain the old decoder.
+The importer validates these modern rows against a single in-memory
+Skill.dat snapshot before deleting any old skill BCards. This is not
+a transaction covering the entire legacy importer; unrelated parse and
+DAO failures remain possible. No DB schema change.
+
+The World startup audit emits [SP_MODERN_EVIDENCE] per loaded direct
+specialist skill/item BCard row of types 118–123, including morph,
+static skill/item/card/row IDs, type/subtype, cast type, all three
+parameters and scale/divide flags. It does not log player or account
+state, and does not recursively enumerate referenced buff cards.
+Use the existing [SP_SUBTYPE_AUDIT] and missing-handler messages alongside
+these rows to select actual mechanics for the next implementation.
+
+TestKit links the production decoder and tests 9,360 ordinary decoding
+cases across all six families, wide values, malformed rows and SP12
+isolation. These are parser regressions, not gameplay certifications.
+Build and execution in CI are pending. To obtain evidence without
+sharing an entire production DB, start World with your current local
+data and share only the [SP_MODERN_EVIDENCE] lines. Alternatively
+supply current Skill.dat, Card.dat, BCard.dat and relevant translations;
+do not share account, character, mail or log tables.
