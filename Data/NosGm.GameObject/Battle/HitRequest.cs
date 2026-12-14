@@ -155,6 +155,23 @@ namespace NosGm.GameObject.Battle
                 LastHitContext = hitContext;
             }
 
+            // The verified Lunge effect is immediate at the resolved hit.
+            // Do not schedule it on the reusable per-BCard timer, which can
+            // otherwise cancel a prior impact or observe a later buff state.
+            if (executionPhase == BCardExecutionPhase.Hit && hitContext?.DamageResult != null &&
+                bcard.ForceDelay == 0 && DragonKnightRules.IsConditionalWound(bcard) &&
+                caster.Character?.UseSp == true &&
+                caster.Character.Morph == PinpointCriticalRules.DragonKnightMorph)
+            {
+                global::Game.Configuration.PluginFacility.HandleBCard(new BCardEvent
+                {
+                    BCard = bcard, Skill = Skill, Target = target, Caster = caster,
+                    FirstData = bcard.FirstData, CasterLevel = caster.Level,
+                    ExecutionPhase = executionPhase, CastContext = CastContext, HitContext = hitContext
+                });
+                return;
+            }
+
             bcard.ApplyBCards(target, caster, x, y, partnerBuffLevel, levelUpgraded,
                 executionPhase, CastContext, hitContext);
         }
