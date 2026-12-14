@@ -1,3 +1,4 @@
+using NosGm.Data;
 using NosGm.Domain;
 using NosGm.GameObject.Helpers;
 
@@ -54,7 +55,44 @@ internal static class CombatV3Scenarios
         Check(hp == 85 && mp == 60 && additionalHp == 0 && additionalMp == 0 &&
             hpNotices == 2 && mpNotices == 1, "composed shield and debit");
         ModernSpecialistGauge();
+        PinpointCritical();
         Console.WriteLine("[PASS] Combat v3 components: dedicated PvP map policy, HP/MP shield boundaries, notification count and composed resource consumption.");
+    }
+
+    private static void PinpointCritical()
+    {
+        // Three audited rows from the December 13 database export.
+        BCardDTO Row(short skill, byte subtype, int value) => new BCardDTO {
+            SkillVNum = skill, Type = 118, SubType = subtype, FirstData = value,
+            SecondData = 1462
+        };
+        var rows = new[] { Row(1729,41,10), Row(1731,31,50), Row(1731,41,50) };
+        int cases = 0;
+        foreach (int morph in new[]{0,45,46,47,48,51,55,58})
+        foreach (bool useSp in new[]{false,true})
+        foreach (bool active in new[]{false,true})
+        foreach (short skill in new short[]{0,1721,1729,1731,1951})
+        {
+            PinpointCriticalRules.GetBonuses(morph,useSp,skill,active,rows,out int chance,out int damage);
+            bool eligible = morph == 45 && useSp && active;
+            Check(chance == (eligible ? skill == 1729 ? 10 : skill == 1731 ? 50 : 0 : 0)
+                && damage == (eligible && skill == 1731 ? 50 : 0), "conditional critical fixture");
+            cases++;
+        }
+        var duplicate = Row(1731,41,50);
+        var wrongBuff = Row(1731,41,100); wrongBuff.SecondData = 1470;
+        var scaled = Row(1731,41,100); scaled.IsLevelScaled = true;
+        var item = Row(1731,41,100); item.ItemVNum = 1;
+        var invalid = Row(1731,31,int.MaxValue);
+        PinpointCriticalRules.GetBonuses(45,true,1731,true,
+            rows.Concat(new[]{duplicate,wrongBuff,scaled,item,invalid,null}),out int c,out int d);
+        Check(c == 50 && d == 50, "duplicate/malformed/unrelated rows cannot amplify audited bonuses");
+        PinpointCriticalRules.GetBonuses(45,true,1731,false,rows,out c,out d);
+        Check(c == 0 && d == 0, "buff removal takes effect at next calculation");
+        Check(PinpointCriticalRules.AddBonus(30,50)==80 &&
+              PinpointCriticalRules.AddBonus(int.MaxValue,50)==int.MaxValue &&
+              PinpointCriticalRules.AddBonus(30,0)==30,"bounded per-impact addition");
+        Console.WriteLine($"[PASS] Pinpoint conditional critical: {cases} eligibility cases plus malformed and duplicate rows.");
     }
 
     private static void ModernSpecialistGauge()
