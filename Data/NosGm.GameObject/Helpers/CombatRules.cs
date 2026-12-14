@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using NosGm.Data;
 using NosGm.Domain;
 
 namespace NosGm.GameObject.Helpers
@@ -130,6 +132,42 @@ namespace NosGm.GameObject.Helpers
         {
             return deadline < now;
         }
+    }
+
+    // The 2026-12-13 client/DB cross-check confirms these three direct
+    // skill rows. Scope the rule to Dragon Knight and the active Sharp
+    // Lance buff; other Type 118 shapes remain unimplemented.
+    public static class PinpointCriticalRules
+    {
+        public const short SharpLance = 1462;
+        public const int DragonKnightMorph = 45;
+
+        public static void GetBonuses(int morph, bool usingSpecialist, short skillVNum,
+            bool sharpLanceActive, IEnumerable<BCardDTO> rows, out int chance, out int damage)
+        {
+            chance = damage = 0;
+            if (!usingSpecialist || morph != DragonKnightMorph || !sharpLanceActive ||
+                (skillVNum != 1729 && skillVNum != 1731) || rows == null) return;
+
+            foreach (BCardDTO row in rows)
+            {
+                if (row == null || row.Type != (byte)BCardType.CardType.PinpointSkill ||
+                    row.SkillVNum != skillVNum || row.CardId.HasValue || row.ItemVNum.HasValue ||
+                    row.NpcMonsterVNum.HasValue || row.CastType != 0 || row.IsLevelScaled ||
+                    row.IsLevelDivided || row.SecondData != SharpLance || row.ThirdData != 0 ||
+                    row.FirstData <= 0 || row.FirstData > 100) continue;
+
+                // The audited skill has at most one row for each effect.
+                // Repeated imports must not stack identical bonuses.
+                if (row.SubType == 41)
+                    chance = Math.Max(chance, row.FirstData);
+                else if (skillVNum == 1731 && row.SubType == 31)
+                    damage = Math.Max(damage, row.FirstData);
+            }
+        }
+
+        internal static int AddBonus(int current, int bonus) =>
+            (int)Math.Min(int.MaxValue, (long)current + Math.Max(0, bonus));
     }
 
     // Pure modern-SP rules shared by the actual handlers, startup audit
