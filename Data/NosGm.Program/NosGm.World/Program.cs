@@ -371,6 +371,20 @@ namespace NosGm.World
 
                 Logger.Info($"[SP_MORPH_AUDIT] Morph={morph} Cards={cards.Count} Skills={skills.Count} " +
                             $"BCards={effects.Count} ModernSubtypes={modernEffects.Count}");
+                // Capture exact static data for the six unresolved families.
+                // This is startup-only and contains no account/character state.
+                foreach (var effect in effects.Where(row => row.Type >= 118 && row.Type <= 123)
+                    .OrderBy(row => row.Type).ThenBy(row => row.SubType)
+                    .ThenBy(row => row.SkillVNum).ThenBy(row => row.ItemVNum)
+                    .ThenBy(row => row.CardId).ThenBy(row => row.BCardId))
+                {
+                    Logger.Info($"[SP_MODERN_EVIDENCE] Morph={morph} SkillVNum={effect.SkillVNum} " +
+                                $"ItemVNum={effect.ItemVNum} CardId={effect.CardId} BCardId={effect.BCardId} " +
+                                $"Type={effect.Type} Subtype={effect.SubType} CastType={effect.CastType} " +
+                                $"FirstData={effect.FirstData} SecondData={effect.SecondData} ThirdData={effect.ThirdData} " +
+                                $"Scaled={effect.IsLevelScaled} Divided={effect.IsLevelDivided}");
+                }
+
                 foreach (var group in modernEffects)
                 {
                     var type = (BCardType.CardType)group.Key.Type;

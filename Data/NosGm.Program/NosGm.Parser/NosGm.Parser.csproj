@@ -93,6 +93,7 @@
     <Compile Include="Import\ImportShops.cs" />
     <Compile Include="Import\ImportShopSkills.cs" />
     <Compile Include="Import\ImportSkills.cs" />
+    <Compile Include="Import\ModernSkillBCardDecoder.cs" />
     <Compile Include="Import\ImportTeleporters.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
