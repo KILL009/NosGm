@@ -1376,7 +1376,9 @@ namespace NosGm.GameObject.Helpers
             // The modern bonuses belong to this impact only. Never store them
             // in the mutable BattleEntity statistics across targets/casts.
             int pinpointChance = 0, pinpointDamage = 0;
-            if (skill != null && realAttacker.Character != null && ReferenceEquals(realAttacker, attacker))
+            if (skill != null && (skill.SkillVNum == 1729 || skill.SkillVNum == 1731) &&
+                realAttacker.Character != null && ReferenceEquals(realAttacker, attacker) &&
+                attacker.Character.UseSp && attacker.Character.Morph == PinpointCriticalRules.DragonKnightMorph)
             {
                 PinpointCriticalRules.GetBonuses(attacker.Character.Morph, attacker.Character.UseSp,
                     skill.SkillVNum, attacker.HasBuff(PinpointCriticalRules.SharpLance),
@@ -1389,7 +1391,8 @@ namespace NosGm.GameObject.Helpers
                 if (ServerManager.RandomNumber() < ReduceCriticalReceivedChance[0])
                 {
                     attacker.CritRate -= (int)(attacker.CritRate * ReduceCriticalReceivedChance[1] / 100D);
-                    effectiveCritRate -= (int)(effectiveCritRate * ReduceCriticalReceivedChance[1] / 100D);
+                    effectiveCritRate = pinpointDamage == 0 ? attacker.CritRate :
+                        effectiveCritRate - (int)(effectiveCritRate * ReduceCriticalReceivedChance[1] / 100D);
                 }
             }
 
