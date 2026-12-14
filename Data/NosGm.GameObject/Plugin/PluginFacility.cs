@@ -1,3 +1,4 @@
+using NosGm.GameObject.Helpers;
 using Game.Configuration.BCards;
 using NosGm.Packets.Packets.ClientPackets;
 using NosGm.Core;
@@ -184,6 +185,35 @@ namespace Game.Configuration
             }
 
             var cardType = (CardType)evnt.BCard.Type;
+
+            // Row-specific classification: other subtypes and unexpected rows
+            // still flow through the normal missing-handler diagnostics.
+            var sourceCharacter = evnt.Caster.Character;
+            bool dragonKnight = sourceCharacter != null && sourceCharacter.UseSp &&
+                sourceCharacter.Morph == PinpointCriticalRules.DragonKnightMorph;
+            if (dragonKnight && (DragonKnightRules.IsImplementedPinpointCalculation(evnt.BCard) ||
+                DragonKnightRules.IsSharpnessGainRow(evnt.BCard) ||
+                DragonKnightRules.IsSharpnessCostRow(evnt.BCard)))
+            {
+                BCardPipelineMonitor.RecordPassiveSkipped();
+                return;
+            }
+
+            if (dragonKnight && DragonKnightRules.IsConditionalWound(evnt.BCard) &&
+                evnt.ExecutionPhase == BCardExecutionPhase.Hit && evnt.HitContext != null &&
+                ReferenceEquals(evnt.HitContext.Target, evnt.Target))
+            {
+                BCardDispatch.Execute<BCardEvent>(effect =>
+                {
+                    if (effect.HitContext.FinalDamage > 0 && effect.Target.Hp > 0 &&
+                        effect.Caster.HasBuff(PinpointCriticalRules.SharpLance) &&
+                        effect.Caster.CanAttackEntity(effect.Target))
+                        effect.Target.AddBuff(new Buff(DragonKnightRules.SeriousWound, effect.CasterLevel),
+                            effect.Caster);
+                }, evnt, exception => Logger.Error("[SP_PINPOINT_WOUND_FAILED]", exception));
+                return;
+            }
+
             if (!_bcardHandler.TryGetValue(cardType, out Action<BCardEvent> action))
             {
                 // Calculation-only BCards are data consumed by DamageHelper/stat loaders. They are not
