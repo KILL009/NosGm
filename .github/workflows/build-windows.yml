@@ -37,10 +37,24 @@ jobs:
       # MSBuild 17.14, which cannot load the repository-wide .NET 10 SDK.
       # Keep global.json on .NET 10, select only the SDK imports from .NET 9,
       # and disable the unused workload resolver exactly as local startup does.
-      - name: Install .NET 9 compatibility SDK
+      - name: Install repository .NET 10 and legacy compatibility SDK
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: |
+            10.0.x
+            9.0.x
+
+      - name: Verify selected repository SDK and initialize diagnostics
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:ARTIFACTS" | Out-Null
+          $minimum = [version]((Get-Content global.json -Raw | ConvertFrom-Json).sdk.version)
+          $selected = & dotnet --version
+          $code = $LASTEXITCODE
+          "Selected SDK: $selected; required: $minimum; exit: $code" | Set-Content "$env:ARTIFACTS/sdk-preflight.log"
+          if ($code -ne 0 -or $selected -notmatch '^10\.0\.[0-9]+$' -or [version]$selected -lt $minimum) {
+            throw "Repository .NET 10 SDK not installed."
+          }
 
       - name: Select compatible SDK imports for legacy MSBuild
         shell: pwsh
