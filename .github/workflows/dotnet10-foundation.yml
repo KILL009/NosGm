@@ -156,6 +156,11 @@ jobs:
         shell: powershell -NoLogo -NoProfile -NonInteractive -File {0}
         run: ./scripts/verify-dotnet10-foundation.ps1 -BuildPhase Runtime
 
+      - name: Verify patched NativeAOT x86 compiler, embedded payload and launcher regressions
+        timeout-minutes: 20
+        shell: pwsh
+        run: ./Launcher/scripts/verify-nativeaot-security.ps1
+
       - name: Verify final PenaltyRefresh gRPC authority contracts
         shell: powershell
         run: ./scripts/verify-communication-callback-shadow-identity-bridge.ps1
