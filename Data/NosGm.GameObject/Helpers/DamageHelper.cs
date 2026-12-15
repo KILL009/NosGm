@@ -26,7 +26,7 @@ namespace NosGm.GameObject.Helpers
             long previous = System.Threading.Interlocked.Read(ref _nextBlazeHoundTrace);
             if (now < previous || System.Threading.Interlocked.CompareExchange(
                 ref _nextBlazeHoundTrace, now + TimeSpan.TicksPerSecond * 5, previous) != previous) return;
-            NosGm.Core.Logger.Info($"[SP_ZERO_DAMAGE] Monster=1045 Reason={reason} HitMode=1");
+            global::NosGm.Core.Logger.Info($"[SP_ZERO_DAMAGE] Monster=1045 Reason={reason} HitMode=1");
         }
 
         #endregion

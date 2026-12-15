@@ -263,23 +263,81 @@ namespace NosGm.GameObject.Helpers
 
     // One instance per character. The same lock covers gain, activation
     // and debit. A rejected buff application leaves the accumulated points.
+    // One token per TargetHit invocation; never one token per AoE target.
+    public sealed class SharpnessCastTicket
+    {
+        internal readonly SharpnessCounter Owner;
+        internal readonly long Generation;
+        internal bool Consumed;
+
+        internal SharpnessCastTicket(SharpnessCounter owner, long generation)
+        {
+            Owner = owner;
+            Generation = generation;
+        }
+    }
+
     internal sealed class SharpnessCounter
     {
+        private readonly object _sync = new object();
         private int _points;
+        private long _generation;
 
         internal void Reset()
         {
-            lock (this) _points = 0;
+            lock (_sync)
+            {
+                _points = 0;
+                _generation++;
+            }
+        }
+
+        // Mutate specialist identity and invalidate outstanding casts atomically.
+        internal void SetValue<T>(ref T field, T value)
+        {
+            lock (_sync)
+            {
+                if (EqualityComparer<T>.Default.Equals(field, value)) return;
+                field = value;
+                _points = 0;
+                _generation++;
+            }
+        }
+
+        internal SharpnessCastTicket BeginCast(Func<bool> eligible)
+        {
+            lock (_sync)
+                return eligible() ? new SharpnessCastTicket(this, _generation) : null;
+        }
+
+        internal bool TryRecordCast(SharpnessCastTicket ticket, int gain,
+            Func<bool> eligible, Func<bool> activate, out bool activated, out int before, out int after)
+        {
+            lock (_sync)
+            {
+                before = after = _points;
+                activated = false;
+                if (ticket == null || !ReferenceEquals(ticket.Owner, this) ||
+                    ticket.Generation != _generation || ticket.Consumed || gain <= 0 || !eligible())
+                    return false;
+
+                ticket.Consumed = true;
+                activated = Record(gain, activate, out before, out after);
+                return true;
+            }
         }
 
         internal bool Record(int gain, Func<bool> activate, out int before, out int after)
         {
-            lock (this)
+            lock (_sync)
             {
                 before = _points;
+                long generation = _generation;
                 _points = DragonKnightRules.Accumulate(_points, gain);
                 bool activated = _points >= DragonKnightRules.ActivationThreshold && activate();
-                if (activated) _points = DragonKnightRules.ConsumeSharpLance(_points);
+                // A synchronous buff callback may itself change specialist identity.
+                if (activated && generation == _generation)
+                    _points = DragonKnightRules.ConsumeSharpLance(_points);
                 after = _points;
                 return activated;
             }

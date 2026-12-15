@@ -59,6 +59,7 @@ internal static class CombatV3Scenarios
         ModernSpecialistImport();
         PinpointCritical();
         DragonKnightSharpness();
+        DragonKnightCastLifecycle();
         Console.WriteLine("[PASS] Combat v3 components: dedicated PvP map policy, HP/MP shield boundaries, notification count and composed resource consumption.");
     }
 
@@ -167,6 +168,66 @@ internal static class CombatV3Scenarios
         counter.Reset();
         Check(!counter.Record(5,Activate,out before,out after) && before==0 && after==5,"specialist reset");
         Console.WriteLine("[PASS] Dragon Knight Sharpness: audited rows, conditional damage, boundary, rejected buff, concurrent gain/debit and reset.");
+    }
+
+    private static void DragonKnightCastLifecycle()
+    {
+        var state = new SharpnessCounter();
+        var other = new SharpnessCounter();
+        int morph = 45;
+        bool useSp = true;
+        bool Eligible() => useSp && morph == PinpointCriticalRules.DragonKnightMorph;
+        bool NeverActivate() => false;
+        bool Record(SharpnessCastTicket ticket, int gain = 5) =>
+            state.TryRecordCast(ticket, gain, Eligible, NeverActivate, out _, out _, out _);
+
+        var shared = state.BeginCast(Eligible);
+        int accepted = 0;
+        Parallel.For(0, 1000, _ =>
+        {
+            if (Record(shared)) Interlocked.Increment(ref accepted);
+        });
+        Check(accepted == 1, "one resource credit across concurrent AoE impacts");
+        Check(!other.TryRecordCast(shared, 5, Eligible, NeverActivate, out _, out _, out _),
+            "cast ticket cannot cross characters");
+        var distinct = state.BeginCast(Eligible);
+        Check(state.TryRecordCast(distinct, 5, Eligible, NeverActivate, out _, out int before, out int after) &&
+            before == 5 && after == 10, "distinct accepted cast credits independently");
+
+        var stale = state.BeginCast(Eligible);
+        state.SetValue(ref useSp, false);
+        Check(state.BeginCast(Eligible) == null, "no ticket outside specialist");
+        state.SetValue(ref useSp, true);
+        Check(!Record(stale), "old cast rejected after rapid unequip/re-equip");
+        var staleMorph = state.BeginCast(Eligible);
+        state.SetValue(ref morph, 46);
+        state.SetValue(ref morph, 45);
+        Check(!Record(staleMorph), "old cast rejected after morph ABA");
+
+        var unchanged = state.BeginCast(Eligible);
+        state.SetValue(ref morph, 45);
+        Check(state.TryRecordCast(unchanged, 5, Eligible, NeverActivate, out _, out before, out after) &&
+            before == 0 && after == 5, "real changes reset points; no-op assignments do not");
+
+        // Race an in-flight admitted cast against two specialist transitions.
+        // Either ordering is legal, but no old-generation points may survive.
+        for (int n = 0; n < 200; n++)
+        {
+            state.Reset();
+            var racing = state.BeginCast(Eligible);
+            Parallel.Invoke(
+                () => Record(racing, 60),
+                () =>
+                {
+                    state.SetValue(ref useSp, false);
+                    state.SetValue(ref useSp, true);
+                });
+            Check(!Record(racing), "raced cast cannot be replayed");
+            var next = state.BeginCast(Eligible);
+            Check(state.TryRecordCast(next, 5, Eligible, NeverActivate, out _, out before, out after) &&
+                before == 0 && after == 5, "no stale points in the new generation");
+        }
+        Console.WriteLine("[PASS] Dragon Knight cast lifecycle: 1,000 shared impacts and 200 specialist transition races.");
     }
 
     private static void PinpointCritical()

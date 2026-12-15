@@ -940,6 +940,7 @@ namespace NosGm.Extension.Extension.Packet
 
         public static void TargetHit(this ClientSession Session, int castingId, UserType targetType, int targetId, bool isPvp = false)
         {
+            var sharpnessCast = SharpnessRuntime.BeginCast(Session.Character);
             var shouldCancel = true;
             var isSacrificeSkill = false;
 
@@ -1713,7 +1714,7 @@ namespace NosGm.Extension.Extension.Packet
                                 return;
                             }
 
-                            SharpnessRuntime.RecordCast(Session.Character, ski.Skill);
+                            SharpnessRuntime.RecordCast(Session.Character, ski.Skill, sharpnessCast);
 
                             if (Session.Character.UseSp && ski.Skill.CastEffect != -1)
                             {
@@ -2276,7 +2277,7 @@ namespace NosGm.Extension.Extension.Packet
                                         if (Session.Character.UseSp &&
                                             Session.Character.Morph == PinpointCriticalRules.DragonKnightMorph &&
                                             Session.Character.BattleEntity.CanAttackEntity(playerToAttack.Character.BattleEntity))
-                                            SharpnessRuntime.RecordCast(Session.Character, ski.Skill);
+                                            SharpnessRuntime.RecordCast(Session.Character, ski.Skill, sharpnessCast);
 
                                         // We will check if there's a cooldown reduction in queue
                                         if (cooldownReduction != 0)
@@ -2579,7 +2580,7 @@ namespace NosGm.Extension.Extension.Packet
                                         if (Session.Character.UseSp &&
                                             Session.Character.Morph == PinpointCriticalRules.DragonKnightMorph &&
                                             Session.Character.BattleEntity.CanAttackEntity(monsterToAttack.BattleEntity))
-                                            SharpnessRuntime.RecordCast(Session.Character, ski.Skill);
+                                            SharpnessRuntime.RecordCast(Session.Character, ski.Skill, sharpnessCast);
 
                                         // We will check if there's a cooldown reduction in queue
                                         if (cooldownReduction != 0)
@@ -2767,7 +2768,7 @@ namespace NosGm.Extension.Extension.Packet
                                         if (Session.Character.UseSp &&
                                             Session.Character.Morph == PinpointCriticalRules.DragonKnightMorph &&
                                             Session.Character.BattleEntity.CanAttackEntity(mateToAttack.BattleEntity))
-                                            SharpnessRuntime.RecordCast(Session.Character, ski.Skill);
+                                            SharpnessRuntime.RecordCast(Session.Character, ski.Skill, sharpnessCast);
 
                                         // We will check if there's a cooldown reduction in queue
                                         if (cooldownReduction != 0)

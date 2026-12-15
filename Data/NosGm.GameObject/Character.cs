@@ -673,9 +673,7 @@ namespace NosGm.GameObject
             get => _morph;
             set
             {
-                if (_morph == value) return;
-                _morph = value;
-                Game.Configuration.BCards.SharpnessRuntime.Reset(this);
+                global::Game.Configuration.BCards.SharpnessRuntime.SetMorph(this, ref _morph, value);
             }
         }
 
@@ -924,9 +922,7 @@ namespace NosGm.GameObject
             get => _useSp;
             set
             {
-                if (_useSp == value) return;
-                _useSp = value;
-                Game.Configuration.BCards.SharpnessRuntime.Reset(this);
+                global::Game.Configuration.BCards.SharpnessRuntime.SetUseSp(this, ref _useSp, value);
             }
         }
 

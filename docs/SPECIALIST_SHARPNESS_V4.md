@@ -24,3 +24,9 @@ TestKit reuses the production counter/rules and tests six gain rows, duplicate r
 - NosMall configuration and unauthenticated TCP connect/disconnect are outside this PR.
 
 Keep PR draft until CI and live checks. Do not import the supplied SQL; no raw exports are included.
+
+## CI and cast lifecycle follow-up
+
+- Qualify the Blaze Hound logger and runtime type references from the global namespace. Master Library explicitly references the same Grpc.Core.Api 2.80.0 already used by Cluster.Contracts, because ConfigurationServiceClient directly uses RpcException.
+- Pet contracts compile through the existing legacy solution build graph with MSBuild 17 and .NET 9 SDK imports; global.json remains .NET 10. Restore PackageReference and packages.config dependencies with MSBuild and retain the tracked Directory.Build props/targets. The separate static pet contract check remains enabled.
+- Capture one generation-bound ticket at TargetHit entry and consume it at the existing accepted cast sites. Morph and UseSp transitions mutate identity and invalidate pending tickets under the same per-character lock. Component integration tests exercise the production ticket and counter across concurrent impacts, distinct casts, and rapid transitions. This is not network packet deduplication across independently admitted requests, nor a real World/client replay. Existing buff cleanup and official threshold/overflow uncertainties remain pending.
