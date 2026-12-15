@@ -1524,6 +1524,16 @@ namespace NosGm.GameObject.Battle
         public void AddBuff(Buff indicator, BattleEntity sender, bool noMessage = false, short x = 0, short y = 0,
             bool forced = false)
         {
+            bool traceArmour = MapMonster != null && indicator?.Card != null &&
+                (indicator.Card.CardId == DragonKnightRules.PiercedArmour ||
+                 indicator.Card.CardId == DragonKnightRules.FullyPiercedArmour) &&
+                string.Equals(Environment.GetEnvironmentVariable("NOSGM_SP_TRACE"), "1", StringComparison.Ordinal);
+            void TraceArmourAdmission(string reason)
+            {
+                if (traceArmour)
+                    global::NosGm.Core.Logger.Info($"[SP_ARMOUR_ADMISSION] Card={indicator.Card.CardId} Monster={MapMonster.MonsterVNum} Reason={reason}");
+            }
+
             int GetShellArmorEffectValue(ShellArmorEffectType effectType)
             {
                 return Character.ShellEffectArmor?.Where(s => s.Effect == (byte)effectType).FirstOrDefault()?.Value ??
@@ -1577,6 +1587,7 @@ namespace NosGm.GameObject.Battle
                                  b.Type == (byte)CardType.Move &&
                                  b.SubType == (byte)AdditionalTypes.Move.MoveSpeedDecreased)))
                     {
+                        TraceArmourAdmission("BossControlImmunity");
                         return;
                     }
                 }
@@ -1600,6 +1611,7 @@ namespace NosGm.GameObject.Battle
                                                                                                            buff.Type == (byte)CardType.BearSpirit && buff.SubType == (byte)AdditionalTypes.BearSpirit.IncreaseMaximumMP || buff.Type == (byte)CardType.MaxHPMP && newbuff.Type == (byte)CardType.MaxHPMP &&
                                                                                                            buff.SubType == newbuff.SubType || buff.Type == (byte)CardType.BearSpirit && newbuff.Type == (byte)CardType.BearSpirit && buff.SubType == newbuff.SubType)))))
                 {
+                    TraceArmourAdmission("ConflictingBuff");
                     return;
                 }
 
@@ -2045,6 +2057,7 @@ namespace NosGm.GameObject.Battle
                     MapInstance?.Broadcast($"eff {(byte)UserType} {MapEntityId} 4537");
                 }
                 MapInstance?.Broadcast($"bf_e {(short)UserType} {MapEntityId} {indicator.Card.CardId} 100");
+                TraceArmourAdmission(MapInstance != null ? "AdmittedAndBroadcastBfE" : "AdmittedWithoutMap");
 
                 BuffObservables[indicator.Card.CardId] = BuffExpiration.Schedule(
                     indicator.Card.Duration == 0 || indicator.Card.CardId == 62 ? buffTime : indicator.Card.Duration,

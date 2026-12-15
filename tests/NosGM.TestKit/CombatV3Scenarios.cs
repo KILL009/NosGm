@@ -60,6 +60,7 @@ internal static class CombatV3Scenarios
         PinpointCritical();
         DragonKnightSharpness();
         DragonKnightCastLifecycle();
+        DragonKnightArmour();
         Console.WriteLine("[PASS] Combat v3 components: dedicated PvP map policy, HP/MP shield boundaries, notification count and composed resource consumption.");
     }
 
@@ -107,6 +108,33 @@ internal static class CombatV3Scenarios
             Check(rejected, "malformed modern row rejected at preflight with line information");
         }
         Console.WriteLine($"[PASS] Modern specialist import: {cases} legacy parity cases, wide values, malformed rows and SP12 isolation.");
+    }
+
+    private static void DragonKnightArmour()
+    {
+        BCardDTO Row(short skill, int chance, int card) => new BCardDTO
+        { SkillVNum=skill, Type=25, SubType=11, FirstData=chance, SecondData=card };
+        Check(DragonKnightRules.IsArmourDebuffRow(Row(1726,50,1470),1726), "Lance Throw audited debuff");
+        Check(DragonKnightRules.IsArmourDebuffRow(Row(1729,100,1471),1729), "Armour Demolition audited debuff");
+        Check(!DragonKnightRules.IsArmourDebuffRow(Row(1726,100,1470),1726), "wrong probability");
+        Check(!DragonKnightRules.IsArmourDebuffRow(Row(1729,100,1470),1729), "wrong card");
+        Check(!DragonKnightRules.IsArmourDebuffRow(Row(1726,50,1470),1729), "wrong skill");
+        var malformed = Row(1726,50,1470);
+        malformed.CastType = 1;
+        Check(!DragonKnightRules.IsArmourDebuffRow(malformed,1726), "delayed row excluded");
+        malformed.CastType = 0;
+        malformed.ThirdData = 1;
+        Check(!DragonKnightRules.IsArmourDebuffRow(malformed,1726), "unexpected third data");
+        for (int mode=0; mode<8; mode++)
+        foreach (bool sp in new[] {false,true})
+        foreach (int morph in new[] {0,45,46})
+        foreach (int damage in new[] {0,1,100})
+        foreach (int hp in new[] {0,1,100})
+            Check(DragonKnightRules.CanApplyArmourDebuff(sp,morph,damage,mode,hp) ==
+                (sp && morph==45 && damage>0 && (mode==0 || mode==3) && hp>0), "armour impact eligibility");
+        Check(CombatRules.RollBelow(49,50) && !CombatRules.RollBelow(50,50) &&
+            CombatRules.RollBelow(99,100), "original probability boundaries");
+        Console.WriteLine("[PASS] Dragon Knight armour: audited rows, probability boundaries and 432 impact eligibility cases.");
     }
 
     private static void DragonKnightSharpness()

@@ -82,6 +82,10 @@ namespace Game.Configuration.BCards
 
         public DamageCalculationResult DamageResult { get; set; }
 
+        private int _dragonKnightArmourAttempted;
+        internal bool TryMarkDragonKnightArmour() =>
+            System.Threading.Interlocked.Exchange(ref _dragonKnightArmourAttempted, 1) == 0;
+
         private int _dragonKnightWoundApplied;
 
         internal bool TryMarkDragonKnightWound() =>

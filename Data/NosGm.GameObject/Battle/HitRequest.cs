@@ -176,6 +176,66 @@ namespace NosGm.GameObject.Battle
                 executionPhase, CastContext, hitContext);
         }
 
+        // Monster impacts omitted direct skill Buff rows. Restore only the
+        // two evidenced armour rows through the normal resistance handler.
+        internal void ApplyDragonKnightArmourToMonster(BattleEntity target, BattleEntity caster,
+            int appliedDamage, int hitMode)
+        {
+            var character = caster?.Character;
+            var skill = Skill;
+            if (character == null || target?.MapMonster == null || skill == null ||
+                (skill.SkillVNum != 1726 && skill.SkillVNum != 1729))
+                return;
+
+            bool trace = string.Equals(Environment.GetEnvironmentVariable("NOSGM_SP_TRACE"), "1",
+                StringComparison.Ordinal);
+            void Trace(string reason)
+            {
+                if (trace)
+                    global::NosGm.Core.Logger.Info($"[SP_ARMOUR_ROUTE] Skill={skill.SkillVNum} Monster={target.MapMonster.MonsterVNum} Reason={reason} Damage={appliedDamage} HitMode={hitMode}");
+            }
+
+            if (!DragonKnightRules.CanApplyArmourDebuff(character.UseSp, character.Morph,
+                appliedDamage, hitMode, target.Hp))
+            {
+                Trace("IneligibleImpact");
+                return;
+            }
+
+            var context = LastHitContext;
+            if (context?.DamageResult == null || context.Target == null || target.MapInstance == null ||
+                context.Target.UserType != target.UserType ||
+                context.Target.MapEntityId != target.MapEntityId ||
+                !ReferenceEquals(context.Target.MapInstance, target.MapInstance) ||
+                !ReferenceEquals(caster.MapInstance, target.MapInstance) ||
+                !caster.CanAttackEntity(target))
+            {
+                Trace("InvalidHitContext");
+                return;
+            }
+
+            var row = SkillBCards?.FirstOrDefault(b =>
+                DragonKnightRules.IsArmourDebuffRow(b, skill.SkillVNum) && b.ForceDelay == 0);
+            if (row == null)
+            {
+                Trace("MissingAuditedRow");
+                return;
+            }
+            if (!context.TryMarkDragonKnightArmour())
+            {
+                Trace("DuplicateImpact");
+                return;
+            }
+
+            Trace("Dispatch");
+            global::Game.Configuration.PluginFacility.HandleBCard(new BCardEvent
+            {
+                BCard = row, Skill = skill, Target = target, Caster = caster,
+                FirstData = row.FirstData, CasterLevel = caster.Level,
+                ExecutionPhase = BCardExecutionPhase.Hit, CastContext = CastContext, HitContext = context
+            });
+        }
+
         public HitContext CreateHitContext(BattleEntity target, int hitIndex = 0)
         {
             return new HitContext

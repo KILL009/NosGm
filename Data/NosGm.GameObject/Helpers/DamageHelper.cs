@@ -1507,9 +1507,13 @@ namespace NosGm.GameObject.Helpers
                      skill.SkillVNum == 1727 || skill.SkillVNum == 1731))
                 {
                     int pinpointPercent = DragonKnightRules.PinpointPercent(skill.SkillVNum, skill.BCards);
-                    totalDamage = DragonKnightRules.ApplyPinpoint(totalDamage, pinpointPercent,
-                        defender.HasBuff(DragonKnightRules.PiercedArmour) ||
-                        defender.HasBuff(DragonKnightRules.FullyPiercedArmour));
+                    bool pierced = defender.HasBuff(DragonKnightRules.PiercedArmour);
+                    bool fullyPierced = defender.HasBuff(DragonKnightRules.FullyPiercedArmour);
+                    int beforePinpoint = totalDamage;
+                    totalDamage = DragonKnightRules.ApplyPinpoint(totalDamage, pinpointPercent, pierced || fullyPierced);
+                    if (defender.MapMonster != null &&
+                        string.Equals(Environment.GetEnvironmentVariable("NOSGM_SP_TRACE"), "1", StringComparison.Ordinal))
+                        global::NosGm.Core.Logger.Info($"[SP_PINPOINT_DAMAGE] Skill={skill.SkillVNum} Monster={defender.MapMonster.MonsterVNum} Pierced={pierced} FullyPierced={fullyPierced} Percent={pinpointPercent} Before={beforePinpoint} After={totalDamage}");
                 }
 
                 if (realAttacker != attacker) totalDamage /= 2;

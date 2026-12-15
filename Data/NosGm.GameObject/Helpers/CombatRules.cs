@@ -217,6 +217,17 @@ namespace NosGm.GameObject.Helpers
             row.CastType == 0 && !row.IsLevelScaled && !row.IsLevelDivided &&
             row.FirstData == SharpLanceCost && row.SecondData == 0 && row.ThirdData == 0;
 
+        // Verified direct rows 24946 and 24957 from the supplied SQL.
+        public static bool IsArmourDebuffRow(BCardDTO row, short skill) =>
+            IsDirect(row, skill, 25, 11) &&
+            ((skill == 1726 && row.FirstData == 50 && row.SecondData == PiercedArmour) ||
+             (skill == 1729 && row.FirstData == 100 && row.SecondData == FullyPiercedArmour));
+
+        public static bool CanApplyArmourDebuff(bool usingSpecialist, int morph,
+            int damage, int hitMode, double remainingHp) =>
+            usingSpecialist && morph == PinpointCriticalRules.DragonKnightMorph &&
+            damage > 0 && (hitMode == 0 || hitMode == 3) && remainingHp > 0;
+
         public static bool IsConditionalWound(BCardDTO row) =>
             IsDirect(row, 1721, 118, 52) && row.FirstData == PinpointCriticalRules.SharpLance &&
             row.SecondData == SeriousWound;

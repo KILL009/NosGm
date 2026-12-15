@@ -211,6 +211,23 @@ try {
     $target.RemoveBuff($id1, $false)
     Assert-Equal 1 $effect.Count "duplicate removal is inert"
 
+    # Compiled monster admission/retention and damage condition using synthetic
+    # resolved card metadata; no production catalog or live map/packet receiver.
+    foreach ($cardId in @(1470,1471)) {
+        $armour = New-TestBuff ([int16]$cardId)
+        $armour.Card.BuffType = [NosGm.Domain.BuffType]::Bad
+        $armour.Card.Duration = 100
+        $target.AddBuff($armour, $attacker, $true, 0, 0, $false)
+        Assert-Equal $true ($target.HasBuff([int16]$cardId)) "compiled monster armour admission $cardId"
+        Assert-Equal 125 ([NosGm.GameObject.Helpers.DragonKnightRules]::ApplyPinpoint(100,25,$target.HasBuff([int16]$cardId))) "compiled conditional damage $cardId"
+        $target.RemoveBuff([int16]$cardId, $false)
+        Assert-Equal $false ($target.HasBuff([int16]$cardId)) "compiled armour removal $cardId"
+    }
+    $gate = $hitA.GetType().GetMethod("TryMarkDragonKnightArmour", [Reflection.BindingFlags]"Instance,NonPublic")
+    Assert-Equal $true ($gate.Invoke($hitA,@())) "armour first impact"
+    Assert-Equal $false ($gate.Invoke($hitA,@())) "armour duplicate impact"
+    Assert-Equal $true ($gate.Invoke($hitB,@())) "armour independent target"
+
     # Invoke the actual private persistent-rule gate, not a cloned lock.
     # Its contract is deduplication of the most recent trigger only.
     $outer = $assembly.GetType("NosGm.GameObject.SpecialDamageAndExplosionsRuntime", $true)
@@ -233,7 +250,7 @@ try {
 finally {
     foreach ($entity in @($attacker, $target)) {
         if ($null -eq $entity) { continue }
-        foreach ($id in @($id1, $id2)) { $entity.RemoveBuff($id, $true) }
+        foreach ($id in @($id1, $id2, [int16]1470, [int16]1471)) { $entity.RemoveBuff($id, $true) }
         foreach ($timer in $entity.BuffObservables.GetAllItems()) { if ($null -ne $timer) { $timer.Dispose() } }
         foreach ($effect in $entity.BCardDisposables.GetAllItems()) { if ($null -ne $effect) { $effect.Dispose() } }
         $entity.BuffObservables.Dispose()
