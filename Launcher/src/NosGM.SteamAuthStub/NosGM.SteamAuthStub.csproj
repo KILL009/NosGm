@@ -25,13 +25,11 @@
   <Target Name="RequirePatchedNativeAotSdk" BeforeTargets="ProcessFrameworkReferences;PrepareForBuild"
           Condition="'$(DesignTimeBuild)' != 'true'">
     <Error Condition="'$(NETCoreSdkVersion)' == ''" Text="Unable to identify the NativeAOT SDK version." />
-    <Error Condition="'$(NETCoreSdkVersion)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(NETCoreSdkVersion)', '^10\.0\.[0-9]+
-))"
+    <Error Condition="'$(NETCoreSdkVersion)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(NETCoreSdkVersion)', '^10\.0\.[0-9]+$'))"
            Text="NativeAOT requires a stable .NET 10 SDK (10.0.405 or newer)." />
     <Error Condition="'$(NETCoreSdkVersion)' != '' and $([MSBuild]::VersionLessThan('$(NETCoreSdkVersion)', '10.0.405'))"
            Text="NativeAOT security baseline: install .NET SDK 10.0.405 or newer. CVE-2026-111497." />
-    <Error Condition="'$(RuntimeFrameworkVersion)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(RuntimeFrameworkVersion)', '^10\.0\.[0-9]+
-))"
+    <Error Condition="'$(RuntimeFrameworkVersion)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(RuntimeFrameworkVersion)', '^10\.0\.[0-9]+$'))"
            Text="NativeAOT runtime override must be a stable .NET 10 servicing version." />
     <Error Condition="'$(RuntimeFrameworkVersion)' != '' and $([MSBuild]::VersionLessThan('$(RuntimeFrameworkVersion)', '10.0.16'))"
            Text="NativeAOT runtime override is below the NosGM 10.0.16 security baseline." />
