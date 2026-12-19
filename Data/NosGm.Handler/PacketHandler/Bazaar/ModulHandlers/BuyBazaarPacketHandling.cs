@@ -82,6 +82,11 @@ namespace NosGm.Handler.Bazaar
             BazaarPurchasePlan committedPlan;
             lock (Session.Character.Inventory)
             {
+                if (!Session.Character.TrySaveEconomicCheckpoint())
+                {
+                    SendFailure(BazaarPurchaseResult.StateChanged);
+                    return;
+                }
                 if (!TryBuildPlan(listing, sourceDto, packet.Amount, totalPrice, out BazaarPurchasePlan plan,
                         out BazaarPurchaseResult planningResult))
                 {
@@ -90,7 +95,7 @@ namespace NosGm.Handler.Bazaar
                 }
 
                 BazaarPurchaseResult result = BazaarPurchaseService.Instance.Commit(plan.Commit);
-                if (result != BazaarPurchaseResult.Success && result != BazaarPurchaseResult.AlreadyCommitted)
+                if (result != BazaarPurchaseResult.Success)
                 {
                     SendFailure(result);
                     return;
@@ -187,6 +192,8 @@ namespace NosGm.Handler.Bazaar
                 BazaarItemId = listing.BazaarItemId,
                 BuyerAccountId = Session.Account.AccountId,
                 BuyerCharacterId = Session.Character.CharacterId,
+                BuyerSessionEpoch = Session.Character.EconomySessionEpoch,
+                BuyerWalletRevisionBefore = Session.Character.PersistedWalletRevision,
                 SellerCharacterId = listing.SellerId,
                 BazaarItemInstanceId = listing.ItemInstanceId,
                 ItemVNum = source.ItemVNum,
@@ -324,8 +331,11 @@ namespace NosGm.Handler.Bazaar
                 }
             }
 
+            Session.Character.TrackCommittedInventory(plan.BuyerBefore.Select(item => item.Id), plan.Commit.BuyerItemsAfter);
             Session.Character.Gold = plan.Commit.BuyerGoldAfter;
             Session.Character.GoldBank = plan.Commit.BuyerGoldBankAfter;
+            Session.Character.MarkWalletPersisted(plan.Commit.BuyerGoldAfter, plan.Commit.BuyerGoldBankAfter);
+            Session.Character.PersistedWalletRevision = plan.Commit.BuyerWalletRevisionAfter;
             Session.SendPacket(Session.Character.GenerateGold());
             Session.SendPacket($"rc_buy 1 {plan.Commit.ItemVNum} {sellerName} " +
                                $"{plan.Commit.Amount} {plan.Commit.UnitPrice} 0 0 0");

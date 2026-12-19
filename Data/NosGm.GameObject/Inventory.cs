@@ -585,42 +585,33 @@ namespace NosGm.GameObject
 
         public void FDepositItem(InventoryType inventory, byte slot, short amount, byte newSlot, ref ItemInstance item, ref ItemInstance itemdest)
         {
-            if (item == null)
+            itemdest = null;
+            if (Owner?.Family == null || item == null || amount <= 0) return;
+            lock (this)
             {
-                return;
-            }
-            if (item.Item.IsTradable == false)
-            {
-                return;
-            }
-            if (item != null && amount <= item.Amount && amount > 0 && item.Item.IsTradable && !item.IsBound)
-            {
-                FamilyCharacter fhead = Owner.Family?.FamilyCharacters.Find(s => s.Authority == FamilyAuthority.Head);
-                if (fhead == null)
-                {
-                    return;
-                }
-                MoveItem(inventory, InventoryType.FamilyWareHouse, slot, amount, newSlot, out item, out itemdest);
-                itemdest.CharacterId = fhead.CharacterId;
-                DAOFactory.ItemInstanceDAO.InsertOrUpdate(itemdest);
-                Owner.Session.SendPacket(item != null ? item.GenerateInventoryAdd() : UserInterfaceHelper.Instance.GenerateInventoryRemove(inventory, slot));
-                if (itemdest != null)
-                {
-                    foreach (FamilyCharacter character in Owner.Family.FamilyCharacters.Where(c => c != null).ToList())
-                    {
-                        ClientSession sess = ServerManager.Instance.GetSessionByCharacterId(character.CharacterId);
+                item = LoadBySlotAndType(slot, inventory);
+                if (item == null || item.Item == null || !item.Item.IsTradable || item.IsBound ||
+                    item.Amount < amount || !Owner.TrySaveEconomicCheckpoint()) return;
 
-                        if (sess != null)
-                        {
-                            if (sess.Character.IsUsingFamilyWarehouse)
-                            {
-                                sess.SendPacket(itemdest.GenerateFStash());
-                            }
-                        }
-                    }
-                    Owner.Family?.InsertFamilyLog(FamilyLogType.WareHouseAdded, Owner.Name, message: $"{itemdest.ItemVNum}|{amount}");
-                    DeleteById(itemdest.Id);
-                }
+                Guid originalId = item.Id;
+                long familyId = Owner.Family.FamilyId;
+                var committed = DAOFactory.FamilyCharacterDAO.DepositWarehouse(
+                    familyId, Owner.CharacterId, Owner.EconomySessionEpoch,
+                    originalId, item.PersistedVersion, amount, newSlot);
+                if (committed == null) return;
+                Remove(originalId);
+                var remaining = committed.SingleOrDefault(i => i.Type != InventoryType.FamilyWareHouse);
+                var deposited = committed.Single(i => i.Type == InventoryType.FamilyWareHouse);
+                item = remaining == null ? null : new ItemInstance(remaining);
+                itemdest = new ItemInstance(deposited);
+                if (item != null) this[item.Id] = item;
+                Owner.TrackCommittedInventory(new[] { originalId }, committed);
+                Owner.Session.SendPacket(item != null ? item.GenerateInventoryAdd() :
+                    UserInterfaceHelper.Instance.GenerateInventoryRemove(inventory, slot));
+                Owner.Family.InsertFamilyLog(FamilyLogType.WareHouseAdded, Owner.Name,
+                    message: $"{deposited.ItemVNum}|{amount}");
+                // Refresh from committed SQL across channels, not from a stale cache.
+                ServerManager.Instance.FamilyRefresh(familyId);
             }
         }
 

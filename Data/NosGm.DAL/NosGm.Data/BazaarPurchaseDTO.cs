@@ -36,6 +36,10 @@ namespace NosGm.Data
 
         public long BuyerCharacterId { get; set; }
 
+        public long BuyerSessionEpoch { get; set; }
+        public long? BuyerWalletRevisionBefore { get; set; }
+        public long? BuyerWalletRevisionAfter { get; set; }
+
         public long SellerCharacterId { get; set; }
 
         public Guid BazaarItemInstanceId { get; set; }

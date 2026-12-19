@@ -144,6 +144,10 @@ namespace NosGm.GameObject
             Gender = input.Gender;
             Gold = input.Gold;
             GoldBank = input.GoldBank;
+            EconomySessionEpoch = input.EconomySessionEpoch;
+            PersistedGold = input.PersistedGold;
+            PersistedGoldBank = input.PersistedGoldBank;
+            PersistedWalletRevision = input.PersistedWalletRevision;
             GroupRequestBlocked = input.GroupRequestBlocked;
             HairColor = input.HairColor;
             HairStyle = input.HairStyle;
@@ -7861,30 +7865,90 @@ namespace NosGm.GameObject
             }
         }
 
+        // Durable IDs captured at login and advanced only by successful
+        // checkpoints/atomic operations. Absence from live inventory alone
+        // does not authorize deleting a newly discovered database row.
+        private readonly Dictionary<Guid, ItemInstanceDTO> _persistedInventory = new Dictionary<Guid, ItemInstanceDTO>();
+        private bool _inventoryBaselineLoaded;
+
+        private static ItemInstanceDTO InventoryBaseline(ItemInstanceDTO item)
+        {
+            return new ItemInstanceDTO { Id = item.Id, CharacterId = item.CharacterId,
+                Type = item.Type, PersistedVersion = item.PersistedVersion };
+        }
+
+        public void TrackCommittedInventory(IEnumerable<Guid> affectedIds, IEnumerable<ItemInstanceDTO> durableItems)
+        {
+            foreach (Guid id in affectedIds) _persistedInventory.Remove(id);
+            foreach (var item in durableItems)
+                if (item.CharacterId == CharacterId && item.Type != InventoryType.Bazaar &&
+                    item.Type != InventoryType.FamilyWareHouse && !string.IsNullOrEmpty(item.PersistedVersion))
+                    _persistedInventory[item.Id] = InventoryBaseline(item);
+        }
+
+        public bool TrySaveEconomicCheckpoint()
+        {
+            if (Inventory == null || !_inventoryBaselineLoaded) return false;
+            lock (Inventory)
+            {
+                var character = DeepCopy();
+                var originals = Inventory.GetAllItems().Where(i => i.Type != InventoryType.Bazaar &&
+                    i.Type != InventoryType.FamilyWareHouse).ToList();
+                var snapshots = originals.Select(i => (ItemInstanceDTO)i.DeepCopy()).ToList();
+                foreach (var snapshot in snapshots)
+                {
+                    if (string.IsNullOrEmpty(snapshot.PersistedVersion) &&
+                        _persistedInventory.TryGetValue(snapshot.Id, out var baseline))
+                        snapshot.PersistedVersion = baseline.PersistedVersion;
+                }
+                var ids = new HashSet<Guid>(snapshots.Select(i => i.Id));
+                var deletions = _persistedInventory.Values.Where(i => !ids.Contains(i.Id)).ToList();
+                var result = DAOFactory.CharacterDAO.SaveEconomyAsync(character, snapshots, deletions)
+                    .ConfigureAwait(false).GetAwaiter().GetResult();
+                if (result != global::NosGm.Data.Enums.SaveResult.Updated) return false;
+
+                MarkWalletPersisted(character.Gold, character.GoldBank);
+                PersistedWalletRevision = character.PersistedWalletRevision;
+                for (int i = 0; i < originals.Count; i++)
+                {
+                    if (originals[i].Id != snapshots[i].Id) continue;
+                    originals[i].PersistedVersion = snapshots[i].PersistedVersion;
+                    originals[i].EquipmentSerialId = snapshots[i].EquipmentSerialId;
+                }
+                _persistedInventory.Clear();
+                foreach (var item in snapshots) _persistedInventory[item.Id] = InventoryBaseline(item);
+                return true;
+            }
+        }
+
         public void LoadInventory()
         {
             IEnumerable<ItemInstanceDTO> inventories = DAOFactory.ItemInstanceDAO.LoadByCharacterId(CharacterId)
                 .Where(s => s.Type != InventoryType.FamilyWareHouse).ToList();
             IEnumerable<CharacterDTO> characters = DAOFactory.CharacterDAO.LoadAllByAccount(Session.Account.AccountId);
-            IEnumerable<Guid> warehouseInventoryIds = new List<Guid>();
+            _inventoryBaselineLoaded = false;
+            _persistedInventory.Clear();
 
             foreach (CharacterDTO character in characters.Where(s => s.CharacterId != CharacterId))
             {
                 IEnumerable<ItemInstanceDTO> characterWarehouseInventory = DAOFactory.ItemInstanceDAO
                     .LoadByCharacterId(character.CharacterId).Where(s => s.Type == InventoryType.Warehouse).ToList();
                 inventories = inventories.Concat(characterWarehouseInventory);
-                warehouseInventoryIds =
-                    warehouseInventoryIds.Concat(characterWarehouseInventory.Select(i => i.Id).ToList());
+
             }
 
-            DAOFactory.ItemInstanceDAO.DeleteGuidList(warehouseInventoryIds);
+            // Preserve durable shared warehouse rows until the versioned checkpoint
+            // moves ownership within the verified account. Never delete them on login.
 
             Inventory = new Inventory(this);
             foreach (ItemInstanceDTO inventory in inventories)
             {
+                if (inventory.Type != InventoryType.Bazaar && inventory.Type != InventoryType.FamilyWareHouse)
+                    _persistedInventory[inventory.Id] = InventoryBaseline(inventory);
                 inventory.CharacterId = CharacterId;
                 Inventory[inventory.Id] = new ItemInstance(inventory);
             }
+            _inventoryBaselineLoaded = true;
         }
 
         public void LoadQuicklists()

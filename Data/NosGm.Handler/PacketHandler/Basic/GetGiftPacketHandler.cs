@@ -52,7 +52,9 @@ namespace NosGm.Handler.PacketHandler.Basic
 
                 if (getGiftPacket.Type == 4 && mail.AttachmentVNum.HasValue)
                 {
-                    ClaimAttachment(giftId, mail);
+                    if (Session.Character.Inventory == null) return;
+                    lock (Session.Character.Inventory)
+                        ClaimAttachment(giftId, mail);
                 }
                 else if (getGiftPacket.Type == 5)
                 {
@@ -77,11 +79,25 @@ namespace NosGm.Handler.PacketHandler.Basic
             var itemInstance = inventory.GetItemInstanceById(itemInstanceId);
             var newlyCreated = false;
 
+            if (itemInstance != null && (itemInstance.CharacterId != Session.Character.CharacterId ||
+                itemInstance.ItemVNum != itemVNum))
+            {
+                Session.SendPacket(UserInterfaceHelper.GenerateMsg("Parcel identity changed. Contact a GM.", 0));
+                return;
+            }
+
             if (itemInstance == null)
             {
                 var persisted = DAOFactory.ItemInstanceDAO.LoadById(itemInstanceId);
                 if (persisted != null)
                 {
+                    if (persisted.CharacterId != Session.Character.CharacterId ||
+                        persisted.ItemVNum != itemVNum || persisted.Type == InventoryType.Bazaar ||
+                        persisted.Type == InventoryType.FamilyWareHouse)
+                    {
+                        Session.SendPacket(UserInterfaceHelper.GenerateMsg("Parcel identity changed. Contact a GM.", 0));
+                        return;
+                    }
                     itemInstance = new ItemInstance(persisted);
                     var occupied = inventory.LoadBySlotAndType(itemInstance.Slot, itemInstance.Type);
                     if (occupied == null)
@@ -102,7 +118,7 @@ namespace NosGm.Handler.PacketHandler.Basic
                 }
                 else
                 {
-                    itemInstance = NosGm.GameObject.Inventory.InstantiateItemInstance(
+                    itemInstance = global::NosGm.GameObject.Inventory.InstantiateItemInstance(
                         itemVNum,
                         Session.Character.CharacterId,
                         mail.AttachmentAmount > 0 ? mail.AttachmentAmount : (short)1);
@@ -129,7 +145,7 @@ namespace NosGm.Handler.PacketHandler.Basic
                         return;
                     }
 
-                    if (DAOFactory.ItemInstanceDAO.InsertOrUpdate(itemInstance) == null)
+                    if (!Session.Character.TrySaveEconomicCheckpoint())
                     {
                         inventory.DeleteById(itemInstance.Id);
                         Session.SendPacket(UserInterfaceHelper.Instance.GenerateInventoryRemove(
@@ -141,6 +157,20 @@ namespace NosGm.Handler.PacketHandler.Basic
 
                     newlyCreated = true;
                 }
+            }
+
+            if (!newlyCreated && !Session.Character.TrySaveEconomicCheckpoint())
+            {
+                Session.SendPacket(UserInterfaceHelper.GenerateMsg("Parcel could not be saved. Try again.", 0));
+                return;
+            }
+
+            // Only register a row we know was durably loaded or saved; do not
+            // elevate a purely in-memory parcel to a persisted baseline.
+            if (!string.IsNullOrEmpty(itemInstance.PersistedVersion))
+            {
+                lock (inventory)
+                    Session.Character.TrackCommittedInventory(new[] { itemInstance.Id }, new[] { itemInstance });
             }
 
             var traceSource = mail.DeliverySource == ItemTraceSource.Unknown

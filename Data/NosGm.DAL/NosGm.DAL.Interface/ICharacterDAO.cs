@@ -25,6 +25,11 @@ namespace NosGm.DAL.Interface
 
         Task<SaveResult> InsertOrUpdateAsync(CharacterDTO character);
 
+        CharacterDTO BeginEconomySession(long accountId, long characterId);
+
+        Task<SaveResult> SaveEconomyAsync(CharacterDTO character, IEnumerable<ItemInstanceDTO> items,
+            IEnumerable<ItemInstanceDTO> expectedDeletions);
+
         IEnumerable<CharacterDTO> LoadAll();
 
         IEnumerable<CharacterDTO> LoadAllByAccount(long accountId);

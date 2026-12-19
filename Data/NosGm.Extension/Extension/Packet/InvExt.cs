@@ -112,6 +112,14 @@ namespace NosGm.Extension.Extension.Packet
 
             try
             {
+                // Flush only version-validated legitimate changes, not a blind
+                // copy of the live inventory. Both inventory monitors are held.
+                if (!source.TrySaveEconomicCheckpoint() || !target.TrySaveEconomicCheckpoint())
+                {
+                    commitResult = TradeCommitResult.Conflict;
+                    return false;
+                }
+
                 if (!TryBuildPlan(source, target, sourceInfo, targetInfo, GameConfiguration.MaxGold, out var plan))
                 {
                     commitResult = TradeCommitResult.Conflict;
@@ -119,8 +127,7 @@ namespace NosGm.Extension.Extension.Packet
                 }
 
                 commitResult = TradeCommitService.Instance.Commit(plan.Commit);
-                if (commitResult != TradeCommitResult.Success &&
-                    commitResult != TradeCommitResult.AlreadyCommitted)
+                if (commitResult != TradeCommitResult.Success)
                 {
                     return false;
                 }
@@ -221,6 +228,10 @@ namespace NosGm.Extension.Extension.Packet
                 OperationId = sourceInfo.OperationId,
                 FirstCharacterId = source.CharacterId,
                 SecondCharacterId = target.CharacterId,
+                FirstSessionEpoch = source.EconomySessionEpoch,
+                SecondSessionEpoch = target.EconomySessionEpoch,
+                FirstWalletRevisionBefore = source.PersistedWalletRevision,
+                SecondWalletRevisionBefore = target.PersistedWalletRevision,
                 FirstGoldBefore = source.Gold,
                 FirstGoldAfter = sourceGoldAfter,
                 FirstGoldBankBefore = source.GoldBank,
@@ -422,6 +433,12 @@ namespace NosGm.Extension.Extension.Packet
             sourceSession.Character.GoldBank = plan.Commit.FirstGoldBankAfter;
             targetSession.Character.Gold = plan.Commit.SecondGoldAfter;
             targetSession.Character.GoldBank = plan.Commit.SecondGoldBankAfter;
+            sourceSession.Character.TrackCommittedInventory(plan.AffectedIds, plan.Commit.AfterItems);
+            targetSession.Character.TrackCommittedInventory(plan.AffectedIds, plan.Commit.AfterItems);
+            sourceSession.Character.MarkWalletPersisted(plan.Commit.FirstGoldAfter, plan.Commit.FirstGoldBankAfter);
+            targetSession.Character.MarkWalletPersisted(plan.Commit.SecondGoldAfter, plan.Commit.SecondGoldBankAfter);
+            sourceSession.Character.PersistedWalletRevision = plan.Commit.FirstWalletRevisionAfter;
+            targetSession.Character.PersistedWalletRevision = plan.Commit.SecondWalletRevisionAfter;
 
             SendInventoryChanges(sourceSession, plan.SourceBefore, plan.SourceAfter, plan.AffectedIds);
             SendInventoryChanges(targetSession, plan.TargetBefore, plan.TargetAfter, plan.AffectedIds);
