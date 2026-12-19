@@ -152,6 +152,21 @@ foreach ($project in $bridgeProjects) {
 Assert-FileContains -RelativePath "Web\Directory.Build.props" -ExpectedText "<TargetFramework>net10.0</TargetFramework>"
 Write-Host "[PASS] All three Web projects inherit .NET 10." -ForegroundColor Green
 
+# Foundation 3.0 adds an opt-in net11 target to five existing legacy projects,
+# converting Packets and PathFinder to SDK style while preserving their default.
+$net11LegacyPilot = @(
+    "Data\NosGm.Core\NosGm.Core.csproj",
+    "Data\NosGm.Packets\NosGm.Packets.csproj",
+    "Data\NosGm.PathFinder\NosGm.PathFinder.csproj",
+    "Data\NosGm.AI\NosGm.AI.csproj",
+    "Data\NosGm.PathFinder.Benchmark\PathFinderBenchmark.csproj"
+)
+foreach ($project in $net11LegacyPilot) {
+    Assert-FileContains -RelativePath $project -ExpectedText "<TargetFramework>net481</TargetFramework>"
+    Assert-FileContains -RelativePath $project -ExpectedText '<TargetFramework Condition="''$(NosGmNet11Pilot)'' == ''true'' And ''$(NosGmLegacyBuild)'' != ''true''">net11.0</TargetFramework>'
+}
+Assert-FileContains -RelativePath "tests\NosGM.CoreRuntime.SelfTest\NosGM.CoreRuntime.SelfTest.csproj" -ExpectedText "<TargetFramework>net11.0</TargetFramework>"
+
 $allProjects = Get-ChildItem -LiteralPath $repositoryRoot -Filter *.csproj -File -Recurse
 $legacyOnlyCount = 0
 $bridgeCount = 0
@@ -180,8 +195,8 @@ foreach ($project in $deferredModern) {
     Write-Host "[DEFERRED] $project" -ForegroundColor Yellow
 }
 
-if ($allProjects.Count -ne 56) {
-    throw "Project inventory changed: expected 56 projects but found $($allProjects.Count). Review the migration matrix."
+if ($allProjects.Count -ne 57) {
+    throw "Project inventory changed: expected 57 projects but found $($allProjects.Count). Review the migration matrix."
 }
 if ($net10Count -ne $explicitNet10Projects.Count) {
     throw "Explicit .NET 10 inventory changed: expected $($explicitNet10Projects.Count) projects but found $net10Count. Review the migration matrix."
@@ -189,8 +204,8 @@ if ($net10Count -ne $explicitNet10Projects.Count) {
 if ($bridgeCount -ne 8) {
     throw "Bridge inventory changed: expected 8 projects but found $bridgeCount."
 }
-if ($legacyOnlyCount -ne 19) {
-    throw "Classic legacy inventory changed: expected 19 .NET Framework 4.8.1 projects but found $legacyOnlyCount."
+if ($legacyOnlyCount -ne 17) {
+    throw "Classic legacy inventory changed: expected 17 classic .NET Framework 4.8.1 projects but found $legacyOnlyCount."
 }
 
 & (Join-Path $PSScriptRoot "verify-scs-transport-contracts.ps1")

@@ -95,7 +95,7 @@ jobs:
           msbuild -version
           nuget help | Select-Object -First 1
 
-      - name: Verify legacy bridge target evaluation before restore
+      - name: Verify legacy bridge and Foundation 3.0 target evaluation before restore
         shell: pwsh
         run: |
           $bridges = @(
@@ -106,7 +106,12 @@ jobs:
             "Data/NosGm.DAL/NosGm.Data/NosGm.Data.csproj",
             "Data/NosGm.XMLModel/NosGm.XMLModel.csproj",
             "Data/NosGm.Authentication.Client/NosGm.Authentication.Client.csproj",
-            "Data/NosGm.Cluster.Contracts/NosGm.Cluster.Contracts.csproj"
+            "Data/NosGm.Cluster.Contracts/NosGm.Cluster.Contracts.csproj",
+            "Data/NosGm.Core/NosGm.Core.csproj",
+            "Data/NosGm.Packets/NosGm.Packets.csproj",
+            "Data/NosGm.PathFinder/NosGm.PathFinder.csproj",
+            "Data/NosGm.AI/NosGm.AI.csproj",
+            "Data/NosGm.PathFinder.Benchmark/PathFinderBenchmark.csproj"
           )
           if ($env:NosGmLegacyBuild -ne "true") { throw "Legacy mode must be inherited by NuGet." }
           foreach ($project in $bridges) {

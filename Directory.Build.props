@@ -16,6 +16,12 @@
   <PropertyGroup Condition="'$(NosGmLegacyBuild)' == 'true'">
     <MSBuildProjectExtensionsPath>obj\legacy\</MSBuildProjectExtensionsPath>
   </PropertyGroup>
+  <!-- The legacy Web SDK also needs a consistent early base path.
+       Limit this change to the project which emitted MSB3539. -->
+  <PropertyGroup Condition="'$(NosGmLegacyBuild)' == 'true' And '$(MSBuildProjectName)' == 'NosTale.Modules'">
+    <BaseIntermediateOutputPath>obj\legacy\</BaseIntermediateOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**;obj/**</DefaultItemExcludes>
+  </PropertyGroup>
   <!-- Keep pilot restore assets separate from the supported .NET 10 and legacy graphs. -->
   <PropertyGroup Condition="'$(NosGmNet11Pilot)' == 'true' And '$(NosGmLegacyBuild)' != 'true'">
     <!-- Set both paths before Microsoft.Common.props uses them (MSB3539).

@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [BridgesAuth, ToolsWeb, Launcher]
+        phase: [BridgesAuth, ToolsWeb, Launcher, CoreRuntime]
     env:
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"

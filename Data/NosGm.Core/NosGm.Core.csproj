@@ -1,21 +1,37 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net481</TargetFramework>
+    <TargetFramework Condition="'$(NosGmNet11Pilot)' == 'true' And '$(NosGmLegacyBuild)' != 'true'">net11.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <RootNamespace>NosGm.Core</RootNamespace>
     <AssemblyName>NosGm.Core</AssemblyName>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
   </PropertyGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net481'">
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Configuration" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="log4net" Version="3.3.0" />
+    <PackageReference Include="log4net" Version="3.3.2" />
   </ItemGroup>
 
+  <!-- The .NET 11 assembly is an explicit safe subset, not a drop-in World/Logger
+       runtime. SCS/remoting, object serialization and network dispatch remain legacy
+       until the typed transport and its security guards are migrated together. -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="Serializing\PacketDefinition.cs;Serializing\PacketHeaderAttribute.cs;Serializing\PacketIndexAttribute.cs;Serializing\PacketFactory.cs" />
+    <Compile Include="Interfaces\Packets\**\*.cs" />
+    <Compile Include="Cryptography\CryptographyBase.cs;Cryptography\LoginCryptography.cs;Cryptography\WorldCryptography.cs" />
+    <Compile Include="Security\PasswordHashService.cs" />
+    <Compile Include="Logger.cs;Language.cs;Singleton.cs;SessionFactory.cs;DelegateBuilder.cs" />
+    <Compile Include="Extensions\AssemblyExtension.cs;Extensions\StringExtension.cs" />
+  </ItemGroup>
   <ItemGroup>
     <Content Include="favicon.ico" />
     <Content Include="nosgm-emulator-icon.ico" />
@@ -25,6 +41,6 @@
     <ProjectReference Include="..\NosGm.Configuration\NosGm.Configuration.csproj" />
     <ProjectReference Include="..\NosGm.Domain\NosGm.Domain.csproj" />
     <ProjectReference Include="..\NosGm.Program\NosGm.Logger\NosGm.LogServer.csproj"
-                      AdditionalProperties="Platform=x64" />
+                      Condition="'$(TargetFramework)' == 'net481'" AdditionalProperties="Platform=x64" />
   </ItemGroup>
 </Project>

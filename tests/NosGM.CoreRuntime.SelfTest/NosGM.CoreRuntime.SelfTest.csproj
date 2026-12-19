@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NuGetAudit>true</NuGetAudit>
+  </PropertyGroup>
+  <!-- Only tests are linked. All exercised production types come from compiled ProjectReferences. -->
+  <ItemGroup>
+    <ProjectReference Include="../../Data/NosGm.Core/NosGm.Core.csproj" />
+    <ProjectReference Include="../../Data/NosGm.Packets/NosGm.Packets.csproj" />
+    <ProjectReference Include="../../Data/NosGm.PathFinder/NosGm.PathFinder.csproj" />
+    <ProjectReference Include="../../Data/NosGm.AI/NosGm.AI.csproj" />
+    <ProjectReference Include="../../Data/NosGm.Algorithm/NosGm.Algorithm.csproj" />
+    <Compile Include="../NosGM.TestKit/MovementScenarios.cs" Link="Regression/MovementScenarios.cs" />
+    <Compile Include="../../Data/NosGm.PathFinder.Benchmark/PathValidation.cs" Link="Regression/PathValidation.cs" />
+  </ItemGroup>
+  <Target Name="RequireNet11Pilot" BeforeTargets="PrepareForBuild"
+          Condition="'$(NosGmNet11Pilot)' != 'true' Or '$(NosGmLegacyBuild)' == 'true'">
+    <Error Text="This test must be built with the isolated .NET 11 pilot, not a legacy dependency fallback." />
+  </Target>
+</Project>
