@@ -65,3 +65,7 @@ Official runtime provider: https://learn.microsoft.com/en-us/ef/ef6/what-is-new/
 ### Security audit correction
 
 The first Foundation 4.0 Persistence run stopped at restore with NU1902/NU1903: SqlClient transitively resolved System.Security.Cryptography.Pkcs 9.0.11. Pin Pkcs 11.0.1 in the modern EF profile, verify its resolved version, and retain transitive audit as an error. See https://github.com/advisories/GHSA-2fmv-rv2c-59x7 and https://github.com/advisories/GHSA-846f-f764-76mx ; https://www.nuget.org/packages/System.Security.Cryptography.Pkcs/11.0.1 . The original run did not reach SQL execution.
+
+### Validation evidence and compatibility inventory
+
+On commit `f9b72e3`, the Persistence job built the actual net11.0 DAL assemblies, pinned the audited PKCS dependency, and passed every existing SQL trade scenario including real rollback, eight concurrent retries with one durable operation, conserved inventory and wallets, and recovery after LocalDB stop/start. GrpcLive, Launcher and CoreRuntime also passed. The .NET 10 inventory correctly rejected the five newly added project files (expected 57, observed 62); explicitly classify the four modern profiles and new test in addition to CoreRuntime, retain the exact 62-project total and existing .NET 10 / legacy count guards. No tests are omitted or reclassified as .NET 10 builds.

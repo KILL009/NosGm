@@ -165,12 +165,25 @@ foreach ($project in $net11LegacyPilot) {
     Assert-FileContains -RelativePath $project -ExpectedText "<TargetFramework>net481</TargetFramework>"
     Assert-FileContains -RelativePath $project -ExpectedText '<TargetFramework Condition="''$(NosGmNet11Pilot)'' == ''true'' And ''$(NosGmLegacyBuild)'' != ''true''">net11.0</TargetFramework>'
 }
-Assert-FileContains -RelativePath "tests\NosGM.CoreRuntime.SelfTest\NosGM.CoreRuntime.SelfTest.csproj" -ExpectedText "<TargetFramework>net11.0</TargetFramework>"
+# .NET 11-only profiles are explicitly inventoried, never built by the .NET 10 job.
+$net11OnlyProjects = @(
+    "tests\NosGM.CoreRuntime.SelfTest\NosGM.CoreRuntime.SelfTest.csproj",
+    "Data\NosGm.DAL\Modern\NosGm.DAL.Interface\NosGm.DAL.Interface.csproj",
+    "Data\NosGm.DAL\Modern\NosGm.DAL.EF\NosGm.DAL.EF.csproj",
+    "Data\NosGm.DAL\Modern\NosGm.Mapper\NosGm.Mapper.csproj",
+    "Data\NosGm.DAL\Modern\NosGm.DAL.DAO\NosGm.DAL.DAO.csproj",
+    "tests\NosGM.Persistence.Sql.SelfTest\NosGM.Persistence.Sql.SelfTest.csproj"
+)
+foreach ($project in $net11OnlyProjects) {
+    Assert-FileContains -RelativePath $project -ExpectedText "<TargetFramework>net11.0</TargetFramework>"
+    Write-Host "[PASS] $project is an explicitly classified .NET 11-only project." -ForegroundColor Green
+}
 
 $allProjects = Get-ChildItem -LiteralPath $repositoryRoot -Filter *.csproj -File -Recurse
 $legacyOnlyCount = 0
 $bridgeCount = 0
 $net10Count = 0
+$net11OnlyCount = 0
 $deferredModern = New-Object System.Collections.Generic.List[string]
 
 foreach ($project in $allProjects) {
@@ -184,19 +197,27 @@ foreach ($project in $allProjects) {
     elseif ($content -match "<TargetFramework>net10\.0(?:-windows)?</TargetFramework>") {
         $net10Count++
     }
+    elseif ($content -match "<TargetFramework>net11\.0</TargetFramework>") {
+        $relative = $project.FullName.Substring($repositoryRoot.Length + 1)
+        if ($net11OnlyProjects -notcontains $relative) { throw "Unclassified .NET 11-only project: $relative" }
+        $net11OnlyCount++
+    }
     elseif ($content -match "<TargetFramework>([^<]+)</TargetFramework>") {
         $deferredModern.Add(("{0} ({1})" -f $project.FullName.Substring($repositoryRoot.Length + 1), $Matches[1]))
     }
 }
 
 Write-Host "[INVENTORY] Projects: $($allProjects.Count); explicit .NET 10: $net10Count; net481/.NET 10 bridge: $bridgeCount; .NET Framework 4.8.1 only: $legacyOnlyCount." -ForegroundColor Yellow
-Write-Host "[INVENTORY] Web projects inheriting .NET 10: 3." -ForegroundColor Yellow
+Write-Host "[INVENTORY] Web projects inheriting .NET 10: 3; explicit .NET 11-only: $net11OnlyCount." -ForegroundColor Yellow
 foreach ($project in $deferredModern) {
     Write-Host "[DEFERRED] $project" -ForegroundColor Yellow
 }
 
-if ($allProjects.Count -ne 57) {
-    throw "Project inventory changed: expected 57 projects but found $($allProjects.Count). Review the migration matrix."
+if ($allProjects.Count -ne 62) {
+    throw "Project inventory changed: expected 62 projects but found $($allProjects.Count). Review the migration matrix."
+}
+if ($net11OnlyCount -ne $net11OnlyProjects.Count) {
+    throw "Explicit .NET 11-only inventory changed: expected $($net11OnlyProjects.Count) but found $net11OnlyCount."
 }
 if ($net10Count -ne $explicitNet10Projects.Count) {
     throw "Explicit .NET 10 inventory changed: expected $($explicitNet10Projects.Count) projects but found $net10Count. Review the migration matrix."
