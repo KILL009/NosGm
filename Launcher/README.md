@@ -116,7 +116,12 @@ The local `.nosgm/update.lock` file is opened with exclusive sharing during impo
 
 ## Build
 
-Building from source requires the .NET 10 SDK and the Windows native C++ toolchain used by NativeAOT win-x86.
+Building from source requires stable .NET 10 SDK **10.0.405 or newer within .NET 10**, the Windows native C++ toolchain used by NativeAOT win-x86, and NuGet vulnerability audit access. The SDK's matching compiler/runtime packs must be at least **10.0.16** (the first fix for CVE-2026-111497 was 10.0.14). Do not suppress NU1903 or disable NuGet audit. Rebuild and republish previously built native payloads; updating a shared runtime does not patch an already compiled DLL.
+
+- Microsoft advisory: https://github.com/dotnet/runtime/security/advisories/GHSA-p3jp-9v83-76w9
+- SDK servicing release: https://github.com/dotnet/core/blob/main/release-notes/10.0/10.0.16/10.0.16.md
+
+Run `./Launcher/scripts/verify-nativeaot-security.ps1` on Windows after installing the SDK. It restores and publishes the real x86 stub, checks the resolved packages, verifies its PE architecture, rebuilds the launcher and runs the Steam client and updater/pipe regression tests. The WPF launcher remains a Windows application; x86 applies to the embedded native compatibility DLL.
 
 ```powershell
 dotnet restore Launcher/NosGM.Launcher.sln

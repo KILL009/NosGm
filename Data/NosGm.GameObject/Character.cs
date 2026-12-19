@@ -667,7 +667,15 @@ namespace NosGm.GameObject
 
         public List<MinilandObject> MinilandObjects { get; set; }
 
-        public int Morph { get; set; }
+        private int _morph;
+        public int Morph
+        {
+            get => _morph;
+            set
+            {
+                global::Game.Configuration.BCards.SharpnessRuntime.SetMorph(this, ref _morph, value);
+            }
+        }
 
         public int MorphUpgrade { get; set; }
 
@@ -908,7 +916,15 @@ namespace NosGm.GameObject
 
         public bool Undercover { get; set; }
 
-        public bool UseSp { get; set; }
+        private bool _useSp;
+        public bool UseSp
+        {
+            get => _useSp;
+            set
+            {
+                global::Game.Configuration.BCards.SharpnessRuntime.SetUseSp(this, ref _useSp, value);
+            }
+        }
 
         public Item VehicleItem { get; set; }
 

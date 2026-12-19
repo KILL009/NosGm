@@ -102,9 +102,15 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $installedSdks | ForEach-Object { Write-Host "[SDK] $_" }
-if (-not ($installedSdks | Where-Object { $_ -match "^10\.0\." })) {
-    throw "A stable .NET 10 SDK is required. Installed SDKs did not include 10.0.x."
-}
+$minimumSdk = [version]((Get-Content -LiteralPath (Join-Path $repositoryRoot "global.json") -Raw | ConvertFrom-Json).sdk.version)
+Push-Location $repositoryRoot
+try {
+    $selectedSdk = & $script:dotnetHost --version
+    if ($LASTEXITCODE -ne 0 -or $selectedSdk -notmatch '^10\.0\.[0-9]+$' -or [version]$selectedSdk -lt $minimumSdk) {
+        throw "Install stable .NET SDK $minimumSdk or newer (10.0). Patched NativeAOT is required."
+    }
+    Write-Host "[PASS] Selected SDK $selectedSdk meets security baseline $minimumSdk."
+} finally { Pop-Location }
 
 $explicitNet10Projects = @(
     "Launcher\src\NosGM.Launcher\NosGM.Launcher.csproj",

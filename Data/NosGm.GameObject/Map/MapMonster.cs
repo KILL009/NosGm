@@ -1222,7 +1222,10 @@ namespace NosGm.GameObject
                 }
                 else
                 {
+                    var previousHp = BattleEntity.Hp;
                     BattleEntity.GetDamage(damage, attackerBattleEntity);
+                    if (previousHp > BattleEntity.Hp)
+                        hitRequest.ApplyDragonKnightArmourToMonster(BattleEntity, attackerBattleEntity, damage, hitmode);
                 }
 
                 // only set the hit delay if we become the monsters target with this hit

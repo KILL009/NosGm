@@ -8,6 +8,14 @@ on:
       - .github/workflows/pet-combat-contracts.yml
       - Data/NosGm.GameObject/AI/**
       - Data/NosGm.GameObject/Character.cs
+      - Data/NosGm.GameObject/Helpers/CombatRules.cs
+      - Data/NosGm.GameObject/Helpers/DamageHelper.cs
+      - Data/NosGm.GameObject/Plugin/**
+      - Data/NosGm.Extension/Extension/Packet/BattleExt.cs
+      - Data/NosGm.Master.Library/NosGm.Master.Library.csproj
+      - Directory.Build.props
+      - Directory.Build.targets
+      - global.json
       - Data/NosGm.GameObject/Mate.cs
       - Data/NosGm.GameObject/Helpers/MateCombatDiagnostics.cs
       - Data/NosGm.GameObject/Helpers/StaticPacketHelper.cs
@@ -20,6 +28,14 @@ on:
       - .github/workflows/pet-combat-contracts.yml
       - Data/NosGm.GameObject/AI/**
       - Data/NosGm.GameObject/Character.cs
+      - Data/NosGm.GameObject/Helpers/CombatRules.cs
+      - Data/NosGm.GameObject/Helpers/DamageHelper.cs
+      - Data/NosGm.GameObject/Plugin/**
+      - Data/NosGm.Extension/Extension/Packet/BattleExt.cs
+      - Data/NosGm.Master.Library/NosGm.Master.Library.csproj
+      - Directory.Build.props
+      - Directory.Build.targets
+      - global.json
       - Data/NosGm.GameObject/Mate.cs
       - Data/NosGm.GameObject/Helpers/MateCombatDiagnostics.cs
       - Data/NosGm.GameObject/Helpers/StaticPacketHelper.cs
@@ -47,124 +63,45 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Install .NET 10 SDK
+      - name: Install modern and legacy compatibility SDKs
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: |
+            10.0.x
+            9.0.x
 
-      - name: Restore SDK projects
-        shell: pwsh
-        run: dotnet restore ./Data/NosGm.GameObject/NosGm.GameObject.csproj
-
-      - name: Restore legacy packages.config projects
-        shell: pwsh
-        run: nuget restore ./NosGm.sln -NonInteractive -Verbosity quiet
-
-      - name: Supply isolated build compatibility settings
+      - name: Select SDK imports compatible with Visual Studio 2022
         shell: pwsh
         run: |
-          @'
-          <Project>
-            <PropertyGroup Condition="'$(OutputPath)' == ''">
-              <BaseOutputPath>$(MSBuildThisFileDirectory)artifacts\pet-compile\</BaseOutputPath>
-              <OutputPath>$(BaseOutputPath)$(MSBuildProjectName)\$(Configuration)\</OutputPath>
-            </PropertyGroup>
-          </Project>
-          '@ | Set-Content -LiteralPath ./Directory.Build.props -Encoding utf8
-
-          function Find-RestoredAssembly([string]$Package, [string]$FileName) {
-            $packageRoot = Join-Path "$env:USERPROFILE\.nuget\packages" $Package
-            $assembly = Get-ChildItem `
-              -LiteralPath $packageRoot `
-              -Filter $FileName `
-              -File `
-              -Recurse | Select-Object -First 1
-            if ($null -eq $assembly) {
-              throw "Restored assembly was not found: $Package/$FileName"
-            }
-            return [Security.SecurityElement]::Escape($assembly.FullName)
+          $sdkLine = dotnet --list-sdks |
+            Where-Object { $_ -match '^9\.0\.' } |
+            Select-Object -Last 1
+          if ($sdkLine -notmatch '^([^\s]+)\s+\[(.+)\]$') {
+            throw "Unable to locate .NET 9 compatibility SDK."
           }
-
-          function Find-FrameworkAssembly([string]$Package, [string]$FileName) {
-            $packageRoot = Join-Path "$env:USERPROFILE\.nuget\packages" $Package
-            $assemblies = @(Get-ChildItem `
-              -LiteralPath $packageRoot `
-              -Filter $FileName `
-              -File `
-              -Recurse)
-            $assembly = $assemblies |
-              Where-Object { $_.FullName -match '\\lib\\net4[0-9]+\\' } |
-              Select-Object -First 1
-            if ($null -eq $assembly) {
-              $assembly = $assemblies |
-                Where-Object { $_.FullName -match '\\lib\\netstandard2\.0\\' } |
-                Select-Object -First 1
-            }
-            if ($null -eq $assembly) {
-              $assembly = $assemblies | Select-Object -First 1
-            }
-            if ($null -eq $assembly) {
-              throw "Restored framework assembly was not found: $Package/$FileName"
-            }
-            return [Security.SecurityElement]::Escape($assembly.FullName)
+          $sdkPath = Join-Path (Join-Path $Matches[2] $Matches[1]) "Sdks"
+          if (-not (Test-Path -LiteralPath (Join-Path $sdkPath "Microsoft.NET.Sdk\Sdk") -PathType Container)) {
+            throw "SDK imports not found at $sdkPath"
           }
+          "MSBuildSDKsPath=$sdkPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "MSBuildEnableWorkloadResolver=false" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-          $log4netPath = Find-RestoredAssembly "log4net" "log4net.dll"
-          $newtonsoftPath = Find-RestoredAssembly "newtonsoft.json" "Newtonsoft.Json.dll"
-          $systemReactivePath = Find-FrameworkAssembly "system.reactive" "System.Reactive.dll"
-          $mongoBsonPath = Find-FrameworkAssembly "mongodb.bson" "MongoDB.Bson.dll"
-          $mongoDriverCorePath = Find-FrameworkAssembly "mongodb.driver.core" "MongoDB.Driver.Core.dll"
-          $mongoDriverPath = Find-FrameworkAssembly "mongodb.driver" "MongoDB.Driver.dll"
-          @"
-          <Project>
-            <ItemGroup>
-              <Reference Include="log4net">
-                <HintPath>$log4netPath</HintPath>
-                <Private>true</Private>
-              </Reference>
-              <Reference Include="Newtonsoft.Json">
-                <HintPath>$newtonsoftPath</HintPath>
-                <Private>true</Private>
-              </Reference>
-            </ItemGroup>
-            <ItemGroup Condition="'`$(PetContractBuild)' == 'true' And '`$(MSBuildProjectName)' == 'NosGm.Extension'">
-              <ProjectReference Remove="..\NosGm.Program\NosGm.Master.Server\NosGm.Master.Server.csproj" />
-              <Reference Include="System.Reactive">
-                <HintPath>$systemReactivePath</HintPath>
-                <Private>true</Private>
-              </Reference>
-              <Reference Include="System.Web" />
-            </ItemGroup>
-            <ItemGroup Condition="'`$(PetContractBuild)' == 'true' And '`$(MSBuildProjectName)' == 'NosGm.Handler'">
-              <Reference Include="System.Reactive">
-                <HintPath>$systemReactivePath</HintPath>
-                <Private>true</Private>
-              </Reference>
-              <Reference Include="System.Net.Http" />
-              <Reference Include="MongoDB.Bson">
-                <HintPath>$mongoBsonPath</HintPath>
-                <Private>true</Private>
-              </Reference>
-              <Reference Include="MongoDB.Driver.Core">
-                <HintPath>$mongoDriverCorePath</HintPath>
-                <Private>true</Private>
-              </Reference>
-              <Reference Include="MongoDB.Driver">
-                <HintPath>$mongoDriverPath</HintPath>
-                <Private>true</Private>
-              </Reference>
-            </ItemGroup>
-          </Project>
-          "@ | Set-Content -LiteralPath ./Directory.Build.targets -Encoding utf8
+      - name: Select legacy MSBuild
+        uses: microsoft/setup-msbuild@v3
+        with:
+          vs-version: '[17.0,18.0)'
+          msbuild-architecture: x64
 
-      - name: Build GameObject project
+      # Use the same net481 project graph and restore context as the Windows build.
+      # Do not overwrite Directory.Build.props/targets or skip project references.
+      - name: Restore SDK and packages.config dependencies
         shell: pwsh
-        run: dotnet build ./Data/NosGm.GameObject/NosGm.GameObject.csproj --configuration Release --no-restore --property:Platform=AnyCPU
+        run: |
+          msbuild ./NosGm.sln /t:Restore /m /nologo /nr:false /v:minimal /p:RestorePackagesConfig=true /p:NosGmLegacyBuild=true /p:Configuration=Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build Extension project without unrelated server graph
+      - name: Build GameObject, Extension and Handler through the complete solution
         shell: pwsh
-        run: dotnet build ./Data/NosGm.Extension/NosGm.Extension.csproj --configuration Release --no-restore --property:Platform=AnyCPU --property:BuildProjectReferences=false --property:PetContractBuild=true
-
-      - name: Build pet packet handlers without unrelated server graph
-        shell: pwsh
-        run: dotnet build ./Data/NosGm.Handler/NosGm.Handler.csproj --configuration Release --no-restore --property:Platform=AnyCPU --property:BuildProjectReferences=false --property:PetContractBuild=true
+        run: |
+          msbuild ./NosGm.sln /t:Build /m /nologo /nr:false /v:minimal /p:NosGmLegacyBuild=true /p:Configuration=Release /p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -81,6 +81,15 @@ namespace Game.Configuration.BCards
         public bool IsCritical { get; set; }
 
         public DamageCalculationResult DamageResult { get; set; }
+
+        private int _dragonKnightArmourAttempted;
+        internal bool TryMarkDragonKnightArmour() =>
+            System.Threading.Interlocked.Exchange(ref _dragonKnightArmourAttempted, 1) == 0;
+
+        private int _dragonKnightWoundApplied;
+
+        internal bool TryMarkDragonKnightWound() =>
+            System.Threading.Interlocked.Exchange(ref _dragonKnightWoundApplied, 1) == 0;
     }
 
     public class BCardEvent

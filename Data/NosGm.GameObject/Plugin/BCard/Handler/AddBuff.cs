@@ -36,6 +36,15 @@ namespace Game.Configuration
 
             short cardId = (short)(SecondData + evnt.LevelUpgraded);
 
+            bool traceArmour = target?.MapMonster != null &&
+                (cardId == DragonKnightRules.PiercedArmour || cardId == DragonKnightRules.FullyPiercedArmour) &&
+                string.Equals(Environment.GetEnvironmentVariable("NOSGM_SP_TRACE"), "1", StringComparison.Ordinal);
+            void TraceArmour(string reason)
+            {
+                if (traceArmour)
+                    global::NosGm.Core.Logger.Info($"[SP_ARMOUR_HANDLER] Skill={SkillVNum} Card={cardId} Monster={target.MapMonster.MonsterVNum} Reason={reason}");
+            }
+
             // Memorial should only be applied on 1st Mass Teleport activation
 
             if (cardId == 620 && caster?.Character?.SavedLocation != null)
@@ -48,8 +57,16 @@ namespace Game.Configuration
                 SkillVNum = SkillVNum
             };
 
+            if ((cardId == DragonKnightRules.PiercedArmour || cardId == DragonKnightRules.FullyPiercedArmour)
+                && buff.Card == null)
+            {
+                TraceArmour("MissingCard");
+                return;
+            }
+
             if (buff.Card.BuffType == BuffType.Bad && target.HasBuff(BCardType.CardType.NoDefeatAndNoDamage, (byte)AdditionalTypes.NoDefeatAndNoDamage.TransferAttackPower))
             {
+                TraceArmour("TransferAttackPower");
                 return;
             }
 
@@ -60,6 +77,7 @@ namespace Game.Configuration
                 if (ServerManager.RandomNumber() < NeverBadEffectChance[1]
                     && buff.Card.Level <= NeverBadEffectChance[0])
                 {
+                    TraceArmour("NeverBadEffectChance");
                     return;
                 }
             }
@@ -69,6 +87,7 @@ namespace Game.Configuration
                     && buff.Card.Level <= NeverBadGeneralEffectChance[0]
                     && buff.Card.BuffType == BuffType.Bad)
                 {
+                    TraceArmour("NeverBadGeneralEffectChance");
                     return;
                 }
             }
@@ -132,6 +151,7 @@ namespace Game.Configuration
 
             if (CardsToProtect.Contains(buff.Card.CardId))
             {
+                TraceArmour("SpecificResistance");
                 return;
             }
 
@@ -239,13 +259,16 @@ namespace Game.Configuration
 
             if (CombatRules.RollBelow(ServerManager.RandomNumber(), CombatRules.AntiDebuffChance(antiDebuffBonus)) && buff?.Card?.BuffType == BuffType.Bad)
             {
+                TraceArmour("AntiDebuffChance");
                 return;
             }
 
             switch (SubType)
             {
                 case (byte)AdditionalTypes.Buff.ChanceCausing:
-                    if (CombatRules.RollBelow(ServerManager.RandomNumber(), Chance))
+                    int roll = ServerManager.RandomNumber();
+                    TraceArmour($"Roll={roll} Chance={Chance}");
+                    if (CombatRules.RollBelow(roll, Chance))
                     {
                         if (SkillVNum != null && (buff.Card.CardId == 570 || buff.Card.CardId == 56))
                         {
@@ -255,12 +278,18 @@ namespace Game.Configuration
                             && target.HasBuff(BCardType.CardType.TauntSkill, (byte)AdditionalTypes.TauntSkill.ReflectBadEffect)
                             && ServerManager.RandomNumber() < FirstData)
                         {
+                            TraceArmour("Reflected");
                             caster.AddBuff(buff, caster, x: x, y: y);
                         }
                         else
                         {
                             target.AddBuff(buff, caster, x: x, y: y);
+                            TraceArmour(ReferenceEquals(target.Buffs[cardId], buff) ? "Admitted" : "AdmissionRejectedOrReplaced");
                         }
+                    }
+                    else
+                    {
+                        TraceArmour("ChanceFailed");
                     }
                     break;
 

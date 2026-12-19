@@ -58,6 +58,10 @@ internal static class CombatV3Scenarios
         ModernSpecialistGauge();
         ModernSpecialistImport();
         PinpointCritical();
+        DragonKnightSharpness();
+        DragonKnightCastLifecycle();
+        DragonKnightArmour();
+        SpecialistV6Observations();
         Console.WriteLine("[PASS] Combat v3 components: dedicated PvP map policy, HP/MP shield boundaries, notification count and composed resource consumption.");
     }
 
@@ -105,6 +109,215 @@ internal static class CombatV3Scenarios
             Check(rejected, "malformed modern row rejected at preflight with line information");
         }
         Console.WriteLine($"[PASS] Modern specialist import: {cases} legacy parity cases, wide values, malformed rows and SP12 isolation.");
+    }
+
+    private static void DragonKnightArmour()
+    {
+        BCardDTO Row(short skill, int chance, int card) => new BCardDTO
+        { SkillVNum=skill, Type=25, SubType=11, FirstData=chance, SecondData=card };
+        Check(DragonKnightRules.IsArmourDebuffRow(Row(1726,50,1470),1726), "Lance Throw audited debuff");
+        Check(DragonKnightRules.IsArmourDebuffRow(Row(1729,100,1471),1729), "Armour Demolition audited debuff");
+        Check(!DragonKnightRules.IsArmourDebuffRow(Row(1726,100,1470),1726), "wrong probability");
+        Check(!DragonKnightRules.IsArmourDebuffRow(Row(1729,100,1470),1729), "wrong card");
+        Check(!DragonKnightRules.IsArmourDebuffRow(Row(1726,50,1470),1729), "wrong skill");
+        var malformed = Row(1726,50,1470);
+        malformed.CastType = 1;
+        Check(!DragonKnightRules.IsArmourDebuffRow(malformed,1726), "delayed row excluded");
+        malformed.CastType = 0;
+        malformed.ThirdData = 1;
+        Check(!DragonKnightRules.IsArmourDebuffRow(malformed,1726), "unexpected third data");
+        for (int mode=0; mode<8; mode++)
+        foreach (bool sp in new[] {false,true})
+        foreach (int morph in new[] {0,45,46})
+        foreach (int damage in new[] {0,1,100})
+        foreach (int hp in new[] {0,1,100})
+            Check(DragonKnightRules.CanApplyArmourDebuff(sp,morph,damage,mode,hp) ==
+                (sp && morph==45 && damage>0 && (mode==0 || mode==3) && hp>0), "armour impact eligibility");
+        Check(CombatRules.RollBelow(49,50) && !CombatRules.RollBelow(50,50) &&
+            CombatRules.RollBelow(99,100), "original probability boundaries");
+        Console.WriteLine("[PASS] Dragon Knight armour: audited rows, probability boundaries and 432 impact eligibility cases.");
+    }
+
+    private static void SpecialistV6Observations()
+    {
+        // Characterization, not a guess at the additional fully-pierced multiplier.
+        foreach (int percent in new[] { 15, 25, 50 })
+        foreach (bool pierced in new[] { false, true })
+        foreach (bool fullyPierced in new[] { false, true })
+            Check(DragonKnightRules.ApplyPinpointForArmour(100, percent, pierced, fullyPierced) ==
+                (pierced || fullyPierced ? 100 + percent : 100), "one confirmed armour modifier");
+
+        var counter = new SharpnessCounter();
+        counter.Record(295, () => false, out _, out _);
+        var ticket = counter.BeginCast(() => true);
+        Check(counter.TryRecordCast(ticket, 40, () => true, () => true,
+            out bool activated, out int before, out int after, out int credited, out int debited) &&
+            activated && before == 295 && after == 50 && credited == 5 && debited == 250,
+            "trace reports actual cap credit and provisional immediate debit");
+        Check(!counter.TryRecordCast(ticket, 40, () => true, () => true,
+            out activated, out before, out after, out credited, out debited) &&
+            !activated && before == 50 && after == 50 && credited == 0 && debited == 0,
+            "trace reports zero delta on duplicate cast");
+        counter.Record(245, () => false, out _, out _);
+        ticket = counter.BeginCast(() => true);
+        Check(counter.TryRecordCast(ticket, 40, () => true, () => false,
+            out activated, out before, out after, out credited, out debited) &&
+            !activated && before == 295 && after == 300 && credited == 5 && debited == 0,
+            "failed admission never charges");
+        ticket = counter.BeginCast(() => true);
+        Check(counter.TryRecordCast(ticket, 5, () => true, () => { counter.Reset(); return true; },
+            out activated, out before, out after, out credited, out debited) &&
+            activated && before == 300 && after == 0 && credited == 0 && debited == 0,
+            "callback resets generation without a stale debit");
+
+        var gate = new BlazeHoundTraceGate();
+        long now = TimeSpan.TicksPerSecond * 10;
+        var reason = BlazeHoundZeroReason.GodMode;
+        Check(!gate.TryTake(1, null, reason, now, out var direction) &&
+            direction == BlazeHoundDirection.None, "unrelated monsters never traced");
+        Check(gate.TryTake(1045, null, reason, now, out direction) &&
+            direction == BlazeHoundDirection.Attacker, "Blaze Hound attacks");
+        Check(gate.TryTake(null, 1045, reason, now, out direction) &&
+            direction == BlazeHoundDirection.Defender, "Blaze Hound receives attack");
+        Check(gate.TryTake(1045, 1045, reason, now, out direction) &&
+            direction == BlazeHoundDirection.Both, "both sides identified");
+        Check(!gate.TryTake(1045, null, reason, now + TimeSpan.TicksPerSecond * 5 - 1, out _),
+            "repeat reason throttled");
+        Check(gate.TryTake(1045, null, reason, now + TimeSpan.TicksPerSecond * 5, out _),
+            "exact interval permits new diagnostic");
+        Check(gate.TryTake(1045, null, BlazeHoundZeroReason.RecentPvpRevive, now, out _),
+            "different reason not hidden by throttle");
+        int accepted = 0;
+        Parallel.For(0, 128, _ =>
+        {
+            if (gate.TryTake(null, 1045, BlazeHoundZeroReason.AppliedNoHpConsumption, now, out var ignored))
+                Interlocked.Increment(ref accepted);
+        });
+        Check(accepted == 1, "concurrent diagnostics bounded");
+        Check(!gate.TryTake(1045, null, BlazeHoundZeroReason.Count, now, out _),
+            "invalid diagnostic reason rejected");
+        Console.WriteLine("[PASS] Specialist 6.0: armour coexistence, observed sharpness credit/debit and bidirectional bounded Blaze Hound diagnostics.");
+    }
+
+    private static void DragonKnightSharpness()
+    {
+        BCardDTO Row(short skill, byte type, byte subtype, int first, int second = 0) => new BCardDTO
+        { SkillVNum = skill, Type = type, SubType = subtype, FirstData = first, SecondData = second };
+        var gains = new[] { Row(1721,120,21,5), Row(1722,120,21,20), Row(1724,120,21,30),
+            Row(1725,120,21,50), Row(1726,120,21,40), Row(1727,120,21,60) };
+        foreach (var row in gains)
+        {
+            Check(DragonKnightRules.SharpnessGain(row.SkillVNum.Value, new[]{row,row}) == row.FirstData &&
+                DragonKnightRules.IsSharpnessGainRow(row), "audited resource row, no duplicate gain");
+        }
+        Check(!DragonKnightRules.IsSharpnessGainRow(Row(1721,120,21,100)) &&
+            !DragonKnightRules.IsSharpnessGainRow(Row(1744,120,31,10)), "unknown and gravity rows not covered");
+        var cost = new BCardDTO { CardId = 1462, Type = 120, SubType = 22, FirstData = 250 };
+        Check(DragonKnightRules.IsSharpnessCostRow(cost), "audited debit row");
+        cost.CardId = 1463;
+        Check(!DragonKnightRules.IsSharpnessCostRow(cost), "unrelated buff remains pending");
+        foreach (var row in new[]{Row(1722,118,21,15),Row(1724,118,21,15),Row(1727,118,21,25),Row(1731,118,21,50)})
+        {
+            Check(DragonKnightRules.PinpointPercent(row.SkillVNum.Value,new[]{row,row})==row.FirstData &&
+                DragonKnightRules.IsImplementedPinpointCalculation(row), "pinpoint direct row");
+            Check(DragonKnightRules.ApplyPinpoint(1000,row.FirstData,true)==1000+10*row.FirstData &&
+                DragonKnightRules.ApplyPinpoint(1000,row.FirstData,false)==1000, "pierced armour conditional damage");
+        }
+        Check(DragonKnightRules.IsImplementedPinpointCalculation(Row(1729,118,41,10,1462)) &&
+            DragonKnightRules.IsImplementedPinpointCalculation(Row(1731,118,31,50,1462)), "critical classification");
+        Check(!DragonKnightRules.IsImplementedPinpointCalculation(Row(1729,118,41,10,1463)) &&
+            !DragonKnightRules.IsImplementedPinpointCalculation(Row(1724,118,21,99)) &&
+            !DragonKnightRules.IsImplementedPinpointCalculation(new BCardDTO { CardId=1471,Type=118,SubType=12 }),
+            "unverified shapes stay visible");
+        Check(DragonKnightRules.IsConditionalWound(Row(1721,118,52,1462,1472)) &&
+            !DragonKnightRules.IsConditionalWound(Row(1746,118,52,1469,66)), "wound isolation");
+        Check(DragonKnightRules.ApplyPinpoint(int.MaxValue,50,true)==int.MaxValue &&
+            DragonKnightRules.ApplyPinpoint(0,50,true)==0 &&
+            DragonKnightRules.Accumulate(int.MaxValue,int.MaxValue)==300 &&
+            DragonKnightRules.ConsumeSharpLance(int.MinValue)==0, "numeric boundaries");
+        var counter = new SharpnessCounter();
+        bool active = false;
+        int activations = 0;
+        bool Activate()
+        {
+            if (active) return false;
+            active = true;
+            activations++;
+            return true;
+        }
+        for (int n=0;n<59;n++)
+            Check(!counter.Record(5,Activate,out _,out int p) && p==(n+1)*5,"before threshold");
+        Check(counter.Record(5,Activate,out int before,out int after) &&
+            before==295 && after==50 && activations==1,"threshold and debit");
+        System.Threading.Tasks.Parallel.For(0,1000,index=>counter.Record(5,Activate,out _,out _));
+        Check(!counter.Record(0,Activate,out before,out after) && after==300 && activations==1,
+            "concurrent casts cannot reactivate while buff active");
+        active=false;
+        Check(!counter.Record(0,()=>false,out before,out after) && after==300,"failed buff admission no debit");
+        Check(counter.Record(5,Activate,out before,out after) && after==50 && activations==2,"next activation");
+        counter.Reset();
+        Check(!counter.Record(5,Activate,out before,out after) && before==0 && after==5,"specialist reset");
+        Console.WriteLine("[PASS] Dragon Knight Sharpness: audited rows, conditional damage, boundary, rejected buff, concurrent gain/debit and reset.");
+    }
+
+    private static void DragonKnightCastLifecycle()
+    {
+        var state = new SharpnessCounter();
+        var other = new SharpnessCounter();
+        int morph = 45;
+        bool useSp = true;
+        bool Eligible() => useSp && morph == PinpointCriticalRules.DragonKnightMorph;
+        bool NeverActivate() => false;
+        bool Record(SharpnessCastTicket ticket, int gain = 5) =>
+            state.TryRecordCast(ticket, gain, Eligible, NeverActivate, out _, out _, out _);
+
+        var shared = state.BeginCast(Eligible);
+        int accepted = 0;
+        Parallel.For(0, 1000, _ =>
+        {
+            if (Record(shared)) Interlocked.Increment(ref accepted);
+        });
+        Check(accepted == 1, "one resource credit across concurrent AoE impacts");
+        Check(!other.TryRecordCast(shared, 5, Eligible, NeverActivate, out _, out _, out _),
+            "cast ticket cannot cross characters");
+        var distinct = state.BeginCast(Eligible);
+        Check(state.TryRecordCast(distinct, 5, Eligible, NeverActivate, out _, out int before, out int after) &&
+            before == 5 && after == 10, "distinct accepted cast credits independently");
+
+        var stale = state.BeginCast(Eligible);
+        state.SetValue(ref useSp, false);
+        Check(state.BeginCast(Eligible) == null, "no ticket outside specialist");
+        state.SetValue(ref useSp, true);
+        Check(!Record(stale), "old cast rejected after rapid unequip/re-equip");
+        var staleMorph = state.BeginCast(Eligible);
+        state.SetValue(ref morph, 46);
+        state.SetValue(ref morph, 45);
+        Check(!Record(staleMorph), "old cast rejected after morph ABA");
+
+        var unchanged = state.BeginCast(Eligible);
+        state.SetValue(ref morph, 45);
+        Check(state.TryRecordCast(unchanged, 5, Eligible, NeverActivate, out _, out before, out after) &&
+            before == 0 && after == 5, "real changes reset points; no-op assignments do not");
+
+        // Race an in-flight admitted cast against two specialist transitions.
+        // Either ordering is legal, but no old-generation points may survive.
+        for (int n = 0; n < 200; n++)
+        {
+            state.Reset();
+            var racing = state.BeginCast(Eligible);
+            Parallel.Invoke(
+                () => Record(racing, 60),
+                () =>
+                {
+                    state.SetValue(ref useSp, false);
+                    state.SetValue(ref useSp, true);
+                });
+            Check(!Record(racing), "raced cast cannot be replayed");
+            var next = state.BeginCast(Eligible);
+            Check(state.TryRecordCast(next, 5, Eligible, NeverActivate, out _, out before, out after) &&
+                before == 0 && after == 5, "no stale points in the new generation");
+        }
+        Console.WriteLine("[PASS] Dragon Knight cast lifecycle: 1,000 shared impacts and 200 specialist transition races.");
     }
 
     private static void PinpointCritical()
