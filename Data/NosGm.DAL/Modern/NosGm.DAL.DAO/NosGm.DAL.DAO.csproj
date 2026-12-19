@@ -19,6 +19,17 @@
     <Compile Include="..\..\NosGm.DAL.DAO\ItemDAO.cs" Link="ItemDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\SkillDAO.cs" Link="SkillDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\CardDAO.cs" Link="CardDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\NpcMonsterDAO.cs" Link="NpcMonsterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MapMonsterDAO.cs" Link="MapMonsterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MapNpcDAO.cs" Link="MapNpcDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\PortalDAO.cs" Link="PortalDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\DropDAO.cs" Link="DropDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\NpcMonsterSkillDAO.cs" Link="NpcMonsterSkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MapTypeDAO.cs" Link="MapTypeDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MapTypeMapDAO.cs" Link="MapTypeMapDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\TeleporterDAO.cs" Link="TeleporterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\RespawnDAO.cs" Link="RespawnDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\RespawnMapTypeDAO.cs" Link="RespawnMapTypeDAO.cs" />
     <Compile Include="DefinitionCacheLifetime.cs" />
     <Compile Include="DefinitionDaoScope.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\AccountDAO.cs" Link="AccountDAO.cs" />

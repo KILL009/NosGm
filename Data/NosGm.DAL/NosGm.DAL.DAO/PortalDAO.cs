@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Mapper.Mappers;
@@ -12,19 +14,37 @@ namespace NosGm.DAL.DAO
 {
     public class PortalDAO : IPortalDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        // Each operation owns a fresh context from this fixed-database factory.
+        public PortalDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public void Insert(List<PortalDTO> portals)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     context.Configuration.AutoDetectChangesEnabled = false;
                     foreach (var Item in portals)
                     {
                         var entity = new Portal();
+#if NET11_0_OR_GREATER
+                        if (!PortalMapper.ToPortal(Item, entity)) throw new ArgumentException("Null definition or relationship in batch.");
+#else
                         PortalMapper.ToPortal(Item, entity);
+#endif
                         context.Portal.Add(entity);
                     }
 
@@ -35,6 +55,9 @@ namespace NosGm.DAL.DAO
             catch (Exception e)
             {
                 Logger.Error(e);
+#if NET11_0_OR_GREATER
+                throw;
+#endif
             }
         }
 
@@ -42,10 +65,14 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var entity = new Portal();
+#if NET11_0_OR_GREATER
+                    if (!PortalMapper.ToPortal(portal, entity)) return null;
+#else
                     PortalMapper.ToPortal(portal, entity);
+#endif
                     context.Portal.Add(entity);
                     context.SaveChanges();
                     if (PortalMapper.ToPortalDTO(entity, portal)) return portal;
@@ -62,7 +89,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<PortalDTO> LoadByMap(short mapId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<PortalDTO>();
                 foreach (var Portalobject in context.Portal.Where(c => c.SourceMapId.Equals(mapId)))
@@ -78,7 +105,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<PortalDTO> LoadAll()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<PortalDTO>();
                 foreach (var Map in context.Portal)

@@ -19,6 +19,17 @@ namespace NosGm.DAL.DAO
         public SkillDAO Skills { get; }
         public CardDAO Cards { get; }
         public BCardDAO BCards { get; }
+        public NpcMonsterDAO NpcMonsters { get; }
+        public MapMonsterDAO MapMonsters { get; }
+        public MapNpcDAO MapNpcs { get; }
+        public PortalDAO Portals { get; }
+        public DropDAO Drops { get; }
+        public NpcMonsterSkillDAO NpcMonsterSkills { get; }
+        public MapTypeDAO MapTypes { get; }
+        public MapTypeMapDAO MapTypeMaps { get; }
+        public TeleporterDAO Teleporters { get; }
+        public RespawnDAO Respawns { get; }
+        public RespawnMapTypeDAO RespawnMapTypes { get; }
 
         public DefinitionDaoScope(Func<NosGmContext> createContext)
         {
@@ -28,6 +39,17 @@ namespace NosGm.DAL.DAO
             Skills = new SkillDAO(CreateContext);
             Cards = new CardDAO(CreateContext);
             BCards = new BCardDAO(CreateContext);
+            NpcMonsters = new NpcMonsterDAO(CreateContext);
+            MapMonsters = new MapMonsterDAO(CreateContext);
+            MapNpcs = new MapNpcDAO(CreateContext);
+            Portals = new PortalDAO(CreateContext);
+            Drops = new DropDAO(CreateContext);
+            NpcMonsterSkills = new NpcMonsterSkillDAO(CreateContext);
+            MapTypes = new MapTypeDAO(CreateContext);
+            MapTypeMaps = new MapTypeMapDAO(CreateContext);
+            Teleporters = new TeleporterDAO(CreateContext);
+            Respawns = new RespawnDAO(CreateContext);
+            RespawnMapTypes = new RespawnMapTypeDAO(CreateContext);
         }
 
         private NosGmContext CreateContext()
@@ -44,6 +66,7 @@ namespace NosGm.DAL.DAO
             Items.InvalidateCache();
             Skills.InvalidateCache();
             Cards.InvalidateCache();
+            NpcMonsters.InvalidateCache();
         }
 
         public void Dispose()
@@ -53,6 +76,7 @@ namespace NosGm.DAL.DAO
             Items.Dispose();
             Skills.Dispose();
             Cards.Dispose();
+            NpcMonsters.Dispose();
         }
     }
 }

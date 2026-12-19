@@ -453,6 +453,8 @@ internal static partial class TradeSqlIntegration
         FinalState();
         RunFoundation6DefinitionScenarios();
         FinalState();
+        RunFoundation7WorldScenarios();
+        FinalState();
 #endif
     }
 
@@ -472,6 +474,9 @@ internal static partial class TradeSqlIntegration
         VerifyFoundation6DefinitionScenarios();
         FinalState();
         Pass("Foundation 6 definition recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation7WorldScenarios();
+        FinalState();
+        Pass("Foundation 7 world recovery after LocalDB stop/start with trade conservation intact");
 #endif
     }
 }
