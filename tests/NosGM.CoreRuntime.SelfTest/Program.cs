@@ -80,6 +80,14 @@ Console.WriteLine("[PASS] Password hashing compatibility, salt uniqueness and ne
 
 // Existing independent Dijkstra oracle now executes against the real DLL.
 MovementScenarios.Run();
+var coordinateA = new PathNode(3, 7);
+var coordinateB = new PathNode(3, 7) { G = 12, F = 42, Closed = true };
+Check(coordinateA == coordinateB && coordinateA.Equals(coordinateB) &&
+    coordinateA.GetHashCode() == coordinateB.GetHashCode() && !(coordinateA != coordinateB),
+    "PathNode equality depends on coordinates, not transient route state");
+Check(coordinateA != new PathNode(7, 3) && !(coordinateA == new PathNode(7, 3)),
+    "PathNode inequality for different coordinates");
+Console.WriteLine("[PASS] PathNode equality operators agree with Equals and GetHashCode.");
 
 var board = new Blackboard();
 board.Set("counter", 7);

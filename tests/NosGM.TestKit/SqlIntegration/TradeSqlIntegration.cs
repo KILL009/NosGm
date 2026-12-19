@@ -1,17 +1,23 @@
 using System;
 using System.Collections.Generic;
+#if NET11_0_OR_GREATER
+using Microsoft.Data.SqlClient;
+using System.Reflection;
+using System.Runtime.Versioning;
+#else
 using System.Configuration;
+using System.Data.SqlClient;
+using NosGm.DAL.EF.Helpers;
+#endif
 using System.Data;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
-using System.Data.SqlClient;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NosGm.DAL.DAO;
 using NosGm.DAL.EF;
-using NosGm.DAL.EF.Helpers;
 using NosGm.Data;
 using NosGm.Domain;
 using NosGm.Mapper.Mappers;
@@ -34,10 +40,22 @@ internal static class TradeSqlIntegration
                 token == Guid.Empty) throw new InvalidOperationException("Expected isolated run token.");
             string suffix = token.ToString("N");
             database = "NosGMTrade_" + suffix;
+#if NET11_0_OR_GREATER
+            // No external connection string, secret, machine trust change, or production config.
+            // TrustServerCertificate applies ONLY to this newly created private LocalDB instance.
+            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+                Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted")
+                throw new InvalidOperationException("SQL integration requires a hosted ephemeral runner.");
+            AssertModernAssemblies();
+            var builder = new SqlConnectionStringBuilder(
+                @"Data Source=(localdb)\NosGMTestKit_" + suffix + ";Initial Catalog=" + database +
+                ";Integrated Security=True;Pooling=False;Connect Timeout=30;Encrypt=True;TrustServerCertificate=True");
+#else
             var entry = ConfigurationManager.ConnectionStrings["NosGmContext"];
             if (entry == null || entry.ProviderName != "System.Data.SqlClient")
                 throw new InvalidOperationException("Missing isolated SQL configuration.");
             var builder = new SqlConnectionStringBuilder(entry.ConnectionString);
+#endif
             if (builder.DataSource != @"(localdb)\NosGMTestKit_" + suffix ||
                 builder.InitialCatalog != database || !builder.IntegratedSecurity ||
                 builder.UserID.Length != 0 || builder.Password.Length != 0 ||
@@ -47,7 +65,9 @@ internal static class TradeSqlIntegration
             connection = builder.ConnectionString;
 
             if (args[0] == "cleanup") { Cleanup(); return 0; }
+#if !NET11_0_OR_GREATER
             Database.SetInitializer<NosGmContext>(null);
+#endif
             if (args[0] == "run") Run();
             else if (args[0] == "verify") VerifyRecovery();
             else throw new InvalidOperationException("Unknown test mode.");
@@ -115,7 +135,7 @@ internal static class TradeSqlIntegration
 
     private static void Seed()
     {
-        using (var ctx = DataAccessHelper.CreateContext())
+        using (var ctx = CreateContext())
         {
             // Uses the real EF model, not a hand-built approximation of the item table.
             Check(!ctx.Database.Exists(), "fresh database must not exist");
@@ -216,7 +236,41 @@ internal static class TradeSqlIntegration
             new[] {Row(5,2,0,40),Row(6,3,0,60)});
     }
 
-    private static TradeCommitResult Commit(TradeCommitDTO r) { return new TradeCommitDAO().Commit(r); }
+    private static NosGmContext CreateContext()
+    {
+#if NET11_0_OR_GREATER
+        return new NosGmContext(new SqlConnection(connection));
+#else
+        return DataAccessHelper.CreateContext();
+#endif
+    }
+
+#if NET11_0_OR_GREATER
+    private static void AssertModernAssemblies()
+    {
+        foreach (var type in new[] { typeof(NosGmContext), typeof(TradeCommitDAO),
+            typeof(ItemInstanceMapper), typeof(NosGm.DAL.Interface.IAccountDAO), typeof(ItemInstanceDTO) })
+        {
+            var assembly = type.Assembly;
+            Check(assembly.GetCustomAttribute<TargetFrameworkAttribute>()?.FrameworkName == ".NETCoreApp,Version=v11.0",
+                "actual modern assembly " + assembly.GetName().Name);
+            Check(!assembly.GetReferencedAssemblies().Any(a => a.Name == "NosGm.LogServer" ||
+                a.Name == "System.Data.SqlClient" || a.Name == "Microsoft.EntityFrameworkCore"),
+                "no legacy persistence references " + assembly.GetName().Name);
+        }
+        Check(typeof(SqlConnection).Assembly.GetName().Name == "Microsoft.Data.SqlClient", "modern SQL provider");
+        Console.WriteLine("[PASS] Actual .NET 11 DAL/EF/mapper/DAO/DTO assemblies and Microsoft.Data.SqlClient.");
+    }
+#endif
+
+    private static TradeCommitResult Commit(TradeCommitDTO r)
+    {
+#if NET11_0_OR_GREATER
+        return new TradeCommitDAO(CreateContext).Commit(r);
+#else
+        return new TradeCommitDAO().Commit(r);
+#endif
+    }
 
     private static int CountLedger(int operation)
     {

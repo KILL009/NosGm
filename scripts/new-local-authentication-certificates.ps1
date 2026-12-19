@@ -3,6 +3,7 @@ param(
     [string]$OutputDirectory,
     [switch]$TrustRootCertificate,
     [switch]$ManagedCertificateGenerator,
+    [switch]$Net11Pilot,
     [ValidateSet(2048, 3072, 4096)]
     [int]$KeyLength = 3072
 )
@@ -12,6 +13,11 @@ Set-StrictMode -Version Latest
 
 if ($env:OS -ne "Windows_NT") {
     throw "Local NosGM authentication certificates can only be created on Windows."
+}
+
+if ($Net11Pilot -and (-not $ManagedCertificateGenerator -or $TrustRootCertificate -or
+    $env:GITHUB_ACTIONS -ne "true" -or $env:RUNNER_ENVIRONMENT -ne "github-hosted")) {
+    throw "The .NET 11 certificate pilot is restricted to managed private-root generation on hosted CI."
 }
 
 if (-not $ManagedCertificateGenerator) {
@@ -151,11 +157,18 @@ if ($ManagedCertificateGenerator) {
     if (-not $dotnetCommand) {
         throw "dotnet.exe is unavailable for the managed CI certificate generator."
     }
+    $framework = if ($Net11Pilot) { "net11.0" } else { "net10.0" }
     $generatorAssembly = Join-Path `
         $root `
-        "tests\NosGm.Authentication.Runtime.SelfTest\bin\Release\net10.0\NosGm.Authentication.Runtime.SelfTest.dll"
+        "tests\NosGm.Authentication.Runtime.SelfTest\bin\Release\$framework\NosGm.Authentication.Runtime.SelfTest.dll"
     if (-not (Test-Path -LiteralPath $generatorAssembly -PathType Leaf)) {
         throw "The authentication runtime self-test must be built in Release before generating the isolated CI certificate bundle."
+    }
+
+    if ($Net11Pilot) {
+        $runtimeConfig = [IO.Path]::ChangeExtension($generatorAssembly, "runtimeconfig.json")
+        $runtime = Get-Content -LiteralPath $runtimeConfig -Raw | ConvertFrom-Json
+        if ($runtime.runtimeOptions.tfm -cne "net11.0") { throw "Expected the actual .NET 11 certificate generator." }
     }
 
     Write-Host "[CERT] Creating the isolated CI bundle with managed .NET cryptography."

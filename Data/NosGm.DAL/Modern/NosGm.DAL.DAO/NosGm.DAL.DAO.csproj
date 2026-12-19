@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>NosGm.DAL.DAO</AssemblyName>
+    <RootNamespace>NosGm.DAL.DAO</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <LangVersion>latest</LangVersion>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+  <!-- Deliberately separate from the net481 solution/outputs. No fallback to legacy DLLs. -->
+  <Target Name="RequireModernPersistencePilot" BeforeTargets="PrepareForBuild"
+          Condition="'$(NosGmNet11Pilot)' != 'true' Or '$(NosGmLegacyBuild)' == 'true'">
+    <Error Text="The modern persistence profile requires NosGmNet11Pilot=true and legacy mode disabled." />
+  </Target>
+  <ItemGroup>
+    <Compile Include="..\..\NosGm.DAL.DAO\TradeCommitDAO.cs" Link="TradeCommitDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\TradeTransaction.cs" Link="TradeTransaction.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\Properties\AssemblyInfo.cs" Link="Properties\AssemblyInfo.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\NosGm.Domain\NosGm.Domain.csproj" />
+    <ProjectReference Include="..\..\NosGm.Data\NosGm.Data.csproj" />
+    <ProjectReference Include="..\NosGm.DAL.EF\NosGm.DAL.EF.csproj" />
+    <ProjectReference Include="..\NosGm.Mapper\NosGm.Mapper.csproj" />
+    <ProjectReference Include="..\..\..\NosGm.Core\NosGm.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+
+  </ItemGroup>
+</Project>

@@ -1,0 +1,94 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>NosGm.Mapper</AssemblyName>
+    <RootNamespace>NosGm.Mapper</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <LangVersion>latest</LangVersion>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+  <!-- Deliberately separate from the net481 solution/outputs. No fallback to legacy DLLs. -->
+  <Target Name="RequireModernPersistencePilot" BeforeTargets="PrepareForBuild"
+          Condition="'$(NosGmNet11Pilot)' != 'true' Or '$(NosGmLegacyBuild)' == 'true'">
+    <Error Text="The modern persistence profile requires NosGmNet11Pilot=true and legacy mode disabled." />
+  </Target>
+  <ItemGroup>
+    <Compile Include="..\..\NosGm.Mapper\IMapper.cs" Link="IMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\BattlePassAccountLogMapper.cs" Link="Mappers\BattlePassAccountLogMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\BattlePassPrizeMapper.cs" Link="Mappers\BattlePassPrizeMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\BattlePassQuestMapper.cs" Link="Mappers\BattlePassQuestMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\BattlePassQuestProgressMapper.cs" Link="Mappers\BattlePassQuestProgressMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\BazaarItemMapper.cs" Link="Mappers\BazaarItemMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\BCardMapper.cs" Link="Mappers\BCardMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\CharacterFIshMapper.cs" Link="Mappers\CharacterFIshMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\CharacterQuestMapper.cs" Link="Mappers\CharacterQuestMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\CharacterTimespaceLogMapper.cs" Link="Mappers\CharacterTimespaceLogMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\CharacterTitleMapper.cs" Link="Mappers\CharacterTitleMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\FairyEnchantmentMapper.cs" Link="Mappers\FairyEnchantmentMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\FamilySkillMissionMapper.cs" Link="Mappers\FamilySkillMissionMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\FishingInformationsMapper.cs" Link="Mappers\FishingInformationsMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\FishingPositionMapper.cs" Link="Mappers\FishingPositionMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\ItemInstanceMapper.cs" Link="Mappers\ItemInstanceMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\CardMapper.cs" Link="Mappers\CardMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\CellonOptionMapper.cs" Link="Mappers\CellonOptionMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\CharacterRelationMapper.cs" Link="Mappers\CharacterRelationMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\CharacterSkillMapper.cs" Link="Mappers\CharacterSkillMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\ComboMapper.cs" Link="Mappers\ComboMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\DropMapper.cs" Link="Mappers\DropMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\FamilyCharacterMapper.cs" Link="Mappers\FamilyCharacterMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\FamilyLogMapper.cs" Link="Mappers\FamilyLogMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\FamilyMapper.cs" Link="Mappers\FamilyMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\GeneralLogMapper.cs" Link="Mappers\GeneralLogMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\ItemMapper.cs" Link="Mappers\ItemMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\MailMapper.cs" Link="Mappers\MailMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\MapMapper.cs" Link="Mappers\MapMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\MapMonsterMapper.cs" Link="Mappers\MapMonsterMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\MapNpcMapper.cs" Link="Mappers\MapNpcMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\MapTypeMapMapper.cs" Link="Mappers\MapTypeMapMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\MapTypeMapper.cs" Link="Mappers\MapTypeMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\MateMapper.cs" Link="Mappers\MateMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\MinilandObjectMapper.cs" Link="Mappers\MinilandObjectMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\PartnerSkillMapper.cs" Link="Mappers\PartnerSkillMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\QuestLogMapper.cs" Link="Mappers\QuestLogMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\QuestObjectiveMapper.cs" Link="Mappers\QuestObjectiveMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\QuestRewardMapper.cs" Link="Mappers\QuestRewardMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\RaidboxMapper.cs" Link="Mappers\RaidboxMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\RuneEffectMapper.cs" Link="Mappers\RuneEffectMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\ShopSkillMapper.cs" Link="Mappers\ShopSkillMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\StaticBonusMapper.cs" Link="Mappers\StaticBonusMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\StaticBuffMapper.cs" Link="Mappers\StaticBuffMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\TeleporterMapper.cs" Link="Mappers\TeleporterMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Properties\AssemblyInfo.cs" Link="Properties\AssemblyInfo.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\AccountMapper.cs" Link="Mappers\AccountMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\CharacterMapper.cs" Link="Mappers\CharacterMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\PenaltyLogMapper.cs" Link="Mappers\PenaltyLogMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\NpcMonsterMapper.cs" Link="Mappers\NpcMonsterMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\NpcMonsterSkillMapper.cs" Link="Mappers\NpcMonsterSkillMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\PortalMapper.cs" Link="Mappers\PortalMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\QuestMapper.cs" Link="Mappers\QuestMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\QuicklistEntryMapper.cs" Link="Mappers\QuicklistEntryMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\RecipeMapper.cs" Link="Mappers\RecipeMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\RecipeItemMapper.cs" Link="Mappers\RecipeItemMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\RecipeListMapper.cs" Link="Mappers\RecipeListMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\RespawnMapper.cs" Link="Mappers\RespawnMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\RespawnMapTypeMapper.cs" Link="Mappers\RespawnMapTypeMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\ShellEffectMapper.cs" Link="Mappers\ShellEffectMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\ScriptedInstanceMapper.cs" Link="Mappers\ScriptedInstanceMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\ShopMapper.cs" Link="Mappers\ShopMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\ShopItemMapper.cs" Link="Mappers\ShopItemMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\SkillMapper.cs" Link="Mappers\SkillMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Mappers\MinigameLogMapper.cs" Link="Mappers\MinigameLogMapper.cs" />
+    <Compile Include="..\..\NosGm.Mapper\Props\ModuleMapper.cs" Link="Props\ModuleMapper.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\NosGm.Domain\NosGm.Domain.csproj" />
+    <ProjectReference Include="..\..\NosGm.Data\NosGm.Data.csproj" />
+    <ProjectReference Include="..\NosGm.DAL.Interface\NosGm.DAL.Interface.csproj" />
+    <ProjectReference Include="..\NosGm.DAL.EF\NosGm.DAL.EF.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+  </ItemGroup>
+</Project>

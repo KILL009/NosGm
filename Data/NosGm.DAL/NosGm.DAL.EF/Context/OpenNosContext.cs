@@ -1,14 +1,28 @@
 using NosGm.DAL.EF.Entities;
 using System.Data.Entity;
+#if NET11_0_OR_GREATER
+using Microsoft.Data.SqlClient;
+#endif
 using System.Data.Entity.ModelConfiguration.Conventions;
 
 namespace NosGm.DAL.EF
 {
+#if NET11_0_OR_GREATER
+    [DbConfigurationType(typeof(NosGmDbConfiguration))]
+#endif
     public class NosGmContext : DbContext
     {
         #region Instantiation
 
+#if NET11_0_OR_GREATER
+        // Never select an implicit database or automatically create/migrate a production schema.
+        static NosGmContext() => System.Data.Entity.Database.SetInitializer<NosGmContext>(null);
+
+        public NosGmContext(SqlConnection connection)
+            : base(connection ?? throw new System.ArgumentNullException(nameof(connection)), contextOwnsConnection: true)
+#else
         public NosGmContext() : base("NosGmContext")
+#endif
         {
             Configuration.LazyLoadingEnabled = true;
 

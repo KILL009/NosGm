@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet("All", "BridgesAuth", "ToolsWeb", "Launcher", "CoreRuntime")][string]$Phase = "All")
+param([ValidateSet("All", "BridgesAuth", "ToolsWeb", "Launcher", "CoreRuntime", "Persistence", "GrpcLive")][string]$Phase = "All")
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
@@ -165,9 +165,54 @@ try {
         & ./scripts/verify-launcher-live-content.ps1
     }
 
+    if ($Phase -in @("All", "Persistence")) {
+        $strict = @($serial | Where-Object { $_ -notlike "-warnAsError:*" }) + @(
+            "-p:NuGetAuditMode=all", "-warnAsError:MSB3539;NU1701;NU1702;NU1605;MSB3277;NU1900;NU1901;NU1902;NU1903;NU1904;NU1905")
+        $sqlTest = "tests/NosGM.Persistence.Sql.SelfTest/NosGM.Persistence.Sql.SelfTest.csproj"
+        foreach ($name in @("NosGm.DAL.Interface", "NosGm.DAL.EF", "NosGm.Mapper", "NosGm.DAL.DAO")) {
+            Assert-Target "Data/NosGm.DAL/Modern/$name/$name.csproj" $true $false "net11.0" ""
+        }
+        Assert-Target $sqlTest $true $false "net11.0" ""
+        Invoke-DotNet (@("build", $sqlTest, "-c", "Release", "-f", "net11.0", "--disable-build-servers", "--nologo") + $strict)
+        $assets = Get-Content -LiteralPath "tests/NosGM.Persistence.Sql.SelfTest/obj/net11-pilot/project.assets.json" -Raw | ConvertFrom-Json -AsHashtable
+        if (-not $assets.targets.ContainsKey("net11.0") -or
+            @($assets.libraries.Keys | Where-Object { $_ -match '^(NosGm\.LogServer|Microsoft\.EntityFrameworkCore(?:\.[^/]+)?|Z\.EntityFramework\.Extensions|System\.Runtime\.Serialization\.Formatters|System\.Runtime\.Remoting)/' }).Count -gt 0) {
+            throw "Modern persistence graph contains a legacy or unsupported dependency."
+        }
+        foreach ($entry in @("NosGm.DAL.Interface", "NosGm.DAL.EF", "NosGm.Mapper", "NosGm.DAL.DAO", "NosGm.Data", "NosGm.Core")) {
+            $matches = @($assets.targets["net11.0"].Keys | Where-Object { $_ -like "$entry/*" })
+            if ($matches.Count -ne 1 -or $assets.libraries[$matches[0]].type -ne "project") {
+                throw "Expected real project in modern persistence graph: $entry"
+            }
+        }
+        foreach ($dependency in @("EntityFramework/6.5.2", "Microsoft.EntityFramework.SqlServer/6.5.2", "Microsoft.Data.SqlClient/6.1.5")) {
+            if (-not $assets.targets["net11.0"].ContainsKey($dependency)) { throw "Expected pinned dependency: $dependency" }
+        }
+        & ./scripts/verify-dotnet11-trade-sql.ps1
+        Write-Host "[PASS] Foundation 4.0 real modern persistence graph and SQL integration."
+    }
+
+    if ($Phase -in @("All", "GrpcLive")) {
+        # This is the same live role-isolation/one-use permit/callback suite used by .NET 10.
+        # It is not a cutover of the legacy Master or World process.
+        $strict = @($serial | Where-Object { $_ -notlike "-warnAsError:*" }) + @(
+            "-p:NuGetAuditMode=all", "-warnAsError:MSB3539;NU1701;NU1702;NU1605;MSB3277;NU1900;NU1901;NU1902;NU1903;NU1904;NU1905")
+        $selfTest = "tests/NosGm.Authentication.Runtime.SelfTest/NosGm.Authentication.Runtime.SelfTest.csproj"
+        Assert-Target $selfTest $true $false "net11.0" ""
+        Invoke-DotNet (@("build", $selfTest, "-c", "Release", "-f", "net11.0", "--disable-build-servers", "--nologo") + $strict)
+        $certDir = Join-Path $env:RUNNER_TEMP ("NosGMGrpc11-" + [guid]::NewGuid().ToString("N"))
+        try {
+            & ./scripts/new-local-authentication-certificates.ps1 -ManagedCertificateGenerator -KeyLength 2048 -Net11Pilot -OutputDirectory $certDir
+            & ./scripts/test-authentication-grpc-local.ps1 -Net11Pilot -UseFileScopedRootTrust -CertificateManifest (Join-Path $certDir "manifest.json")
+        } finally {
+            if (Test-Path -LiteralPath $certDir) { Remove-Item -LiteralPath $certDir -Recurse -Force }
+        }
+        Write-Host "[PASS] Foundation 4.0 live .NET 11 gRPC and gRPC-Web mTLS."
+    }
+
     if ($Phase -in @("All", "CoreRuntime")) {
         # A legacy project may never be resolved through framework fallback.
-        $strictModern = @($serial | Where-Object { $_ -notlike "-warnAsError:*" }) + @("-warnAsError:MSB3539;NU1701;NU1702;NU1605;MSB3277;NU1901;NU1902;NU1903;NU1904")
+        $strictModern = @($serial | Where-Object { $_ -notlike "-warnAsError:*" }) + @("-warnAsError:MSB3539;NU1701;NU1702;NU1605;MSB3277;NU1900;NU1901;NU1902;NU1903;NU1904;NU1905")
         $runtimeProjects = @(
             "Data/NosGm.Core/NosGm.Core.csproj",
             "Data/NosGm.Packets/NosGm.Packets.csproj",

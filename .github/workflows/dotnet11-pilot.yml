@@ -16,6 +16,9 @@ on:
       - "tests/**"
       - "contracts/cluster/**"
       - "scripts/verify-dotnet11-pilot.ps1"
+      - "scripts/verify-dotnet11-trade-sql.ps1"
+      - "scripts/new-local-authentication-certificates.ps1"
+      - "scripts/test-authentication-grpc-local.ps1"
       - "docs/dotnet11-migration.md"
   workflow_dispatch:
 
@@ -34,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [BridgesAuth, ToolsWeb, Launcher, CoreRuntime]
+        phase: [BridgesAuth, ToolsWeb, Launcher, CoreRuntime, Persistence, GrpcLive]
     env:
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"

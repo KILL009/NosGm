@@ -2,6 +2,7 @@
 param(
     [string]$CertificateManifest,
     [switch]$SkipBuild,
+    [switch]$Net11Pilot,
     [switch]$UseFileScopedRootTrust,
     [ValidateRange(1024, 65535)]
     [int]$Port = 7443,
@@ -62,7 +63,19 @@ function Test-NetFrameworkGrpcHttp2Support {
     )
 }
 
-$dotnetExecutable = Resolve-DotNet10Executable
+$framework = if ($Net11Pilot) { "net11.0" } else { "net10.0" }
+$pilot = if ($Net11Pilot) { "true" } else { "false" }
+if ($Net11Pilot) {
+    if (-not $UseFileScopedRootTrust -or $env:GITHUB_ACTIONS -ne "true" -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") {
+        throw "The .NET 11 live acceptance requires private-root trust on a hosted runner."
+    }
+    $dotnetExecutable = (Get-Command dotnet.exe -ErrorAction Stop).Source
+    $selectedSdk = (& $dotnetExecutable --version).Trim()
+    $expectedSdk = (Get-Content -LiteralPath (Join-Path $PSScriptRoot "../eng/dotnet11/global.json") -Raw | ConvertFrom-Json).sdk.version
+    if ($LASTEXITCODE -ne 0 -or $selectedSdk -cne $expectedSdk) { throw "Expected the pinned .NET 11 SDK." }
+} else {
+    $dotnetExecutable = Resolve-DotNet10Executable
+}
 $supportsNetFrameworkGrpcHttp2 =
     Test-NetFrameworkGrpcHttp2Support
 
@@ -249,7 +262,7 @@ function Wait-AuthenticationRuntime {
 }
 
 $authenticationOutput =
-    Join-Path $root "artifacts\authentication-grpc-acceptance\runtime"
+    Join-Path $root $(if ($Net11Pilot) { "artifacts\authentication-grpc-acceptance\runtime-net11" } else { "artifacts\authentication-grpc-acceptance\runtime" })
 $authenticationProject = Join-Path `
     $root `
     "Data\NosGm.Program\NosGm.Authentication.Server\NosGm.Authentication.Server.csproj"
@@ -258,7 +271,7 @@ $selfTestProject = Join-Path `
     "tests\NosGm.Authentication.Runtime.SelfTest\NosGm.Authentication.Runtime.SelfTest.csproj"
 $selfTestAssembly = Join-Path `
     $root `
-    "tests\NosGm.Authentication.Runtime.SelfTest\bin\Release\net10.0\NosGm.Authentication.Runtime.SelfTest.dll"
+    "tests\NosGm.Authentication.Runtime.SelfTest\bin\Release\$framework\NosGm.Authentication.Runtime.SelfTest.dll"
 
 if (-not $SkipBuild) {
     & $dotnetExecutable publish `
@@ -270,6 +283,7 @@ if (-not $SkipBuild) {
         -nodeReuse:false `
         -p:BuildInParallel=false `
         -p:NosGmLegacyBuild=false `
+        "-p:NosGmNet11Pilot=$pilot" `
         -p:UseSharedCompilation=false `
         --nologo
     if ($LASTEXITCODE -ne 0) {
@@ -284,6 +298,7 @@ if (-not $SkipBuild) {
         -nodeReuse:false `
         -p:BuildInParallel=false `
         -p:NosGmLegacyBuild=false `
+        "-p:NosGmNet11Pilot=$pilot" `
         -p:UseSharedCompilation=false `
         --nologo
     if ($LASTEXITCODE -ne 0) {
@@ -299,6 +314,14 @@ foreach ($requiredFile in @(
 )) {
     if (-not (Test-Path -LiteralPath $requiredFile -PathType Leaf)) {
         throw "A required live acceptance binary is missing: $requiredFile"
+    }
+}
+
+if ($Net11Pilot) {
+    foreach ($assembly in @($authenticationAssembly, $selfTestAssembly)) {
+        $runtimeConfig = [IO.Path]::ChangeExtension($assembly, "runtimeconfig.json")
+        $runtime = Get-Content -LiteralPath $runtimeConfig -Raw | ConvertFrom-Json
+        if ($runtime.runtimeOptions.tfm -cne "net11.0") { throw "Unexpected live acceptance runtime: $assembly" }
     }
 }
 

@@ -1,0 +1,100 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>NosGm.DAL.EF</AssemblyName>
+    <RootNamespace>NosGm.DAL.EF</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <LangVersion>latest</LangVersion>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+  <!-- Deliberately separate from the net481 solution/outputs. No fallback to legacy DLLs. -->
+  <Target Name="RequireModernPersistencePilot" BeforeTargets="PrepareForBuild"
+          Condition="'$(NosGmNet11Pilot)' != 'true' Or '$(NosGmLegacyBuild)' == 'true'">
+    <Error Text="The modern persistence profile requires NosGmNet11Pilot=true and legacy mode disabled." />
+  </Target>
+  <ItemGroup>
+    <Compile Include="..\..\NosGm.DAL.EF\BattlePassAccountLog.cs" Link="BattlePassAccountLog.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\BattlePassPrize.cs" Link="BattlePassPrize.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\BattlePassQuest.cs" Link="BattlePassQuest.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\BattlePassQuestProgress.cs" Link="BattlePassQuestProgress.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\CellonOption.cs" Link="CellonOption.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\CharacterFish.cs" Link="CharacterFish.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\CharacterQuest.cs" Link="CharacterQuest.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\CharacterTimespaceLog.cs" Link="CharacterTimespaceLog.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\CharacterTitle.cs" Link="CharacterTitle.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\FairyEnchantment.cs" Link="FairyEnchantment.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\FamilySkillMission.cs" Link="FamilySkillMission.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Fishinginformations.cs" Link="Fishinginformations.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\FishingPosition.cs" Link="FishingPosition.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\PartnerSkill.cs" Link="PartnerSkill.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Quest.cs" Link="Quest.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\QuestLog.cs" Link="QuestLog.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\QuestObjective.cs" Link="QuestObjective.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\QuestReward.cs" Link="QuestReward.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Raidbox.cs" Link="Raidbox.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\RecipeList.cs" Link="RecipeList.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Mate.cs" Link="Mate.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\RuneEffect.cs" Link="RuneEffect.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\ScriptedInstance.cs" Link="ScriptedInstance.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\BCard.cs" Link="BCard.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\ShellEffect.cs" Link="ShellEffect.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Account.cs" Link="Account.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Base\SynchronizableBaseEntity.cs" Link="Base\SynchronizableBaseEntity.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\BazaarItem.cs" Link="BazaarItem.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Card.cs" Link="Card.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Character.cs" Link="Character.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\CharacterRelation.cs" Link="CharacterRelation.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\CharacterSkill.cs" Link="CharacterSkill.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Combo.cs" Link="Combo.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Drop.cs" Link="Drop.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Family.cs" Link="Family.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\FamilyCharacter.cs" Link="FamilyCharacter.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\FamilyLog.cs" Link="FamilyLog.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\GeneralLog.cs" Link="GeneralLog.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Item.cs" Link="Item.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\ItemInstance.cs" Link="ItemInstance.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Mail.cs" Link="Mail.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Map.cs" Link="Map.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\MapMonster.cs" Link="MapMonster.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\MapType.cs" Link="MapType.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\MapTypeMap.cs" Link="MapTypeMap.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\MinilandObject.cs" Link="MinilandObject.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\PenaltyLog.cs" Link="PenaltyLog.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\RespawnMapType.cs" Link="RespawnMapType.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\StaticBonus.cs" Link="StaticBonus.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\StaticBuff.cs" Link="StaticBuff.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\MapNpc.cs" Link="MapNpc.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\NpcMonster.cs" Link="NpcMonster.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\NpcMonsterSkill.cs" Link="NpcMonsterSkill.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Context\OpenNosContext.cs" Link="Context\OpenNosContext.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Context\NosGmDbConfiguration.cs" Link="Context\NosGmDbConfiguration.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Interceptors\SlowQueryInterceptor.cs" Link="Interceptors\SlowQueryInterceptor.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Interceptors\SlowQueryLogWriter.cs" Link="Interceptors\SlowQueryLogWriter.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Cache\MemoryCacheService.cs" Link="Cache\MemoryCacheService.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Portal.cs" Link="Portal.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\QuicklistEntry.cs" Link="QuicklistEntry.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Recipe.cs" Link="Recipe.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\RecipeItem.cs" Link="RecipeItem.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Respawn.cs" Link="Respawn.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Shop.cs" Link="Shop.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\ShopItem.cs" Link="ShopItem.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Properties\AssemblyInfo.cs" Link="Properties\AssemblyInfo.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Shopskill.cs" Link="Shopskill.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Skill.cs" Link="Skill.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\Teleporter.cs" Link="Teleporter.cs" />
+    <Compile Include="..\..\NosGm.DAL.EF\MinigameLog.cs" Link="MinigameLog.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\NosGm.Domain\NosGm.Domain.csproj" />
+    <ProjectReference Include="..\..\NosGm.Data\NosGm.Data.csproj" />
+    <ProjectReference Include="..\NosGm.DAL.Interface\NosGm.DAL.Interface.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="EntityFramework" Version="6.5.2" />
+    <PackageReference Include="Microsoft.EntityFramework.SqlServer" Version="6.5.2" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.5" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+  </ItemGroup>
+</Project>

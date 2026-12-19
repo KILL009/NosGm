@@ -1,10 +1,17 @@
 using NosGm.Core;
+#if NET11_0_OR_GREATER
+using NosGm.DAL.EF;
+using Microsoft.Data.SqlClient;
+#else
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.Data;
 using NosGm.Mapper.Mappers;
 using System;
 using System.Data;
+#if !NET11_0_OR_GREATER
 using System.Data.SqlClient;
+#endif
 using System.Linq;
 using EfItemInstance = NosGm.DAL.EF.ItemInstance;
 
@@ -16,6 +23,16 @@ namespace NosGm.DAL.DAO
     /// </summary>
     public sealed class TradeCommitDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        // Modern callers must provide a new, correctly configured context per operation.
+        // The legacy parameterless constructor and all transaction semantics are unchanged.
+        public TradeCommitDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+#endif
         public TradeCommitResult Commit(TradeCommitDTO request)
         {
             if (request == null || request.OperationId == Guid.Empty ||
@@ -27,7 +44,11 @@ namespace NosGm.DAL.DAO
 
             try
             {
+#if NET11_0_OR_GREATER
+                using (var context = _createContext())
+#else
                 using (var context = DataAccessHelper.CreateContext())
+#endif
                 {
                     if (!HasSchema(context))
                     {
