@@ -25,6 +25,10 @@ $privateStorageTarget = $null
 $privateStorageCreated = $false
 $privateDiskCreated = $false
 $privateJunctionAttempted = $false
+$privateVolumeGuid = $null
+$privatePartitionNumber = $null
+$accessFixtureActive = $false
+$accessFixture = Join-Path $work "LocalDBAccessFixture-$token"
 $local = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
 if ($null -ne $local) {
     $localdb = $local.Source
@@ -42,6 +46,7 @@ function Initialize-StorageProbe {
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 public static class NosGMPrivateStorageProbe {
@@ -62,6 +67,35 @@ public static class NosGMPrivateStorageProbe {
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle,
         int infoClass, out StorageInfo info, uint size);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetVolumeNameForVolumeMountPointW(string path, StringBuilder name, uint length);
+    public static string VolumeName(string path) {
+        var name = new StringBuilder(1024);
+        if (!GetVolumeNameForVolumeMountPointW(path, name, (uint)name.Capacity))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        return name.ToString();
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileIdentity {
+        public uint Attributes;
+        public uint CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
+        public uint VolumeSerial, SizeHigh, SizeLow, LinkCount, IndexHigh, IndexLow;
+    }
+    [DllImport("kernel32.dll", SetLastError=true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileIdentity result);
+    public static void AssertSingleOrdinaryFile(string path) {
+        // Query the file itself, without following a reparse point.
+        using (var h = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero)) {
+            if (h.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+            FileIdentity result;
+            if (!GetFileInformationByHandle(h, out result))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (result.LinkCount != 1 || (result.Attributes & 0x410u) != 0)
+                throw new InvalidOperationException("Private SQL file is linked or not an ordinary file.");
+        }
+    }
     public static StorageInfo Query(string path) {
         using (var h = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
             if (h.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -96,12 +130,253 @@ function Assert-CompatibleStorage([string]$Path) {
         throw "SQL storage sector preflight failed for $Path. SQL Server requires 512/4096-byte sectors."
     }
 }
+# Controls adapted from PR #292, without merging its infrastructure experiments.
+# The private directory may live on the compatible runner temp volume OR a
+# pinned private image. Never grant access to the volume root or shared profile.
+function Test-SamePrivatePath([string]$Left, [string]$Right) {
+    if ([string]::IsNullOrWhiteSpace($Left) -or [string]::IsNullOrWhiteSpace($Right)) { return $false }
+    return [string]::Equals([IO.Path]::GetFullPath($Left).TrimEnd([char]92,[char]47),
+        [IO.Path]::GetFullPath($Right).TrimEnd([char]92,[char]47), [StringComparison]::OrdinalIgnoreCase)
+}
+function Assert-OrdinaryPrivateDirectory([string]$Directory) {
+    # Reject reparse points along the backing path, not just at its leaf.
+    $current = [IO.Path]::GetFullPath($Directory)
+    while (-not [string]::IsNullOrEmpty($current)) {
+        $entry = Get-Item -LiteralPath $current -Force
+        if (-not $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Unexpected non-ordinary private storage directory: $current"
+        }
+        $parent = [IO.DirectoryInfo]::new($current).Parent
+        if ($null -eq $parent) { break }
+        $current = $parent.FullName
+    }
+}
+function Assert-PrivateBackingIdentity([string]$Directory) {
+    if ($instance -cne "NosGMTestKit_$token" -or $token -cnotmatch '^[0-9a-f]{32}$' -or
+        $env:GITHUB_ACTIONS -ne "true" -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") {
+        throw "Refusing non-private SQL backing identity."
+    }
+    if ($accessFixtureActive -and -not $instanceAttempted -and
+        (Test-SamePrivatePath $work (Join-Path $env:RUNNER_TEMP "NosGMTrade-$token")) -and
+        (Test-SamePrivatePath $Directory $accessFixture)) {
+        Assert-OrdinaryPrivateDirectory $Directory
+        return
+    }
+    if (-not $privateStorageCreated -or -not (Test-SamePrivatePath $Directory $privateStorageTarget) -or
+        -not (Test-SamePrivatePath $privateStorageRoot (Join-Path $env:RUNNER_TEMP "NosGMStorage-$token"))) {
+        throw "Refusing access changes outside the unique private backing target."
+    }
+    Assert-OrdinaryPrivateDirectory $privateStorageRoot
+    if ($privateDiskCreated) {
+        # Re-resolve the owned image and pinned partition before touching files;
+        # a drive letter alone is not proof that a disk still belongs to us.
+        if ([string]::IsNullOrEmpty($privateVolumeGuid) -or $null -eq $privatePartitionNumber -or
+            -not (Test-SamePrivatePath (Split-Path -Parent $privateDiskPath) $privateStorageRoot) -or
+            (Split-Path -Leaf $privateDiskPath) -cnotin @("LocalDB.vhdx","LocalDB.vhd")) {
+            throw "Private image identity is missing."
+        }
+        $diskFile = Get-Item -LiteralPath $privateDiskPath -Force
+        if ($diskFile.PSIsContainer -or ($diskFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Unexpected private image file."
+        }
+        $image = Get-DiskImage -ImagePath $privateDiskPath -ErrorAction Stop
+        $disks = @($image | Get-Disk -ErrorAction Stop)
+        if (-not $image.Attached -or $disks.Count -ne 1 -or $disks[0].IsBoot -or $disks[0].IsSystem) {
+            throw "Private mounted disk identity mismatch."
+        }
+        $parts = @($disks[0] | Get-Partition -ErrorAction Stop | Where-Object {
+            $_.PartitionNumber -eq $privatePartitionNumber -and $_.DriveLetter -and @($_.AccessPaths) -contains $privateVolumeGuid
+        })
+        $volumeRoot = [IO.Path]::GetPathRoot($Directory)
+        if ($parts.Count -ne 1 -or -not (Test-SamePrivatePath $volumeRoot (([string]$parts[0].DriveLetter) + ":\")) -or
+            [NosGMPrivateStorageProbe]::VolumeName($volumeRoot) -cne $privateVolumeGuid -or
+            -not (Test-SamePrivatePath $Directory (Join-Path $volumeRoot $instance))) {
+            throw "Private image partition or backing path identity mismatch."
+        }
+    } elseif (-not (Test-SamePrivatePath $Directory (Join-Path $privateStorageRoot $instance))) {
+        throw "Unexpected runner-temp backing target."
+    }
+    Assert-OrdinaryPrivateDirectory $Directory
+}
+function Assert-PrivateAccessTarget([string]$Directory) {
+    if ($databaseMayExist) { throw "Refusing SQL file access changes after economic database creation." }
+    Assert-PrivateBackingIdentity $Directory
+}
+function Test-PrivateAccessProbe([string]$Directory) {
+    if (Test-SamePrivatePath $Directory $instancePath) {
+        if (-not $privateJunctionAttempted) { throw "Private junction not established." }
+        Assert-PrivateStartupStorage
+        Assert-PrivateAccessTarget $privateStorageTarget
+    } else {
+        Assert-PrivateAccessTarget $Directory
+    }
+    $probePath = Join-Path $Directory ("access-probe-" + $token + ".tmp")
+    $probe = [IO.File]::Open($probePath,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    try {
+        $probe.WriteByte(123)
+        $probe.Flush()
+        $probe.Position = 0
+        if ($probe.ReadByte() -ne 123) { throw "Private storage read/write access probe failed." }
+    } finally { $probe.Dispose(); [IO.File]::Delete($probePath) }
+    if (Test-Path -LiteralPath $probePath) { throw "Private storage probe could not be deleted." }
+    Write-Host "[PASS] Effective private SQL directory create/read/write/delete: $Directory"
+}
+function Get-CurrentSqlOwner {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try { return @{ Sid = $identity.User; Account = $identity.Name } } finally { $identity.Dispose() }
+}
+function Set-PrivateDirectoryAccess([string]$Directory) {
+    Assert-PrivateAccessTarget $Directory
+    $owner = Get-CurrentSqlOwner
+    $acl = Get-Acl -LiteralPath $Directory
+    Add-Content -LiteralPath $diagnostics -Value ("Private directory before: " + $Directory + " ACL=" + $acl.Sddl)
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+        $owner.Sid, [Security.AccessControl.FileSystemRights]::FullControl,
+        ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit),
+        [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow)
+    $acl.SetAccessRule($rule)
+    Set-Acl -LiteralPath $Directory -AclObject $acl
+    $actual = Get-Acl -LiteralPath $Directory
+    $explicit = @($actual.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier]) | Where-Object {
+        $_.IdentityReference -eq $owner.Sid -and $_.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
+        ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -eq [Security.AccessControl.FileSystemRights]::FullControl -and
+        ($_.InheritanceFlags -band $rule.InheritanceFlags) -eq $rule.InheritanceFlags
+    })
+    if ($explicit.Count -eq 0) { throw "Explicit inheritable current SID rule was not persisted." }
+    Add-Content -LiteralPath $diagnostics -Value ("Private directory after: " + $Directory + " ACL=" + $actual.Sddl)
+    Write-Host "[Private SQL access] LocalDB owner=$($owner.Account) SID=$($owner.Sid); explicit inheritable rule set."
+    Test-PrivateAccessProbe $Directory
+}
+function Test-PrivateSystemFileName([string]$Name) {
+    return @("master.mdf","mastlog.ldf","model.mdf","modellog.ldf",
+        "msdbdata.mdf","msdblog.ldf","tempdb.mdf","templog.ldf") -contains $Name
+}
+function Repair-PrivateSystemFile([string]$Directory, [string]$Name) {
+    Assert-PrivateAccessTarget $Directory
+    if (-not (Test-PrivateSystemFileName $Name)) { throw "Unexpected private SQL system file name." }
+    $file = Get-Item -LiteralPath (Join-Path $Directory $Name) -Force
+    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+        -not (Test-SamePrivatePath $file.DirectoryName $Directory)) {
+        throw "Unexpected private SQL system file identity."
+    }
+    [NosGMPrivateStorageProbe]::AssertSingleOrdinaryFile($file.FullName)
+    $owner = Get-CurrentSqlOwner
+    $acl = Get-Acl -LiteralPath $file.FullName
+    Add-Content -LiteralPath $diagnostics -Value ("Private SQL file before: " + $file.Name + " attributes=" + $file.Attributes + " ACL=" + $acl.Sddl)
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+        $owner.Sid,[Security.AccessControl.FileSystemRights]::FullControl,[Security.AccessControl.AccessControlType]::Allow)
+    $acl.SetAccessRule($rule)
+    Set-Acl -LiteralPath $file.FullName -AclObject $acl
+    if ($file.IsReadOnly) { $file.IsReadOnly = $false }
+    [NosGMPrivateStorageProbe]::AssertSingleOrdinaryFile($file.FullName)
+    # No bytes are modified. Exclusive open fails if another process holds it.
+    $handle = [IO.File]::Open($file.FullName,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $handle.Dispose()
+    $file.Refresh()
+    Add-Content -LiteralPath $diagnostics -Value ("Private SQL file after: " + $file.Name + " attributes=" + $file.Attributes + " ACL=" + (Get-Acl -LiteralPath $file.FullName).Sddl)
+    Write-Host "[PASS] Private SQL system file exclusive read/write open: $($file.Name)"
+}
+function Test-PrivateAccessFailure([string]$Message) {
+    return ($Message -match '(?im)\b(?:17204|5120)\b' -and
+        $Message -match '(?im)\b(?:OS error:\s*5\b|Operating system error\s*5\b)' -and
+        $Message -match '(?i)\b(?:master\.mdf|mastlog\.ldf)\b')
+}
+function Find-PrivateAccessFailure {
+    Assert-PrivateAccessTarget $privateStorageTarget
+    $logs = @(Get-ChildItem -LiteralPath $privateStorageTarget -File -Force |
+        Where-Object { $_.Name -match '^(error\.log|ERRORLOG)$' -and ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 })
+    foreach ($log in $logs) {
+        if (Test-PrivateAccessFailure ((Get-Content -LiteralPath $log.FullName -Tail 100) -join [Environment]::NewLine)) { return $true }
+    }
+    return $false
+}
+function Test-PrivateStoppedState([string]$Info) {
+    return ($Info -match '(?im)^\s*State:\s*Stopped\s*$' -and
+        $Info -match ('(?im)^\s*Name:\s*' + [regex]::Escape($instance) + '\s*$'))
+}
+function Set-PrivateSqlFileAccess([bool]$RepairFiles) {
+    Assert-PrivateAccessTarget $privateStorageTarget
+    if ($RepairFiles) {
+        # No repair if registration or stopped state cannot be established.
+        if (-not $instanceAttempted -or -not (Test-PrivateInstance)) { throw "Private instance registration required for file repair." }
+        Assert-PrivateStartupStorage
+        $info = @(Invoke-LocalDb @("info",$instance)) -join [Environment]::NewLine
+        if (-not (Test-PrivateStoppedState $info)) {
+            throw "Private instance is not confirmed stopped; refusing system file changes."
+        }
+    }
+    Set-PrivateDirectoryAccess $privateStorageTarget
+    if ($RepairFiles) {
+        $files = @(Get-ChildItem -LiteralPath $privateStorageTarget -Force |
+            Where-Object { Test-PrivateSystemFileName $_.Name })
+        if ($files.Count -eq 0) { throw "Access failure reported but no private system files exist." }
+        foreach ($file in $files) { Repair-PrivateSystemFile $privateStorageTarget $file.Name }
+        Test-PrivateAccessProbe $instancePath
+        Write-Host "[PASS] Private SQL access repair completed before economic database creation."
+    }
+}
+function Test-PrivateAccessControls {
+    # Execute on every runner, even when native LocalDB needs no redirection.
+    # Use synthetic files only, and the same guarded access implementation.
+    if (Test-Path -LiteralPath $accessFixture) { throw "Private access fixture already exists." }
+    New-Item -ItemType Directory -Path $accessFixture | Out-Null
+    $script:accessFixtureActive = $true
+    try {
+        Set-PrivateDirectoryAccess $accessFixture
+        $system = Join-Path $accessFixture "master.mdf"
+        $sentinel = Join-Path $accessFixture "NosGMTrade-sentinel.mdf"
+        [IO.File]::WriteAllBytes($system,[byte[]]@(42,17))
+        [IO.File]::WriteAllBytes($sentinel,[byte[]]@(12))
+        (Get-Item -LiteralPath $system).IsReadOnly = $true
+        (Get-Item -LiteralPath $sentinel).IsReadOnly = $true
+        $sentinelAcl = (Get-Acl -LiteralPath $sentinel).Sddl
+        Repair-PrivateSystemFile $accessFixture "master.mdf"
+        if ((Get-Item -LiteralPath $system).IsReadOnly -or
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($system)) -cne "KhE=") {
+            throw "Private file repair did not preserve contents and clear read-only."
+        }
+        $rejected = $false
+        try { Repair-PrivateSystemFile $accessFixture "NosGMTrade-sentinel.mdf" } catch { $rejected = $true }
+        if (-not $rejected -or -not (Get-Item -LiteralPath $sentinel).IsReadOnly -or
+            (Get-Acl -LiteralPath $sentinel).Sddl -cne $sentinelAcl) { throw "Non-system file repair was not rejected." }
+        $linked = Join-Path $accessFixture "mastlog.ldf"
+        New-Item -ItemType HardLink -Path $linked -Target $sentinel | Out-Null
+        $rejected = $false
+        try { Repair-PrivateSystemFile $accessFixture "mastlog.ldf" } catch { $rejected = $true }
+        if (-not $rejected -or (Get-Acl -LiteralPath $sentinel).Sddl -cne $sentinelAcl -or
+            -not (Get-Item -LiteralPath $sentinel).IsReadOnly) { throw "Hard-linked system file repair was not rejected." }
+        $rejected = $false
+        try { Assert-PrivateAccessTarget $work } catch { $rejected = $true }
+        if (-not $rejected -or (Test-PrivateSystemFileName "..\master.mdf") -or (Test-PrivateSystemFileName "master.ldf") -or
+            -not (Test-PrivateAccessFailure "Error: 17204; master.mdf; OS error: 5(Access is denied.)") -or
+            -not (Test-PrivateAccessFailure "Error: 5120; mastlog.ldf; Operating system error 5") -or
+            (Test-PrivateAccessFailure "Error: 5120; master.mdf; Operating system error 53") -or
+            (Test-PrivateAccessFailure "Error: 5120; other.mdf; Operating system error 5")) {
+            throw "Private access classification or path guard self-test failed."
+        }
+        if (-not (Test-PrivateStoppedState "Name: $instance`nState: Stopped") -or
+            (Test-PrivateStoppedState "Name: $instance`nState: Running") -or
+            (Test-PrivateStoppedState "Name: MSSQLLocalDB`nState: Stopped")) {
+            throw "Private stopped-state guard self-test failed."
+        }
+        $rejected = $false
+        try {
+            $script:databaseMayExist = $true
+            try { Assert-PrivateAccessTarget $accessFixture } catch { $rejected = $true }
+        } finally { $script:databaseMayExist = $false }
+        if (-not $rejected) { throw "Post-workload access guard self-test failed." }
+        Write-Host "[PASS] LocalDB 7.0 access regressions: scoped ACL, effective access, read-only repair, preserved bytes, rejected non-system/hard-linked file and path, error classification."
+    } finally {
+        $script:accessFixtureActive = $false
+        Remove-Item -LiteralPath $accessFixture -Recurse -Force
+    }
+}
+
 function Initialize-PrivateStorage {
     if ($instance -cne "NosGMTestKit_$token" -or $token -cnotmatch '^[0-9a-f]{32}$' -or
         $env:GITHUB_ACTIONS -ne "true" -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") {
         throw "Refusing storage changes outside the private hosted runner."
     }
-    Initialize-StorageProbe
     if (-not (Test-SupportedSectorSizes @(512,512,512,512)) -or
         -not (Test-SupportedSectorSizes @(512,4096,4096,4096)) -or
         -not (Test-SupportedSectorSizes @(4096,4096,4096,4096)) -or
@@ -181,14 +456,21 @@ function Initialize-PrivateStorage {
         if ($volumes.Count -ne 1) { throw "Private formatted volume was not found." }
         $volumeRoot = ([string]$volumes[0].DriveLetter) + ":\"
         Assert-CompatibleStorage $volumeRoot
+        $script:privateVolumeGuid = [NosGMPrivateStorageProbe]::VolumeName($volumeRoot)
+        $partitions = @(Get-DiskImage -ImagePath $privateDiskPath | Get-Disk | Get-Partition |
+            Where-Object { $_.DriveLetter -eq $volumes[0].DriveLetter -and @($_.AccessPaths) -contains $privateVolumeGuid })
+        if ($partitions.Count -ne 1) { throw "Private image partition identity could not be pinned." }
+        $script:privatePartitionNumber = $partitions[0].PartitionNumber
         $script:privateStorageTarget = Join-Path $volumeRoot ("NosGMTestKit_" + $token)
     }
     New-Item -ItemType Directory -Path $privateStorageTarget | Out-Null
     Assert-CompatibleStorage $privateStorageTarget
+    Set-PrivateSqlFileAccess $false
     $script:privateJunctionAttempted = $true
     New-Item -ItemType Junction -Path $instancePath -Target $privateStorageTarget | Out-Null
     # Verify the actual redirected directory, not just the backing volume.
-    Assert-CompatibleStorage $instancePath
+    Assert-PrivateStartupStorage
+    Test-PrivateAccessProbe $instancePath
     Write-Host "[PASS] Private LocalDB instance redirected to compatible disposable storage."
 }
 function Remove-PrivateStorage {
@@ -293,6 +575,7 @@ function Write-PrivateDiagnostics {
 }
 function Assert-PrivateStartupStorage {
     if ($privateJunctionAttempted) {
+        Assert-PrivateBackingIdentity $privateStorageTarget
         if ((Split-Path -Leaf $privateStorageTarget) -cne $instance) {
             throw "Private storage target must preserve the exact instance name."
         }
@@ -384,6 +667,7 @@ function Test-SqlReady {
 }
 function Start-PrivateInstance([bool]$AllowCreate) {
     $maximumAttempts = 4
+    $accessRepairAttempted = $false
     for ($attempt = 1; $attempt -le $maximumAttempts; $attempt++) {
         try {
             Assert-PrivateStartupStorage
@@ -417,8 +701,19 @@ function Start-PrivateInstance([bool]$AllowCreate) {
             # exact private instance. No destructive recreation, no default
             # instance, and never restart or repeat a failed economic probe.
             if ($AllowCreate -and -not $databaseMayExist -and (Test-PrivateInstance)) {
-                try { Invoke-LocalDb @("stop",$instance) | Out-Null }
-                catch { Write-Warning "Private startup stop failed: $($_.Exception.Message)" }
+                $stopped = $false
+                try {
+                    Invoke-LocalDb @("stop",$instance) | Out-Null
+                    $stopped = $true
+                } catch { Write-Warning "Private startup stop failed: $($_.Exception.Message)" }
+                # A semantic create failure can still register the instance.
+                # Repair once, only after the known access-denied signature
+                # and a verified stop, then retry the same private instance.
+                if ($stopped -and $privateJunctionAttempted -and -not $accessRepairAttempted -and
+                    (Find-PrivateAccessFailure)) {
+                    $accessRepairAttempted = $true
+                    Set-PrivateSqlFileAccess $true
+                }
             }
             Start-Sleep -Seconds ([int](3 * [Math]::Pow(2,$attempt-1)))
         }
@@ -615,6 +910,8 @@ $bindingRedirects
     & $csc @compilerArgs
     if ($LASTEXITCODE -ne 0) { throw "SQL integration harness compilation failed." }
 
+    Initialize-StorageProbe
+    Test-PrivateAccessControls
     Initialize-PrivateStorage
     $instanceAttempted = $true
     Start-PrivateInstance $true
