@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet("All", "BridgesAuth", "ToolsWeb")][string]$Phase = "All")
+param([ValidateSet("All", "BridgesAuth", "ToolsWeb", "Launcher")][string]$Phase = "All")
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
@@ -17,17 +17,26 @@ function Invoke-DotNet([string[]]$Arguments) {
 function Assert-Target([string]$Project, [bool]$Pilot, [bool]$Legacy, [string]$Framework, [string]$Frameworks) {
     $selection = if ($Pilot) { "true" } else { "false" }
     $legacySelection = if ($Legacy) { "true" } else { "false" }
-    $output = @(& dotnet msbuild $Project -nologo "-p:NosGmNet11Pilot=$selection" "-p:NosGmLegacyBuild=$legacySelection" "-getProperty:TargetFramework,TargetFrameworks")
+    $output = @(& dotnet msbuild $Project -nologo "-p:NosGmNet11Pilot=$selection" "-p:NosGmLegacyBuild=$legacySelection" "-getProperty:TargetFramework,TargetFrameworks,BaseIntermediateOutputPath,MSBuildProjectExtensionsPath,DefaultItemExcludes")
     if ($LASTEXITCODE -ne 0) { throw "MSBuild target evaluation failed: $Project" }
     $properties = ($output -join [Environment]::NewLine | ConvertFrom-Json).Properties
     if ([string]$properties.TargetFramework -cne $Framework -or [string]$properties.TargetFrameworks -cne $Frameworks) {
         throw "Unexpected targets for $Project (pilot=$selection legacy=$legacySelection): $($properties.TargetFramework) / $($properties.TargetFrameworks)"
     }
+    if ($Pilot -and -not $Legacy) {
+        $base = [IO.Path]::GetFullPath([string]$properties.BaseIntermediateOutputPath, (Split-Path -Parent (Resolve-Path $Project).Path))
+        $extensions = [IO.Path]::GetFullPath([string]$properties.MSBuildProjectExtensionsPath, (Split-Path -Parent (Resolve-Path $Project).Path))
+        if ($base.TrimEnd('\','/') -ne $extensions.TrimEnd('\','/') -or
+            $base.TrimEnd('\','/') -notmatch '[\\/]obj[\\/]net11-pilot$' -or
+            [string]$properties.DefaultItemExcludes -notmatch 'obj[\\/]\*\*') {
+            throw "Pilot intermediate output paths or source exclusions diverged: $Project"
+        }
+    }
     Write-Host "[PASS] Evaluated $Project pilot=$selection legacy=$legacySelection -> $Framework $Frameworks"
 }
 
 $serial = @("-m:1", "-nodeReuse:false", "-p:BuildInParallel=false",
-    "-p:NosGmLegacyBuild=false", "-p:NosGmNet11Pilot=true", "-p:NuGetAudit=true")
+    "-p:NosGmLegacyBuild=false", "-p:NosGmNet11Pilot=true", "-p:NuGetAudit=true", "-warnAsError:MSB3539")
 
 function Build-Pilot([string]$Project) {
     Assert-Target $Project $false $false "net10.0" ""
@@ -130,6 +139,30 @@ try {
         $testKit = "tests/NosGM.TestKit/NosGM.TestKit.csproj"
         Build-Pilot $testKit
         Run-Pilot $testKit
+    }
+
+    if ($Phase -in @("All", "Launcher")) {
+        foreach ($project in @(
+            "Launcher/src/NosGM.Launcher/NosGM.Launcher.csproj",
+            "Launcher/src/NosGM.SteamAuthStub/NosGM.SteamAuthStub.csproj",
+            "Launcher/src/NosGM.Updater.Core/NosGM.Updater.Core.csproj",
+            "Launcher/src/NosGM.ManifestBuilder/NosGM.ManifestBuilder.csproj",
+            "Launcher/tests/NosGM.Updater.SelfTest/NosGM.Updater.SelfTest.csproj",
+            "Launcher/tests/NosGM.GameforgePipe.SelfTest/NosGM.GameforgePipe.SelfTest.csproj",
+            "Launcher/tests/NosGM.SteamClient.SelfTest/NosGM.SteamClient.SelfTest.csproj"
+        )) {
+            $suffix = if ($project -match 'NosGM\.(Launcher|GameforgePipe\.SelfTest|SteamClient\.SelfTest)\.csproj$') { "-windows" } else { "" }
+            Assert-Target $project $false $false "net10.0$suffix" ""
+            Assert-Target $project $true $false "net11.0$suffix" ""
+        }
+        if (-not ($runtimes | Where-Object { $_ -match '^Microsoft\.WindowsDesktop\.App 11\.0\.[1-9][0-9]* ' })) {
+            throw "Patched .NET 11 Windows Desktop runtime required."
+        }
+        & ./Launcher/scripts/verify-nativeaot-security.ps1 -Net11Pilot
+        & ./scripts/verify-launcher.ps1
+        & ./scripts/verify-launcher-auth-bridge.ps1
+        & ./scripts/verify-discord-rich-presence.ps1
+        & ./scripts/verify-launcher-live-content.ps1
     }
 
     Write-Host "[PASS] NosGM .NET 11 pilot: $Phase"

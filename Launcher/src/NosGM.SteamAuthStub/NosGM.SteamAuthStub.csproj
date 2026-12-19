@@ -1,12 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework Condition="'$(NosGmNet11Pilot)' == 'true'">net11.0</TargetFramework>
     <OutputType>Library</OutputType>
     <AssemblyName>noscore_gf</AssemblyName>
     <RootNamespace>NosGM.SteamAuthStub</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Select the serviced target/runtime through the installed SDK; never reference implementation packs directly. -->
+    <NuGetAudit>true</NuGetAudit>
     <PublishAot>true</PublishAot>
     <NativeLib>Shared</NativeLib>
     <RuntimeIdentifier>win-x86</RuntimeIdentifier>

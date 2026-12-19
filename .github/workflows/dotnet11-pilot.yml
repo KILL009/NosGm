@@ -12,6 +12,7 @@ on:
       - "Data/**"
       - "Tools/**"
       - "Web/**"
+      - "Launcher/**"
       - "tests/**"
       - "contracts/cluster/**"
       - "scripts/verify-dotnet11-pilot.ps1"
@@ -33,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [BridgesAuth, ToolsWeb]
+        phase: [BridgesAuth, ToolsWeb, Launcher]
     env:
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"

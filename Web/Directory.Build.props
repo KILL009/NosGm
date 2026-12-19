@@ -11,6 +11,10 @@
   </PropertyGroup>
   <!-- Keep pilot restore assets separate from the supported .NET 10 and legacy graphs. -->
   <PropertyGroup Condition="'$(NosGmNet11Pilot)' == 'true' And '$(NosGmLegacyBuild)' != 'true'">
+    <!-- Set both paths before Microsoft.Common.props uses them (MSB3539).
+         Exclude the complete default obj tree, including previous non-pilot generated sources. -->
+    <BaseIntermediateOutputPath>obj\net11-pilot\</BaseIntermediateOutputPath>
     <MSBuildProjectExtensionsPath>obj\net11-pilot\</MSBuildProjectExtensionsPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**;obj/**</DefaultItemExcludes>
   </PropertyGroup>
 </Project>
