@@ -1,6 +1,8 @@
 using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -16,13 +18,27 @@ namespace NosGm.DAL.DAO
 {
     public class CharacterDAO : ICharacterDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        // The caller owns configuration; each operation takes ownership of a fresh context.
+        public CharacterDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public DeleteResult DeleteByPrimaryKey(long accountId, byte characterSlot)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     // actually a Character wont be deleted, it just will be disabled for future traces
                     var character = context.Character.SingleOrDefault(c =>
@@ -49,8 +65,10 @@ namespace NosGm.DAL.DAO
 
         public bool CheckNameAlreadyExists(string name)
         {
-            var context = DataAccessHelper.CreateContext();
-            return context.Account.Any(x => x.Name == name);
+            using (var context = CreateContext())
+            {
+                return context.Account.Any(x => x.Name == name);
+            }
         }
 
         /// <summary>
@@ -59,7 +77,7 @@ namespace NosGm.DAL.DAO
         /// <returns></returns>
         public List<CharacterDTO> GetTopCompliment()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<CharacterDTO>();
                 foreach (var entity in context.Character.AsNoTracking()
@@ -83,7 +101,7 @@ namespace NosGm.DAL.DAO
         /// <returns></returns>
         public List<CharacterDTO> GetTopPoints()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<CharacterDTO>();
                 foreach (var entity in context.Character.AsNoTracking()
@@ -107,7 +125,7 @@ namespace NosGm.DAL.DAO
         /// <returns></returns>
         public List<CharacterDTO> GetTopReputation()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<CharacterDTO>();
                 foreach (var entity in context.Character.AsNoTracking()
@@ -131,7 +149,7 @@ namespace NosGm.DAL.DAO
         /// <returns></returns>
         public List<CharacterDTO> GetTopDuel()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<CharacterDTO>();
                 foreach (var entity in context.Character.AsNoTracking()
@@ -155,7 +173,7 @@ namespace NosGm.DAL.DAO
         /// <returns></returns>
         public List<CharacterDTO> GetTopMonster()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<CharacterDTO>();
                 foreach (var entity in context.Character.AsNoTracking()
@@ -177,7 +195,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     long characterId = character.CharacterId;
                     Character entity = await context.Character.FirstOrDefaultAsync(c => c.CharacterId.Equals(characterId)).ConfigureAwait(false);
@@ -187,7 +205,11 @@ namespace NosGm.DAL.DAO
                         character = await InsertAsync(character, context).ConfigureAwait(false);
                         if (character == null)
                         {
+#if NET11_0_OR_GREATER
+                            Logger.Error("Character DAO mapping returned no character.");
+#else
                             await LoggerService.LogServer.Logger.LogAsync($"Error updating character. Updated character is null. ID: {characterId}", LogType.ERROR);
+#endif
                             return SaveResult.Error;
                         }
                         return SaveResult.Inserted;
@@ -196,7 +218,11 @@ namespace NosGm.DAL.DAO
                     character = await UpdateAsync(entity, character, context).ConfigureAwait(false);
                     if (character == null)
                     {
+#if NET11_0_OR_GREATER
+                        Logger.Error("Character DAO mapping returned no character.");
+#else
                         await LoggerService.LogServer.Logger.LogAsync($"Error updating character. Updated character is null. ID: {characterId}", LogType.ERROR);
+#endif
                         return SaveResult.Error;
                     }
                     return SaveResult.Updated;
@@ -204,16 +230,20 @@ namespace NosGm.DAL.DAO
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error($"Character DAO save failed ({e.GetType().Name}).");
+#else
                 Logger.Error(string.Format(Language.Instance.GetMessageFromKey("INSERT_ERROR"), character, e.Message),
                     e);
                 await LoggerService.LogServer.Logger.LogAsync($"Error inserting/updating character with ID {character.CharacterId}. Message: {e.Message}", LogType.ERROR);
+#endif
                 return SaveResult.Error;
             }
         }
 
         public IEnumerable<CharacterDTO> LoadAll()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<CharacterDTO>();
                 foreach (var chara in context.Character.AsNoTracking())
@@ -229,7 +259,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<CharacterDTO> LoadAllByAccount(long accountId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<CharacterDTO>();
                 foreach (var entity in context.Character.AsNoTracking().Where(c => c.AccountId.Equals(accountId))
@@ -246,7 +276,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<CharacterDTO> LoadByAccount(long accountId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<CharacterDTO>();
                 foreach (var entity in context.Character.AsNoTracking()
@@ -266,7 +296,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var dto = new CharacterDTO();
                     if (CharacterMapper.ToCharacterDTO(
@@ -286,7 +316,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var dto = new CharacterDTO();
                     if (CharacterMapper.ToCharacterDTO(context.Character.AsNoTracking().SingleOrDefault(c => c.Name.Equals(name)), dto)
@@ -307,7 +337,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var dto = new CharacterDTO();
                     if (CharacterMapper.ToCharacterDTO(
@@ -352,7 +382,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     long characterId = character.CharacterId;
                     Character entity = context.Character.FirstOrDefault(c => c.CharacterId.Equals(characterId));

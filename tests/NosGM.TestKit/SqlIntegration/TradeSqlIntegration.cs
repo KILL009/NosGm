@@ -22,7 +22,7 @@ using NosGm.Data;
 using NosGm.Domain;
 using NosGm.Mapper.Mappers;
 
-internal static class TradeSqlIntegration
+internal static partial class TradeSqlIntegration
 {
     private static string connection;
     private static string database;
@@ -351,7 +351,7 @@ internal static class TradeSqlIntegration
             new SqlParameter("@id",Op(1)))), "insert/update/delete ledger cardinality");
     }
 
-    private static TradeCommitResult[] Race(params Func<TradeCommitResult>[] actions)
+    private static T[] Race<T>(params Func<T>[] actions)
     {
         using (var ready = new CountdownEvent(actions.Length))
         using (var go = new ManualResetEventSlim(false))
@@ -433,6 +433,10 @@ internal static class TradeSqlIntegration
         FinalState();
         File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"serial.txt"), Serial(8).ToString("D"));
         Pass("concurrent disjoint exchanges and final conserved state");
+#if NET11_0_OR_GREATER
+        RunFoundation5DaoScenarios();
+        FinalState();
+#endif
     }
 
     private static void VerifyRecovery()
@@ -444,5 +448,10 @@ internal static class TradeSqlIntegration
         Equal(TradeCommitResult.AlreadyCommitted, Commit(Second()), "old retry after restart");
         FinalState();
         Pass("durability after LocalDB stop/start and fresh process; old operation remains idempotent");
+#if NET11_0_OR_GREATER
+        VerifyFoundation5DaoScenarios();
+        FinalState();
+        Pass("Foundation 5 recovery after LocalDB stop/start with trade conservation intact");
+#endif
     }
 }

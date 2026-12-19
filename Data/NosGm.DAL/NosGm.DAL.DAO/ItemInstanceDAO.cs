@@ -1,6 +1,8 @@
 using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -15,13 +17,27 @@ namespace NosGm.DAL.DAO
 {
     public class ItemInstanceDAO : IItemInstanceDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        // The caller owns configuration; each operation takes ownership of a fresh context.
+        public ItemInstanceDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public virtual DeleteResult Delete(Guid id)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var entity = context.Set<ItemInstance>().FirstOrDefault(i => i.Id == id);
                     if (entity == null)
@@ -35,7 +51,11 @@ namespace NosGm.DAL.DAO
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error("Delete", e);
+#else
                 Logger.Log.Error("Delete", e);
+#endif
                 return DeleteResult.Error;
             }
         }
@@ -58,7 +78,7 @@ namespace NosGm.DAL.DAO
 
         public DeleteResult DeleteGuidList(IEnumerable<Guid> guids)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 Guid[] enumerable = guids as Guid[] ?? guids.ToArray();
                 try
@@ -102,7 +122,7 @@ namespace NosGm.DAL.DAO
             try
             {
                 IList<ItemInstanceDTO> results = new List<ItemInstanceDTO>();
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     foreach (var dto in dtos) results.Add(InsertOrUpdate(context, dto));
                 }
@@ -120,7 +140,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     if (characterId != 0)
                     {
@@ -140,7 +160,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     void insert(ItemInstanceDTO iteminstance)
                     {
@@ -186,7 +206,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<ItemInstanceDTO> LoadByCharacterId(long characterId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<ItemInstanceDTO>();
                 foreach (var itemInstance in context.ItemInstance.AsNoTracking().Where(i => i.CharacterId.Equals(characterId)))
@@ -202,7 +222,7 @@ namespace NosGm.DAL.DAO
 
         public ItemInstanceDTO LoadById(Guid id)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var ItemInstanceDTO = new ItemInstanceDTO();
                 if (map(context.ItemInstance.AsNoTracking().FirstOrDefault(i => i.Id.Equals(id)), ItemInstanceDTO))
@@ -216,7 +236,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var entity = context.ItemInstance.AsNoTracking().FirstOrDefault(i =>
                         i.CharacterId == characterId && i.Slot == slot && i.Type == type);
@@ -235,7 +255,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<ItemInstanceDTO> LoadByType(long characterId, InventoryType type)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<ItemInstanceDTO>();
                 foreach (var itemInstance in context.ItemInstance.AsNoTracking().Where(i =>
@@ -254,7 +274,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return context.ItemInstance.AsNoTracking().Where(i => i.CharacterId.Equals(characterId)).Select(i => i.Id)
                         .ToList();
@@ -335,7 +355,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
 
                     async Task InsertAsync(ItemInstanceDTO itemInstance)

@@ -15,6 +15,14 @@
     <Error Text="The modern persistence profile requires NosGmNet11Pilot=true and legacy mode disabled." />
   </Target>
   <ItemGroup>
+    <Compile Include="..\..\NosGm.DAL.DAO\AccountDAO.cs" Link="AccountDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CharacterDAO.cs" Link="CharacterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ItemInstanceDAO.cs" Link="ItemInstanceDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CharacterSkillDAO.cs" Link="CharacterSkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\QuicklistEntryDAO.cs" Link="QuicklistEntryDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BCardDAO.cs" Link="BCardDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\PenaltyLogDAO.cs" Link="PenaltyLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\GeneralLogDAO.cs" Link="GeneralLogDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\TradeCommitDAO.cs" Link="TradeCommitDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\TradeTransaction.cs" Link="TradeTransaction.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\Properties\AssemblyInfo.cs" Link="Properties\AssemblyInfo.cs" />
