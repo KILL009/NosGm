@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="..\NosGM.TestKit\SqlIntegration\TradeSqlIntegration.cs" Link="TradeSqlIntegration.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation5DaoScenarios.cs" Link="Foundation5DaoScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation6DefinitionScenarios.cs" Link="Foundation6DefinitionScenarios.cs" />
     <None Include="..\..\Database\Migrations\20260720_TradeOperation.sql" Link="TradeOperation.sql" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\..\Data\NosGm.DAL\Modern\NosGm.DAL.DAO\NosGm.DAL.DAO.csproj" />
   </ItemGroup>

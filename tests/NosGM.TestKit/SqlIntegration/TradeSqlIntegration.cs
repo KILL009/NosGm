@@ -119,16 +119,31 @@ internal static partial class TradeSqlIntegration
 
     private static void Cleanup()
     {
+#if NET11_0_OR_GREATER
+        try { DropTestDatabase(DefinitionDatabase); }
+        finally { DropTestDatabase(database); }
+#else
+        DropTestDatabase(database);
+#endif
+    }
+
+    private static void DropTestDatabase(string name)
+    {
         // Database and instance names are constructed from the validated run token.
+        if (name != database
+#if NET11_0_OR_GREATER
+            && name != DefinitionDatabase
+#endif
+            ) throw new InvalidOperationException("Refusing to drop an unrelated database.");
         var master = new SqlConnectionStringBuilder(connection) { InitialCatalog = "master" };
         using (var c = new SqlConnection(master.ConnectionString))
         using (var cmd = c.CreateCommand())
         {
             c.Open();
             cmd.CommandTimeout = 30;
-            cmd.CommandText = "IF DB_ID(@name) IS NOT NULL BEGIN ALTER DATABASE [" + database +
-                "] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [" + database + "]; END";
-            cmd.Parameters.AddWithValue("@name", database);
+            cmd.CommandText = "IF DB_ID(@name) IS NOT NULL BEGIN ALTER DATABASE [" + name +
+                "] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [" + name + "]; END";
+            cmd.Parameters.AddWithValue("@name", name);
             cmd.ExecuteNonQuery();
         }
     }
@@ -436,6 +451,8 @@ internal static partial class TradeSqlIntegration
 #if NET11_0_OR_GREATER
         RunFoundation5DaoScenarios();
         FinalState();
+        RunFoundation6DefinitionScenarios();
+        FinalState();
 #endif
     }
 
@@ -452,6 +469,9 @@ internal static partial class TradeSqlIntegration
         VerifyFoundation5DaoScenarios();
         FinalState();
         Pass("Foundation 5 recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation6DefinitionScenarios();
+        FinalState();
+        Pass("Foundation 6 definition recovery after LocalDB stop/start with trade conservation intact");
 #endif
     }
 }

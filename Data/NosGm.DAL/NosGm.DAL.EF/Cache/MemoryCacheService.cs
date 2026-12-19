@@ -23,12 +23,30 @@ namespace NosGm.DAL.EF.Cache
         private long _fullReloads;
         private long _invalidations;
 
+#if NET11_0_OR_GREATER
+        public MemoryCacheService(Func<TValue, TValue> cloneFunc = null)
+            : this(cloneFunc, scheduleCleanup: true)
+        {
+        }
+
+        // Permanent definition caches have no expiring entries; avoid a timer rooting
+        // every short-lived scope. Expiring entries still use lazy expiration on reads.
+        public MemoryCacheService(Func<TValue, TValue> cloneFunc, bool scheduleCleanup)
+        {
+            _cloneFunc = cloneFunc;
+            if (scheduleCleanup)
+            {
+                _cleanupTimer = new Timer(CleanupExpiredItems, null, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(10));
+            }
+        }
+#else
         public MemoryCacheService(Func<TValue, TValue> cloneFunc = null)
         {
             _cloneFunc = cloneFunc;
             // Run cleanup every 10 minutes
             _cleanupTimer = new Timer(CleanupExpiredItems, null, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(10));
         }
+#endif
 
         public CacheStatisticsSnapshot GetStatistics()
         {

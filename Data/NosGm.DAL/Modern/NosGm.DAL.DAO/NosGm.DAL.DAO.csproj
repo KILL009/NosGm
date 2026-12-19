@@ -15,6 +15,12 @@
     <Error Text="The modern persistence profile requires NosGmNet11Pilot=true and legacy mode disabled." />
   </Target>
   <ItemGroup>
+    <Compile Include="..\..\NosGm.DAL.DAO\MapDAO.cs" Link="MapDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ItemDAO.cs" Link="ItemDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\SkillDAO.cs" Link="SkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CardDAO.cs" Link="CardDAO.cs" />
+    <Compile Include="DefinitionCacheLifetime.cs" />
+    <Compile Include="DefinitionDaoScope.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\AccountDAO.cs" Link="AccountDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\CharacterDAO.cs" Link="CharacterDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\ItemInstanceDAO.cs" Link="ItemInstanceDAO.cs" />
