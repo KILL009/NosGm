@@ -9,11 +9,19 @@ if (OperatingSystem.IsWindows() is false)
     throw new PlatformNotSupportedException("Steam client preparation is Windows-only.");
 }
 
+// Optional CI argument: compare the extracted resource to the exact audited native publish.
+byte[]? expectedStubHash = args.Length switch
+{
+    0 => null,
+    1 => SHA256.HashData(File.ReadAllBytes(args[0])),
+    _ => throw new ArgumentException("Specify at most one expected native payload path.")
+};
+
 var root = Path.Combine(Path.GetTempPath(), "NosGM-steam-selftest-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 try
 {
-    RunSuccessfulPatch(Path.Combine(root, "success"));
+    RunSuccessfulPatch(Path.Combine(root, "success"), expectedStubHash);
     RunAmbiguousPatchRejection(Path.Combine(root, "ambiguous"));
     Console.WriteLine("NosGM Steam client patcher self-test passed.");
 }
@@ -22,7 +30,7 @@ finally
     Directory.Delete(root, recursive: true);
 }
 
-static void RunSuccessfulPatch(string directory)
+static void RunSuccessfulPatch(string directory, byte[]? expectedStubHash)
 {
     Directory.CreateDirectory(directory);
     File.WriteAllBytes(Path.Combine(directory, "steam_api.dll"), [0x4D, 0x5A]);
@@ -61,6 +69,11 @@ static void RunSuccessfulPatch(string directory)
     }
 
     var stub = File.ReadAllBytes(result.StubPath);
+    if (expectedStubHash is not null &&
+        !CryptographicOperations.FixedTimeEquals(expectedStubHash, SHA256.HashData(stub)))
+    {
+        throw new InvalidOperationException("Embedded Steam payload differs from the audited NativeAOT publish.");
+    }
     if (stub.Length < 256 || stub[0] != (byte)'M' || stub[1] != (byte)'Z')
     {
         throw new InvalidOperationException("Embedded Steam authentication stub is not a PE image.");

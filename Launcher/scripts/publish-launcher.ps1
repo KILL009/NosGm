@@ -20,7 +20,9 @@ param(
     [string]$OutputDirectory,
 
     [ValidateSet('win-x64', 'win-arm64')]
-    [string]$Runtime = 'win-x64'
+    [string]$Runtime = 'win-x64',
+
+    [switch]$Net11Pilot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -77,12 +79,25 @@ if ($LASTEXITCODE -ne 0 -or $sourceCommit -notmatch '^[0-9a-f]{40}$') {
     throw 'Could not resolve the exact source commit.'
 }
 
+# Keep the tracked root SDK selector and clean-source release guard intact.
+$pilotSelection = if ($Net11Pilot) { 'true' } else { 'false' }
+$buildProperties = @("-p:NosGmNet11Pilot=$pilotSelection", "-p:NuGetAudit=true", "-p:NosGmLegacyBuild=false")
+$sdkDirectory = if ($Net11Pilot) { Join-Path $repositoryRoot 'eng/dotnet11' } else { $repositoryRoot }
+Push-Location $sdkDirectory
 try {
+    $sdkVersion = (& dotnet --version).Trim()
+    $sdkExit = $LASTEXITCODE
+    if ($Net11Pilot) {
+        $pinned = (Get-Content -LiteralPath 'global.json' -Raw | ConvertFrom-Json).sdk.version
+        if ($sdkExit -ne 0 -or $sdkVersion -cne $pinned) { throw "Expected pinned .NET 11 SDK $pinned." }
+    } elseif ($sdkExit -ne 0 -or $sdkVersion -notmatch '^10\.0\.\d+$') {
+        throw "Expected stable .NET 10 SDK."
+    }
     New-Item -ItemType Directory -Path $work -Force | Out-Null
 
-    Invoke-Checked { dotnet restore $solution } 'Launcher restore'
+    Invoke-Checked { dotnet restore $solution @buildProperties } 'Launcher restore'
     Invoke-Checked {
-        dotnet run --project $builderProject --configuration Release --no-restore -- channel `
+        dotnet run --project $builderProject --configuration Release --no-restore @buildProperties -- channel `
             --manifest-uri $ManifestUri `
             --content-base-uri $ContentBaseUri `
             --key-id $KeyId `
@@ -90,7 +105,7 @@ try {
             --output $generatedChannel
     } 'Trusted channel generation'
 
-    $fingerprint = (& dotnet run --project $builderProject --configuration Release --no-build -- fingerprint --public-key $publicKey).Trim()
+    $fingerprint = (& dotnet run --project $builderProject --configuration Release --no-build @buildProperties -- fingerprint --public-key $publicKey).Trim()
     if ($LASTEXITCODE -ne 0 -or $fingerprint -notmatch '^[0-9A-F]{64}$') {
         throw 'Could not calculate the P-256 public-key fingerprint.'
     }
@@ -108,6 +123,7 @@ try {
             -p:DebugSymbols=false `
             -p:Deterministic=true `
             -p:ContinuousIntegrationBuild=true `
+            @buildProperties `
             -p:Version=$Version `
             -p:InformationalVersion=$informationalVersion
     } 'Launcher publish'
@@ -167,4 +183,5 @@ finally {
     if (Test-Path $work) {
         Remove-Item $work -Recurse -Force
     }
+    Pop-Location
 }

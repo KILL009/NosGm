@@ -1,0 +1,57 @@
+name: .NET 11 migration pilot
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/dotnet11-pilot.yml"
+      - "eng/dotnet11/**"
+      - "Directory.Build.props"
+      - "Directory.Build.targets"
+      - "global.json"
+      - "Data/**"
+      - "Tools/**"
+      - "Web/**"
+      - "Launcher/**"
+      - "tests/**"
+      - "contracts/cluster/**"
+      - "scripts/verify-dotnet11-pilot.ps1"
+      - "docs/dotnet11-migration.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dotnet11-pilot-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pilot:
+    name: .NET 11 / ${{ matrix.phase }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [BridgesAuth, ToolsWeb, Launcher]
+    env:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install pinned stable .NET 11 SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: eng/dotnet11/global.json
+      - name: Select SDK only in this disposable checkout
+        shell: pwsh
+        run: |
+          Copy-Item -LiteralPath eng/dotnet11/global.json -Destination global.json -Force
+          dotnet --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build and execute production-linked regressions
+        shell: pwsh
+        run: ./scripts/verify-dotnet11-pilot.ps1 -Phase "${{ matrix.phase }}"

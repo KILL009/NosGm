@@ -3,6 +3,7 @@
   <PropertyGroup>
     <TargetFramework Condition="'$(NosGmLegacyBuild)' == 'true'">net481</TargetFramework>
     <TargetFrameworks Condition="'$(NosGmLegacyBuild)' != 'true'">net481;net10.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(NosGmLegacyBuild)' != 'true' And '$(NosGmNet11Pilot)' == 'true'">net481;net11.0</TargetFrameworks>
     <RootNamespace>NosGm.Domain</RootNamespace>
     <AssemblyName>NosGm.Domain</AssemblyName>
     <ApplicationIcon>nosgm-emulator-icon.ico</ApplicationIcon>
