@@ -16,4 +16,8 @@
   <PropertyGroup Condition="'$(NosGmLegacyBuild)' == 'true'">
     <MSBuildProjectExtensionsPath>obj\legacy\</MSBuildProjectExtensionsPath>
   </PropertyGroup>
+  <!-- Keep pilot restore assets separate from the supported .NET 10 and legacy graphs. -->
+  <PropertyGroup Condition="'$(NosGmNet11Pilot)' == 'true' And '$(NosGmLegacyBuild)' != 'true'">
+    <MSBuildProjectExtensionsPath>obj\net11-pilot\</MSBuildProjectExtensionsPath>
+  </PropertyGroup>
 </Project>
