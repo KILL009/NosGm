@@ -32,6 +32,18 @@
     <Compile Include="..\..\NosGm.DAL.DAO\RespawnMapTypeDAO.cs" Link="RespawnMapTypeDAO.cs" />
     <Compile Include="DefinitionCacheLifetime.cs" />
     <Compile Include="DefinitionDaoScope.cs" />
+    <Compile Include="PlayerDaoScope.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MateDAO.cs" Link="MateDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\PartnerSkillDAO.cs" Link="PartnerSkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\QuestDAO.cs" Link="QuestDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\QuestObjectiveDAO.cs" Link="QuestObjectiveDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\QuestRewardDAO.cs" Link="QuestRewardDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CharacterQuestDAO.cs" Link="CharacterQuestDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\QuestLogDAO.cs" Link="QuestLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CharacterRelationDAO.cs" Link="CharacterRelationDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CharacterTitleDAO.cs" Link="CharacterTitleDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\StaticBuffDAO.cs" Link="StaticBuffDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\StaticBonusDAO.cs" Link="StaticBonusDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\AccountDAO.cs" Link="AccountDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\CharacterDAO.cs" Link="CharacterDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\ItemInstanceDAO.cs" Link="ItemInstanceDAO.cs" />

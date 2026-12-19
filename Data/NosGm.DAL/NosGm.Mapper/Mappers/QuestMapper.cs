@@ -48,6 +48,9 @@ namespace NosGm.Mapper.Mappers
             output.InfoId = input.InfoId;
             output.NextQuestId = input.NextQuestId;
             output.IsDaily = input.IsDaily;
+#if NET11_0_OR_GREATER
+            output.CanBeDoneOnlyOnce = input.CanBeDoneOnlyOnce;
+#endif
 
             return true;
         }
