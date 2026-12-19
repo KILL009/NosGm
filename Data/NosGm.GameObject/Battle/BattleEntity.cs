@@ -2836,12 +2836,22 @@ namespace NosGm.GameObject.Battle
 
         public int GetDamage(int damage, BattleEntity damager, bool dontKill = false, bool fromDebuff = false)
         {
-            if (Character?.HasGodMode == true || Mate?.Owner.HasGodMode == true || HasBuff(CardType.HideBarrelSkill,
-                    (byte)AdditionalTypes.HideBarrelSkill.NoHPConsumption))
+            if (Character?.HasGodMode == true || Mate?.Owner.HasGodMode == true)
             {
+                if (damage > 0)
+                    DamageHelper.TraceZeroBlazeHound(damager, this, null, BlazeHoundZeroReason.AppliedGodMode, null, damage);
                 return 0;
             }
 
+            // The legacy 62/11 guard is already active at HP application, not just dispatch.
+            if (HasBuff(CardType.HideBarrelSkill, (byte)AdditionalTypes.HideBarrelSkill.NoHPConsumption))
+            {
+                if (damage > 0)
+                    DamageHelper.TraceZeroBlazeHound(damager, this, null, BlazeHoundZeroReason.AppliedNoHpConsumption, null, damage);
+                return 0;
+            }
+
+            int incomingDamage = damage;
             if (fromDebuff)
             // If it comes from attack percent defense, dismin damage percent with chance, and static damages are already applied
             {
@@ -2931,6 +2941,8 @@ namespace NosGm.GameObject.Battle
 
                 if (Hp > 0)
                 {
+                    if (incomingDamage > 0 && damage == 0)
+                        DamageHelper.TraceZeroBlazeHound(damager, this, null, BlazeHoundZeroReason.AppliedZero, null, incomingDamage);
                     return damage;
                 }
 
@@ -2957,6 +2969,8 @@ namespace NosGm.GameObject.Battle
                 ClearEnemyFalcon();
             }
 
+            if (incomingDamage > 0 && damage == 0)
+                DamageHelper.TraceZeroBlazeHound(damager, this, null, BlazeHoundZeroReason.AppliedZero, null, incomingDamage);
             return damage;
         }
 

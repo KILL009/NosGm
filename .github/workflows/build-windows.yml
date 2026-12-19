@@ -230,6 +230,25 @@ jobs:
             Write-Host "[FOUND] $executable"
           }
 
+      - name: Verify patched LogServer dependency payload
+        shell: powershell
+        run: |
+          foreach ($id in @("Microsoft.Bcl.AsyncInterfaces", "System.IO.Pipelines", "System.Text.Encodings.Web", "System.Text.Json")) {
+            $expected = "packages\$id.10.0.16\lib\net462\$id.dll"
+            $actual = "bin\Release\LogServer\$id.dll"
+            if (-not (Test-Path -LiteralPath $expected -PathType Leaf) -or -not (Test-Path -LiteralPath $actual -PathType Leaf)) {
+              throw "Missing restored or deployed dependency: $id"
+            }
+            if ((Get-FileHash -LiteralPath $expected -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $actual -Algorithm SHA256).Hash) {
+              throw "LogServer dependency differs from patched package: $id"
+            }
+            $identity = [Reflection.AssemblyName]::GetAssemblyName((Resolve-Path -LiteralPath $actual).Path)
+            if ($identity.Version -ne [version]"10.0.0.16") {
+              throw "Unexpected assembly identity for ${id}: $($identity.Version)"
+            }
+            Write-Host "[PASS] LogServer deployed $id $($identity.Version)"
+          }
+
       - name: Exercise compiled combat entities and BCard handlers
         shell: powershell
         timeout-minutes: 5

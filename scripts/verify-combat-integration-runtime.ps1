@@ -223,6 +223,21 @@ try {
         $target.RemoveBuff([int16]$cardId, $false)
         Assert-Equal $false ($target.HasBuff([int16]$cardId)) "compiled armour removal $cardId"
     }
+    # Characterize the existing 62/11 HP application guard. This does not
+    # establish the retail scope of Draconium Shield or implement a new shield.
+    $shield = New-TestBuff ([int16]1473)
+    $target.AddBuff($shield, $attacker, $true, 0, 0, $false)
+    $shieldRow = [NosGm.GameObject.BCard]::new()
+    $shieldRow.Type = [byte]62
+    $shieldRow.SubType = [byte]11
+    $shield.Card.BCards.Add($shieldRow)
+    $target.Hp = 100
+    Assert-Equal 0 ($target.GetDamage(25, $attacker, $false, $false)) "compiled legacy 62/11 blocks HP application"
+    Assert-Equal 100 $target.Hp "62/11 preserves HP"
+    $target.RemoveBuff([int16]1473, $false)
+    Assert-Equal 25 ($target.GetDamage(25, $attacker, $false, $false)) "normal damage after 62/11 removal"
+    Assert-Equal 75 $target.Hp "normal HP mutation restored"
+
     $gate = $hitA.GetType().GetMethod("TryMarkDragonKnightArmour", [Reflection.BindingFlags]"Instance,NonPublic")
     Assert-Equal $true ($gate.Invoke($hitA,@())) "armour first impact"
     Assert-Equal $false ($gate.Invoke($hitA,@())) "armour duplicate impact"
@@ -250,7 +265,7 @@ try {
 finally {
     foreach ($entity in @($attacker, $target)) {
         if ($null -eq $entity) { continue }
-        foreach ($id in @($id1, $id2, [int16]1470, [int16]1471)) { $entity.RemoveBuff($id, $true) }
+        foreach ($id in @($id1, $id2, [int16]1470, [int16]1471, [int16]1473)) { $entity.RemoveBuff($id, $true) }
         foreach ($timer in $entity.BuffObservables.GetAllItems()) { if ($null -ne $timer) { $timer.Dispose() } }
         foreach ($effect in $entity.BCardDisposables.GetAllItems()) { if ($null -ne $effect) { $effect.Dispose() } }
         $entity.BuffObservables.Dispose()

@@ -177,10 +177,10 @@ namespace Game.Configuration.BCards
                         return false;
                     entity.AddBuff(buff, entity);
                     return entity.HasBuff(PinpointCriticalRules.SharpLance);
-                }, out bool activated, out int before, out int after);
+                }, out bool activated, out int before, out int after, out int credited, out int debited);
 
             if (accepted && (Trace || activated))
-                Logger.Info($"[SP_SHARPNESS] Skill={skill.SkillVNum} Before={before} Gain={gain} After={after} SharpLanceActivated={activated}");
+                Logger.Info($"[SP_SHARPNESS] Skill={skill.SkillVNum} Before={before} Gain={gain} Credited={credited} Debited={debited} After={after} SharpLanceActivated={activated} DebitPolicy=ImmediateProvisional");
         }
     }
 

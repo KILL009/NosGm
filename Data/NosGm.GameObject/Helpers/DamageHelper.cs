@@ -17,16 +17,15 @@ namespace NosGm.GameObject.Helpers
 
         private static readonly bool TraceBlazeHound = string.Equals(
             Environment.GetEnvironmentVariable("NOSGM_SP_TRACE"), "1", StringComparison.Ordinal);
-        private static long _nextBlazeHoundTrace;
+        private static readonly BlazeHoundTraceGate BlazeHoundGate = new BlazeHoundTraceGate();
 
-        private static void TraceZeroBlazeHound(BattleEntity attacker, string reason)
+        // Observe both sides and each zero-damage route independently. Never override a guard.
+        internal static void TraceZeroBlazeHound(BattleEntity attacker, BattleEntity defender,
+            Skill skill, BlazeHoundZeroReason reason, int? hitMode, int? incomingDamage = null)
         {
-            if (!TraceBlazeHound || attacker?.MapMonster?.MonsterVNum != 1045) return;
-            long now = DateTime.UtcNow.Ticks;
-            long previous = System.Threading.Interlocked.Read(ref _nextBlazeHoundTrace);
-            if (now < previous || System.Threading.Interlocked.CompareExchange(
-                ref _nextBlazeHoundTrace, now + TimeSpan.TicksPerSecond * 5, previous) != previous) return;
-            global::NosGm.Core.Logger.Info($"[SP_ZERO_DAMAGE] Monster=1045 Reason={reason} HitMode=1");
+            if (!TraceBlazeHound || !BlazeHoundGate.TryTake(attacker?.MapMonster?.MonsterVNum,
+                defender?.MapMonster?.MonsterVNum, reason, DateTime.UtcNow.Ticks, out var direction)) return;
+            global::NosGm.Core.Logger.Info($"[SP_ZERO_DAMAGE] Monster=1045 Direction={direction} Reason={reason} Skill={skill?.SkillVNum} HitMode={hitMode} IncomingDamage={incomingDamage}");
         }
 
         #endregion
@@ -47,6 +46,7 @@ namespace NosGm.GameObject.Helpers
             if (!attacker.CanAttackEntity(defender))
             {
                 hitMode = 2;
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.InvalidAttack, hitMode);
                 return 0;
             }
 
@@ -59,6 +59,7 @@ namespace NosGm.GameObject.Helpers
                     attacker.Character?.Timespace.SpNeeded?[(byte)attacker.Character.Class])
                 {
                     hitMode = 2;
+                    TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.TimespaceSpecialist, hitMode);
                     return 0;
                 }
             }
@@ -66,6 +67,7 @@ namespace NosGm.GameObject.Helpers
             if (skill != null && SkillHelper.IsSelfAttack(skill.SkillVNum))
             {
                 hitMode = 0;
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.SelfAttack, hitMode);
                 return 0;
             }
 
@@ -92,12 +94,17 @@ namespace NosGm.GameObject.Helpers
                 if (skill == null || skill.TargetRange != 0 || skill.Range != 0 && !attackGreaterDistance)
                 {
                     hitMode = 2;
+                    TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.RangeOrSelf, hitMode);
                     return 0;
                 }
 
             if (skill != null && skill.BCards.Any(s =>
                 s.Type == (byte)CardType.DrainAndSteal &&
-                s.SubType == (byte)AdditionalTypes.DrainAndSteal.ConvertEnemyHPToMP)) return 0;
+                s.SubType == (byte)AdditionalTypes.DrainAndSteal.ConvertEnemyHPToMP))
+            {
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.DrainHpToMp, hitMode);
+                return 0;
+            }
 
             if (attacker.Character != null
                 && (attacker.Character.UseSp
@@ -122,6 +129,7 @@ namespace NosGm.GameObject.Helpers
                 || attacker.MapMonster?.MonsterVNum == 1438 || attacker.MapMonster?.MonsterVNum == 1439)
             {
                 hitMode = 0;
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.SpecialistOrNonDamagingEntity, hitMode);
                 return 0;
             }
 
@@ -135,12 +143,14 @@ namespace NosGm.GameObject.Helpers
             if (attacker.MapMonster?.MonsterVNum == 1436)
             {
                 hitMode = 0;
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.MonsterNonDamaging, hitMode);
                 return 0;
             }
 
             if (attacker.MapMonster?.MonsterVNum == 945)
             {
                 hitMode = 0;
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.MonsterNonDamaging, hitMode);
                 return 0;
             }
 
@@ -150,6 +160,7 @@ namespace NosGm.GameObject.Helpers
                     (byte)AdditionalTypes.NoDefeatAndNoDamage.NeverReceiveDamage))
             {
                 hitMode = 0;
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.NoDamageBuff, hitMode);
                 return 0;
             }
 
@@ -207,6 +218,7 @@ namespace NosGm.GameObject.Helpers
             if (skill != null && SkillHelper.Instance.IsNoDamage(skill.SkillVNum))
             {
                 hitMode = 0;
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.NoDamageSkill, hitMode);
                 return 0;
             }
 
@@ -219,6 +231,7 @@ namespace NosGm.GameObject.Helpers
                 b.SubType == (byte)AdditionalTypes.LightAndShadow.InflictDamageOnUndead))
             {
                 hitMode = 0;
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.UndeadOnly, hitMode);
                 return 0;
             }
 
@@ -229,8 +242,8 @@ namespace NosGm.GameObject.Helpers
             if (defender?.Character != null && defender.Character.LastPVPRevive > DateTime.Now.AddSeconds(-10)
                 || attacker?.Character != null && attacker.Character.LastPVPRevive > DateTime.Now.AddSeconds(-10))
             {
-                TraceZeroBlazeHound(attacker, "RecentPvpRevive");
                 hitMode = 1;
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.RecentPvpRevive, hitMode);
                 return 0;
             }
 
@@ -241,8 +254,8 @@ namespace NosGm.GameObject.Helpers
             if (defender?.Character != null && defender.Character.HasGodMode
                 || defender?.Mate?.Owner != null && defender.Mate.Owner.HasGodMode)
             {
-                TraceZeroBlazeHound(attacker, "GodMode");
                 hitMode = 1;
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.GodMode, hitMode);
                 return 0;
             }
 
@@ -953,6 +966,7 @@ namespace NosGm.GameObject.Helpers
                             attacker.Character.Session?.SendPacket(StaticPacketHelper.SkillReset(skill.CastId));
                         }
                     });
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.AttackDisabled, hitMode);
                 return 0;
             }
 
@@ -1055,6 +1069,7 @@ namespace NosGm.GameObject.Helpers
                     }
 
                     hitMode = 4;
+                    TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.Dodge, hitMode);
                     return 0;
                 }
             }
@@ -1510,7 +1525,7 @@ namespace NosGm.GameObject.Helpers
                     bool pierced = defender.HasBuff(DragonKnightRules.PiercedArmour);
                     bool fullyPierced = defender.HasBuff(DragonKnightRules.FullyPiercedArmour);
                     int beforePinpoint = totalDamage;
-                    totalDamage = DragonKnightRules.ApplyPinpoint(totalDamage, pinpointPercent, pierced || fullyPierced);
+                    totalDamage = DragonKnightRules.ApplyPinpointForArmour(totalDamage, pinpointPercent, pierced, fullyPierced);
                     if (defender.MapMonster != null &&
                         string.Equals(Environment.GetEnvironmentVariable("NOSGM_SP_TRACE"), "1", StringComparison.Ordinal))
                         global::NosGm.Core.Logger.Info($"[SP_PINPOINT_DAMAGE] Skill={skill.SkillVNum} Monster={defender.MapMonster.MonsterVNum} Pierced={pierced} FullyPierced={fullyPierced} Percent={pinpointPercent} Before={beforePinpoint} After={totalDamage}");
@@ -1568,6 +1583,7 @@ namespace NosGm.GameObject.Helpers
                 }
 
                 hitMode = 0;
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.Absorption, hitMode);
                 return 0;
             }
 
@@ -1605,6 +1621,7 @@ namespace NosGm.GameObject.Helpers
                 }
 
                 hitMode = 0;
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.DamageToHp, hitMode);
                 return 0;
             }
 
@@ -2207,10 +2224,18 @@ namespace NosGm.GameObject.Helpers
                 }
             }
 
-            if (defender.HasBuff(475)) return 0;
+            if (defender.HasBuff(475))
+            {
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.Buff475, hitMode);
+                return 0;
+            }
 
             if (defender.HasBuff(CardType.TimeCircleSkills,
-                (byte)AdditionalTypes.TimeCircleSkills.DisableHPConsumption)) return 0;
+                (byte)AdditionalTypes.TimeCircleSkills.DisableHPConsumption))
+            {
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.TimeCircleNoHp, hitMode);
+                return 0;
+            }
             if (attacker.Character != null)
             {
                 var ispvp = defender.EntityType.Equals(EntityType.Player);
@@ -2396,6 +2421,8 @@ namespace NosGm.GameObject.Helpers
                 }
             }
 
+            if (totalDamage == 0)
+                TraceZeroBlazeHound(attacker, defender, skill, BlazeHoundZeroReason.FinalZero, hitMode);
             return totalDamage;
 
             #region Functions

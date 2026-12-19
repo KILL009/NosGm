@@ -263,6 +263,11 @@ namespace NosGm.GameObject.Helpers
             !pierced || damage <= 0 || percent <= 0 || percent > 100 ? damage :
                 (int)Math.Min(int.MaxValue, damage + (long)damage * percent / 100);
 
+        // The additional 1471 multiplier has not been established. Both cards
+        // qualify for the evidenced base modifier, once, including coexistence.
+        public static int ApplyPinpointForArmour(int damage, int percent, bool pierced, bool fullyPierced) =>
+            ApplyPinpoint(damage, percent, pierced || fullyPierced);
+
         // Called under one per-character lock. No cast or target loop may
         // debit the points twice; the caller commits only after buff admission.
         public static int Accumulate(int current, int gain) =>
@@ -322,36 +327,85 @@ namespace NosGm.GameObject.Helpers
         }
 
         internal bool TryRecordCast(SharpnessCastTicket ticket, int gain,
-            Func<bool> eligible, Func<bool> activate, out bool activated, out int before, out int after)
+            Func<bool> eligible, Func<bool> activate, out bool activated, out int before, out int after) =>
+            TryRecordCast(ticket, gain, eligible, activate, out activated, out before, out after, out _, out _);
+
+        internal bool TryRecordCast(SharpnessCastTicket ticket, int gain,
+            Func<bool> eligible, Func<bool> activate, out bool activated, out int before, out int after,
+            out int credited, out int debited)
         {
             lock (_sync)
             {
                 before = after = _points;
+                credited = debited = 0;
                 activated = false;
                 if (ticket == null || !ReferenceEquals(ticket.Owner, this) ||
                     ticket.Generation != _generation || ticket.Consumed || gain <= 0 || !eligible())
                     return false;
 
                 ticket.Consumed = true;
-                activated = Record(gain, activate, out before, out after);
+                activated = Record(gain, activate, out before, out after, out credited, out debited);
                 return true;
             }
         }
 
-        internal bool Record(int gain, Func<bool> activate, out int before, out int after)
+        internal bool Record(int gain, Func<bool> activate, out int before, out int after) =>
+            Record(gain, activate, out before, out after, out _, out _);
+
+        private bool Record(int gain, Func<bool> activate, out int before, out int after,
+            out int credited, out int debited)
         {
             lock (_sync)
             {
                 before = _points;
                 long generation = _generation;
                 _points = DragonKnightRules.Accumulate(_points, gain);
+                credited = _points - before;
+                debited = 0;
                 bool activated = _points >= DragonKnightRules.ActivationThreshold && activate();
                 // A synchronous buff callback may itself change specialist identity.
                 if (activated && generation == _generation)
-                    _points = DragonKnightRules.ConsumeSharpLance(_points);
+                {
+                    int remaining = DragonKnightRules.ConsumeSharpLance(_points);
+                    debited = _points - remaining;
+                    _points = remaining;
+                }
                 after = _points;
                 return activated;
             }
+        }
+    }
+
+    // Bounded diagnostic state: no character IDs, unbounded keys or damage changes.
+    internal enum BlazeHoundZeroReason
+    {
+        InvalidAttack, TimespaceSpecialist, SelfAttack, RangeOrSelf, DrainHpToMp,
+        SpecialistOrNonDamagingEntity, MonsterNonDamaging, NoDamageBuff, NoDamageSkill,
+        UndeadOnly, RecentPvpRevive, GodMode, AttackDisabled, Dodge, Absorption,
+        DamageToHp, Buff475, TimeCircleNoHp, FinalZero, AppliedGodMode, AppliedNoHpConsumption,
+        AppliedZero, Count
+    }
+
+    internal enum BlazeHoundDirection { None, Attacker, Defender, Both }
+
+    internal sealed class BlazeHoundTraceGate
+    {
+        private const long Interval = TimeSpan.TicksPerSecond * 5;
+        private readonly long[] _next = new long[(int)BlazeHoundZeroReason.Count * 3];
+
+        internal bool TryTake(int? attackerMonster, int? defenderMonster, BlazeHoundZeroReason reason,
+            long now, out BlazeHoundDirection direction)
+        {
+            direction = attackerMonster == 1045
+                ? (defenderMonster == 1045 ? BlazeHoundDirection.Both : BlazeHoundDirection.Attacker)
+                : (defenderMonster == 1045 ? BlazeHoundDirection.Defender : BlazeHoundDirection.None);
+            if (direction == BlazeHoundDirection.None || (int)reason < 0 || (int)reason >= (int)BlazeHoundZeroReason.Count ||
+                now < 0 || now > long.MaxValue - Interval) return false;
+
+            int index = (int)reason * 3 + (int)direction - 1;
+            long previous = System.Threading.Interlocked.Read(ref _next[index]);
+            return now >= previous && System.Threading.Interlocked.CompareExchange(
+                ref _next[index], now + Interval, previous) == previous;
         }
     }
 

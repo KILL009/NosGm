@@ -61,6 +61,7 @@ internal static class CombatV3Scenarios
         DragonKnightSharpness();
         DragonKnightCastLifecycle();
         DragonKnightArmour();
+        SpecialistV6Observations();
         Console.WriteLine("[PASS] Combat v3 components: dedicated PvP map policy, HP/MP shield boundaries, notification count and composed resource consumption.");
     }
 
@@ -135,6 +136,67 @@ internal static class CombatV3Scenarios
         Check(CombatRules.RollBelow(49,50) && !CombatRules.RollBelow(50,50) &&
             CombatRules.RollBelow(99,100), "original probability boundaries");
         Console.WriteLine("[PASS] Dragon Knight armour: audited rows, probability boundaries and 432 impact eligibility cases.");
+    }
+
+    private static void SpecialistV6Observations()
+    {
+        // Characterization, not a guess at the additional fully-pierced multiplier.
+        foreach (int percent in new[] { 15, 25, 50 })
+        foreach (bool pierced in new[] { false, true })
+        foreach (bool fullyPierced in new[] { false, true })
+            Check(DragonKnightRules.ApplyPinpointForArmour(100, percent, pierced, fullyPierced) ==
+                (pierced || fullyPierced ? 100 + percent : 100), "one confirmed armour modifier");
+
+        var counter = new SharpnessCounter();
+        counter.Record(295, () => false, out _, out _);
+        var ticket = counter.BeginCast(() => true);
+        Check(counter.TryRecordCast(ticket, 40, () => true, () => true,
+            out bool activated, out int before, out int after, out int credited, out int debited) &&
+            activated && before == 295 && after == 50 && credited == 5 && debited == 250,
+            "trace reports actual cap credit and provisional immediate debit");
+        Check(!counter.TryRecordCast(ticket, 40, () => true, () => true,
+            out activated, out before, out after, out credited, out debited) &&
+            !activated && before == 50 && after == 50 && credited == 0 && debited == 0,
+            "trace reports zero delta on duplicate cast");
+        counter.Record(245, () => false, out _, out _);
+        ticket = counter.BeginCast(() => true);
+        Check(counter.TryRecordCast(ticket, 40, () => true, () => false,
+            out activated, out before, out after, out credited, out debited) &&
+            !activated && before == 295 && after == 300 && credited == 5 && debited == 0,
+            "failed admission never charges");
+        ticket = counter.BeginCast(() => true);
+        Check(counter.TryRecordCast(ticket, 5, () => true, () => { counter.Reset(); return true; },
+            out activated, out before, out after, out credited, out debited) &&
+            activated && before == 300 && after == 0 && credited == 0 && debited == 0,
+            "callback resets generation without a stale debit");
+
+        var gate = new BlazeHoundTraceGate();
+        long now = TimeSpan.TicksPerSecond * 10;
+        var reason = BlazeHoundZeroReason.GodMode;
+        Check(!gate.TryTake(1, null, reason, now, out var direction) &&
+            direction == BlazeHoundDirection.None, "unrelated monsters never traced");
+        Check(gate.TryTake(1045, null, reason, now, out direction) &&
+            direction == BlazeHoundDirection.Attacker, "Blaze Hound attacks");
+        Check(gate.TryTake(null, 1045, reason, now, out direction) &&
+            direction == BlazeHoundDirection.Defender, "Blaze Hound receives attack");
+        Check(gate.TryTake(1045, 1045, reason, now, out direction) &&
+            direction == BlazeHoundDirection.Both, "both sides identified");
+        Check(!gate.TryTake(1045, null, reason, now + TimeSpan.TicksPerSecond * 5 - 1, out _),
+            "repeat reason throttled");
+        Check(gate.TryTake(1045, null, reason, now + TimeSpan.TicksPerSecond * 5, out _),
+            "exact interval permits new diagnostic");
+        Check(gate.TryTake(1045, null, BlazeHoundZeroReason.RecentPvpRevive, now, out _),
+            "different reason not hidden by throttle");
+        int accepted = 0;
+        Parallel.For(0, 128, _ =>
+        {
+            if (gate.TryTake(null, 1045, BlazeHoundZeroReason.AppliedNoHpConsumption, now, out var ignored))
+                Interlocked.Increment(ref accepted);
+        });
+        Check(accepted == 1, "concurrent diagnostics bounded");
+        Check(!gate.TryTake(1045, null, BlazeHoundZeroReason.Count, now, out _),
+            "invalid diagnostic reason rejected");
+        Console.WriteLine("[PASS] Specialist 6.0: armour coexistence, observed sharpness credit/debit and bidirectional bounded Blaze Hound diagnostics.");
     }
 
     private static void DragonKnightSharpness()
