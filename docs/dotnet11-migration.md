@@ -61,3 +61,7 @@ A successful pilot is not a production migration. Remaining legacy servers, live
 - PathNode now defines equality operators that match its existing coordinate-only Equals/GetHashCode. The compiled CoreRuntime test includes checks for equality despite different path costs and inequality for different coordinates; no navigation algorithm changes.
 
 Official runtime provider: https://learn.microsoft.com/en-us/ef/ef6/what-is-new/microsoft-ef6-sqlserver ; https://www.nuget.org/packages/Microsoft.EntityFramework.SqlServer/6.5.2 ; https://www.nuget.org/packages/Microsoft.Data.SqlClient/6.1.5 . CI results are required before claiming successful migration. No sustained-load performance or production database equivalence is inferred from these tests. PRs #299 and #292 remain paused.
+
+### Security audit correction
+
+The first Foundation 4.0 Persistence run stopped at restore with NU1902/NU1903: SqlClient transitively resolved System.Security.Cryptography.Pkcs 9.0.11. Pin Pkcs 11.0.1 in the modern EF profile, verify its resolved version, and retain transitive audit as an error. See https://github.com/advisories/GHSA-2fmv-rv2c-59x7 and https://github.com/advisories/GHSA-846f-f764-76mx ; https://www.nuget.org/packages/System.Security.Cryptography.Pkcs/11.0.1 . The original run did not reach SQL execution.

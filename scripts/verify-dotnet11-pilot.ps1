@@ -185,7 +185,7 @@ try {
                 throw "Expected real project in modern persistence graph: $entry"
             }
         }
-        foreach ($dependency in @("EntityFramework/6.5.2", "Microsoft.EntityFramework.SqlServer/6.5.2", "Microsoft.Data.SqlClient/6.1.5")) {
+        foreach ($dependency in @("EntityFramework/6.5.2", "Microsoft.EntityFramework.SqlServer/6.5.2", "Microsoft.Data.SqlClient/6.1.5", "System.Security.Cryptography.Pkcs/11.0.1")) {
             if (-not $assets.targets["net11.0"].ContainsKey($dependency)) { throw "Expected pinned dependency: $dependency" }
         }
         & ./scripts/verify-dotnet11-trade-sql.ps1
