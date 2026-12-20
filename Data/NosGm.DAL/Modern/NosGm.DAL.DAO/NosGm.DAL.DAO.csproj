@@ -39,6 +39,16 @@
     <Compile Include="..\..\NosGm.DAL.DAO\RecipeItemDAO.cs" Link="RecipeItemDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\RecipeListDAO.cs" Link="RecipeListDAO.cs" />
     <Compile Include="PlayerDaoScope.cs" />
+    <Compile Include="ActivityDaoBatch.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BattlePassAccountLogDAO.cs" Link="BattlePassAccountLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BattlePassQuestProgressDAO.cs" Link="BattlePassQuestProgressDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BattlePassQuestDAO.cs" Link="BattlePassQuestDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CharacterFishDao.cs" Link="CharacterFishDao.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\FishingInformationsDao.cs" Link="FishingInformationsDao.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\FishingPositionDao.cs" Link="FishingPositionDao.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BattlePassPrizeDAO.cs" Link="BattlePassPrizeDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\FamilySkillMissionDAO.cs" Link="FamilySkillMissionDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\AccountDailyActionDAO.cs" Link="AccountDailyActionDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\MinilandObjectDAO.cs" Link="MinilandObjectDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\MinigameLogDAO.cs" Link="MinigameLogDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\ComboDAO.cs" Link="ComboDAO.cs" />

@@ -40,6 +40,16 @@ namespace NosGm.DAL.DAO
         public RaidboxDAO Raidboxes { get; }
         public FairyEnchantmentDAO FairyEnchantments { get; }
 
+        public BattlePassAccountLogDAO BattlePassLogs { get; }
+        public BattlePassQuestProgressDAO BattlePassProgress { get; }
+        public BattlePassQuestDAO BattlePassQuests { get; }
+        public CharacterFishDao CharacterFish { get; }
+        public FishingInformationsDao FishingInformations { get; }
+        public FishingPositionDao FishingPositions { get; }
+        public BattlePassPrizeDAO BattlePassPrizes { get; }
+        public FamilySkillMissionDAO FamilyMissions { get; }
+        public AccountDailyActionDAO DailyActions { get; }
+
         public PlayerDaoScope(Func<NosGmContext> createContext)
         {
             _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
@@ -69,6 +79,15 @@ namespace NosGm.DAL.DAO
             TimeSpaceLogs = new CharacterTimespaceLogDAO(CreateContext);
             Raidboxes = new RaidboxDAO(CreateContext);
             FairyEnchantments = new FairyEnchantmentDAO(CreateContext);
+            BattlePassLogs = new BattlePassAccountLogDAO(CreateContext);
+            BattlePassProgress = new BattlePassQuestProgressDAO(CreateContext);
+            BattlePassQuests = new BattlePassQuestDAO(CreateContext);
+            CharacterFish = new CharacterFishDao(CreateContext);
+            FishingInformations = new FishingInformationsDao(CreateContext);
+            FishingPositions = new FishingPositionDao(CreateContext);
+            BattlePassPrizes = new BattlePassPrizeDAO(CreateContext);
+            FamilyMissions = new FamilySkillMissionDAO(CreateContext);
+            DailyActions = new AccountDailyActionDAO(CreateContext);
         }
 
         private NosGmContext CreateContext()
