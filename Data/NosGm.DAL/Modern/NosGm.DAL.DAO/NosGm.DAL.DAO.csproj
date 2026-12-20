@@ -39,6 +39,14 @@
     <Compile Include="..\..\NosGm.DAL.DAO\RecipeItemDAO.cs" Link="RecipeItemDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\RecipeListDAO.cs" Link="RecipeListDAO.cs" />
     <Compile Include="PlayerDaoScope.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\FamilyDAO.cs" Link="FamilyDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\FamilyCharacterDAO.cs" Link="FamilyCharacterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\FamilyLogDAO.cs" Link="FamilyLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BazaarItemDAO.cs" Link="BazaarItemDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MailDAO.cs" Link="MailDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ShellEffectDAO.cs" Link="ShellEffectDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CellonOptionDAO.cs" Link="CellonOptionDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\RuneEffectDAO.cs" Link="RuneEffectDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\MateDAO.cs" Link="MateDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\PartnerSkillDAO.cs" Link="PartnerSkillDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\QuestDAO.cs" Link="QuestDAO.cs" />

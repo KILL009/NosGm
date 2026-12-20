@@ -24,6 +24,14 @@ namespace NosGm.DAL.DAO
         public CharacterTitleDAO CharacterTitles { get; }
         public StaticBuffDAO StaticBuffs { get; }
         public StaticBonusDAO StaticBonuses { get; }
+        public FamilyDAO Families { get; }
+        public FamilyCharacterDAO FamilyCharacters { get; }
+        public FamilyLogDAO FamilyLogs { get; }
+        public BazaarItemDAO BazaarItems { get; }
+        public MailDAO Mail { get; }
+        public ShellEffectDAO ShellEffects { get; }
+        public CellonOptionDAO CellonOptions { get; }
+        public RuneEffectDAO RuneEffects { get; }
 
         public PlayerDaoScope(Func<NosGmContext> createContext)
         {
@@ -39,6 +47,14 @@ namespace NosGm.DAL.DAO
             CharacterTitles = new CharacterTitleDAO(CreateContext);
             StaticBuffs = new StaticBuffDAO(CreateContext);
             StaticBonuses = new StaticBonusDAO(CreateContext);
+            Families = new FamilyDAO(CreateContext);
+            FamilyCharacters = new FamilyCharacterDAO(CreateContext);
+            FamilyLogs = new FamilyLogDAO(CreateContext);
+            BazaarItems = new BazaarItemDAO(CreateContext);
+            Mail = new MailDAO(CreateContext);
+            ShellEffects = new ShellEffectDAO(CreateContext);
+            CellonOptions = new CellonOptionDAO(CreateContext);
+            RuneEffects = new RuneEffectDAO(CreateContext);
         }
 
         private NosGmContext CreateContext()

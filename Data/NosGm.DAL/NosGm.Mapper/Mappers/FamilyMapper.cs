@@ -30,6 +30,15 @@ namespace NosGm.Mapper.Mappers
             output.WarehouseSize = input.WarehouseSize;
             output.IconTopOne = input.IconTopOne;
             output.IconTopRaid = input.IconTopRaid;
+#if NET11_0_OR_GREATER
+            output.FamilySkill1 = input.FamilySkill1;
+            output.FamilySkill2 = input.FamilySkill2;
+            output.FamilySkill3 = input.FamilySkill3;
+            output.FamilySkill4 = input.FamilySkill4;
+            output.FamilySkill5 = input.FamilySkill5;
+            output.FamilySkill6 = input.FamilySkill6;
+            output.FamilySkill7 = input.FamilySkill7;
+#endif
 
             return true;
         }
@@ -57,6 +66,15 @@ namespace NosGm.Mapper.Mappers
             output.WarehouseSize = input.WarehouseSize;
             output.IconTopOne = input.IconTopOne;
             output.IconTopRaid = input.IconTopRaid;
+#if NET11_0_OR_GREATER
+            output.FamilySkill1 = input.FamilySkill1;
+            output.FamilySkill2 = input.FamilySkill2;
+            output.FamilySkill3 = input.FamilySkill3;
+            output.FamilySkill4 = input.FamilySkill4;
+            output.FamilySkill5 = input.FamilySkill5;
+            output.FamilySkill6 = input.FamilySkill6;
+            output.FamilySkill7 = input.FamilySkill7;
+#endif
 
             return true;
         }
