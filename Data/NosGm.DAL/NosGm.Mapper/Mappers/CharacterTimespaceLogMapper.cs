@@ -14,7 +14,11 @@ namespace NosGm.Mapper.Mappers
                 return false;
             }
 
+#if NET11_0_OR_GREATER
+            output.LogId = input.LogId;
+#else
             output.LogId = input.CharacterId;
+#endif
             output.CharacterId = input.CharacterId;
             output.ScriptedInstanceId = input.ScriptedInstanceId;
             output.Score = input.Score;
@@ -31,7 +35,11 @@ namespace NosGm.Mapper.Mappers
                 return false;
             }
 
+#if NET11_0_OR_GREATER
+            output.LogId = input.LogId;
+#else
             output.LogId = input.CharacterId;
+#endif
             output.CharacterId = input.CharacterId;
             output.ScriptedInstanceId = input.ScriptedInstanceId;
             output.Score = input.Score;

@@ -39,6 +39,13 @@
     <Compile Include="..\..\NosGm.DAL.DAO\RecipeItemDAO.cs" Link="RecipeItemDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\RecipeListDAO.cs" Link="RecipeListDAO.cs" />
     <Compile Include="PlayerDaoScope.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MinilandObjectDAO.cs" Link="MinilandObjectDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MinigameLogDAO.cs" Link="MinigameLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ComboDAO.cs" Link="ComboDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ScriptedInstanceDAO.cs" Link="ScriptedInstanceDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CharacterTimespaceLogDAO.cs" Link="CharacterTimespaceLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\RaidboxDAO.cs" Link="RaidboxDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\FairyEnchantmentDAO.cs" Link="FairyEnchantmentDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\FamilyDAO.cs" Link="FamilyDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\FamilyCharacterDAO.cs" Link="FamilyCharacterDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\FamilyLogDAO.cs" Link="FamilyLogDAO.cs" />

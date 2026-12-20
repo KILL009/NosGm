@@ -14,6 +14,7 @@
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation8PlayerScenarios.cs" Link="Foundation8PlayerScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation9CommerceScenarios.cs" Link="Foundation9CommerceScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation10SocialEquipmentScenarios.cs" Link="Foundation10SocialEquipmentScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation11ActivityScenarios.cs" Link="Foundation11ActivityScenarios.cs" />
     <None Include="..\..\Database\Migrations\20260720_MailDeliveryOperation.sql" Link="MailDeliveryOperation.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Database\Migrations\20260720_TradeOperation.sql" Link="TradeOperation.sql" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\..\Data\NosGm.DAL\Modern\NosGm.DAL.DAO\NosGm.DAL.DAO.csproj" />

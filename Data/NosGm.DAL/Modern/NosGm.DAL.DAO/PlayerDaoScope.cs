@@ -32,6 +32,13 @@ namespace NosGm.DAL.DAO
         public ShellEffectDAO ShellEffects { get; }
         public CellonOptionDAO CellonOptions { get; }
         public RuneEffectDAO RuneEffects { get; }
+        public MinilandObjectDAO MinilandObjects { get; }
+        public MinigameLogDAO MinigameLogs { get; }
+        public ComboDAO Combos { get; }
+        public ScriptedInstanceDAO ScriptedInstances { get; }
+        public CharacterTimespaceLogDAO TimeSpaceLogs { get; }
+        public RaidboxDAO Raidboxes { get; }
+        public FairyEnchantmentDAO FairyEnchantments { get; }
 
         public PlayerDaoScope(Func<NosGmContext> createContext)
         {
@@ -55,6 +62,13 @@ namespace NosGm.DAL.DAO
             ShellEffects = new ShellEffectDAO(CreateContext);
             CellonOptions = new CellonOptionDAO(CreateContext);
             RuneEffects = new RuneEffectDAO(CreateContext);
+            MinilandObjects = new MinilandObjectDAO(CreateContext);
+            MinigameLogs = new MinigameLogDAO(CreateContext);
+            Combos = new ComboDAO(CreateContext);
+            ScriptedInstances = new ScriptedInstanceDAO(CreateContext);
+            TimeSpaceLogs = new CharacterTimespaceLogDAO(CreateContext);
+            Raidboxes = new RaidboxDAO(CreateContext);
+            FairyEnchantments = new FairyEnchantmentDAO(CreateContext);
         }
 
         private NosGmContext CreateContext()

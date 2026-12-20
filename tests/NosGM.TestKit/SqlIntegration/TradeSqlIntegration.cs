@@ -461,6 +461,8 @@ internal static partial class TradeSqlIntegration
         FinalState();
         RunFoundation10SocialEquipmentScenarios();
         FinalState();
+        RunFoundation11ActivityScenarios();
+        FinalState();
 #endif
     }
 
@@ -492,6 +494,9 @@ internal static partial class TradeSqlIntegration
         VerifyFoundation10SocialEquipmentScenarios();
         FinalState();
         Pass("Foundation 10 social/equipment recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation11ActivityScenarios();
+        FinalState();
+        Pass("Foundation 11 activity recovery after LocalDB stop/start with trade conservation intact");
 #endif
     }
 }
