@@ -30,6 +30,12 @@ namespace NosGm.DAL.DAO
         public TeleporterDAO Teleporters { get; }
         public RespawnDAO Respawns { get; }
         public RespawnMapTypeDAO RespawnMapTypes { get; }
+        public ShopDAO Shops { get; }
+        public ShopItemDAO ShopItems { get; }
+        public ShopSkillDAO ShopSkills { get; }
+        public RecipeDAO Recipes { get; }
+        public RecipeItemDAO RecipeItems { get; }
+        public RecipeListDAO RecipeLists { get; }
 
         public DefinitionDaoScope(Func<NosGmContext> createContext)
         {
@@ -50,6 +56,12 @@ namespace NosGm.DAL.DAO
             Teleporters = new TeleporterDAO(CreateContext);
             Respawns = new RespawnDAO(CreateContext);
             RespawnMapTypes = new RespawnMapTypeDAO(CreateContext);
+            Shops = new ShopDAO(CreateContext);
+            ShopItems = new ShopItemDAO(CreateContext);
+            ShopSkills = new ShopSkillDAO(CreateContext);
+            Recipes = new RecipeDAO(CreateContext);
+            RecipeItems = new RecipeItemDAO(CreateContext);
+            RecipeLists = new RecipeListDAO(CreateContext);
         }
 
         private NosGmContext CreateContext()
@@ -67,6 +79,7 @@ namespace NosGm.DAL.DAO
             Skills.InvalidateCache();
             Cards.InvalidateCache();
             NpcMonsters.InvalidateCache();
+            Recipes.InvalidateCache();
         }
 
         public void Dispose()
@@ -77,6 +90,7 @@ namespace NosGm.DAL.DAO
             Skills.Dispose();
             Cards.Dispose();
             NpcMonsters.Dispose();
+            Recipes.Dispose();
         }
     }
 }

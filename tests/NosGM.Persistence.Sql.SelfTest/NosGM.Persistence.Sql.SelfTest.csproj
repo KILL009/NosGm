@@ -12,6 +12,7 @@
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation6DefinitionScenarios.cs" Link="Foundation6DefinitionScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation7WorldScenarios.cs" Link="Foundation7WorldScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation8PlayerScenarios.cs" Link="Foundation8PlayerScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation9CommerceScenarios.cs" Link="Foundation9CommerceScenarios.cs" />
     <None Include="..\..\Database\Migrations\20260720_TradeOperation.sql" Link="TradeOperation.sql" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\..\Data\NosGm.DAL\Modern\NosGm.DAL.DAO\NosGm.DAL.DAO.csproj" />
   </ItemGroup>

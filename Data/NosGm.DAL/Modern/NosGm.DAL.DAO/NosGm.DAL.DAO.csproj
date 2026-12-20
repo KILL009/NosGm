@@ -32,6 +32,12 @@
     <Compile Include="..\..\NosGm.DAL.DAO\RespawnMapTypeDAO.cs" Link="RespawnMapTypeDAO.cs" />
     <Compile Include="DefinitionCacheLifetime.cs" />
     <Compile Include="DefinitionDaoScope.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ShopDAO.cs" Link="ShopDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ShopItemDAO.cs" Link="ShopItemDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ShopSkillDAO.cs" Link="ShopSkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\RecipeDAO.cs" Link="RecipeDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\RecipeItemDAO.cs" Link="RecipeItemDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\RecipeListDAO.cs" Link="RecipeListDAO.cs" />
     <Compile Include="PlayerDaoScope.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\MateDAO.cs" Link="MateDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\PartnerSkillDAO.cs" Link="PartnerSkillDAO.cs" />
