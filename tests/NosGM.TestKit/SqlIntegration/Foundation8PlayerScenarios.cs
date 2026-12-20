@@ -87,7 +87,9 @@ internal static partial class TradeSqlIntegration
         Equal(SaveResult.Updated, primary.QuestLogs.InsertOrUpdate(ref questLog), "quest log update");
         using (var context = CreateContext())
         {
-            var log = context.QuestLog.Single(x => x.CharacterId == ids[0] && x.QuestId == PlayerQuestKey);
+            // EF6 translates captured scalars, not array indexing inside an expression tree.
+            long characterId = ids[0];
+            var log = context.QuestLog.Single(x => x.CharacterId == characterId && x.QuestId == PlayerQuestKey);
             Check(primary.QuestLogs.LoadById(log.Id).LastDaily == PlayerFixtureDate.AddDays(1),
                 "quest log lookup by database identity");
         }
