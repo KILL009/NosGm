@@ -17,6 +17,13 @@
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation11ActivityScenarios.cs" Link="Foundation11ActivityScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation12ProgressScenarios.cs" Link="Foundation12ProgressScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation13BazaarScenarios.cs" Link="Foundation13BazaarScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation14StaffScenarios.cs" Link="Foundation14StaffScenarios.cs" />
+    <None Include="..\..\Database\Migrations\20260720_GmCase.sql" Link="GmCase.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_GmSanctionAction.sql" Link="GmSanctionAction.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_ItemTrace.sql" Link="ItemTrace.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_ItemTraceInventoryTypeWidth.sql" Link="ItemTraceInventoryTypeWidth.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_GmCommandAudit.sql" Link="GmCommandAudit.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_StaffPermissionProfile.sql" Link="StaffPermissionProfile.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Database\Migrations\20260720_BazaarListingOperation.sql" Link="BazaarListingOperation.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Database\Migrations\20260720_BazaarPurchaseOperation.sql" Link="BazaarPurchaseOperation.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Database\Migrations\20260720_BazaarPriceChangeOperation.sql" Link="BazaarPriceChangeOperation.sql" CopyToOutputDirectory="PreserveNewest" />

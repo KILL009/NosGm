@@ -7,7 +7,11 @@ using NosGm.Domain;
 using System;
 using System.Collections.Generic;
 using System.Data;
+#if NET11_0_OR_GREATER
+using Microsoft.Data.SqlClient;
+#else
 using System.Data.SqlClient;
+#endif
 using System.Linq;
 using System.Threading;
 
@@ -15,8 +19,25 @@ namespace NosGm.DAL.DAO
 {
     public sealed class GmCaseDAO : IGmCaseDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public GmCaseDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         private const int MaximumTake = 100;
+#if NET11_0_OR_GREATER
+        private int _failureLogged;
+#else
         private static int _failureLogged;
+#endif
 
         private const string CaseProjection = @"
 SELECT c.CaseId, c.CorrelationId, c.CreatedAtUtc, c.UpdatedAtUtc, c.ClosedAtUtc,
@@ -30,7 +51,7 @@ FROM dbo.GmCase c ";
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return context.Database.SqlQuery<int>(@"
 SELECT CASE WHEN OBJECT_ID(N'dbo.GmCase', N'U') IS NOT NULL
@@ -68,14 +89,25 @@ SELECT CAST(SCOPE_IDENTITY() AS bigint);";
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
-                    caseFile.CaseId = context.Database.SqlQuery<long>(sql, CaseParameters(caseFile)).Single();
-                    initialNote.CaseId = caseFile.CaseId;
+                    long caseId = context.Database.SqlQuery<long>(sql, CaseParameters(caseFile)).Single();
+#if !NET11_0_OR_GREATER
+                    caseFile.CaseId = caseId;
+                    initialNote.CaseId = caseId;
+#endif
                     if (initialNote.OccurredAtUtc == default(DateTime)) initialNote.OccurredAtUtc = caseFile.CreatedAtUtc;
-                    initialNote.NoteId = InsertNote(context, initialNote);
+                    long noteId = InsertNote(context, initialNote, caseId);
+#if !NET11_0_OR_GREATER
+                    initialNote.NoteId = noteId;
+#endif
                     transaction.Commit();
+#if NET11_0_OR_GREATER
+                    caseFile.CaseId = caseId;
+                    initialNote.CaseId = caseId;
+                    initialNote.NoteId = noteId;
+#endif
                 }
 
                 return LoadById(caseFile.CaseId);
@@ -139,7 +171,7 @@ ORDER BY OccurredAtUtc DESC, NoteId DESC;";
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 using (var transaction = context.Database.BeginTransaction(IsolationLevel.ReadCommitted))
                 {
                     int updated = context.Database.ExecuteSqlCommand(
@@ -148,8 +180,14 @@ ORDER BY OccurredAtUtc DESC, NoteId DESC;";
                         new SqlParameter("@CaseId", note.CaseId));
                     if (updated == 0) return null;
 
-                    note.NoteId = InsertNote(context, note);
+                    long noteId = InsertNote(context, note, note.CaseId);
+#if !NET11_0_OR_GREATER
+                    note.NoteId = noteId;
+#endif
                     transaction.Commit();
+#if NET11_0_OR_GREATER
+                    note.NoteId = noteId;
+#endif
                     return note;
                 }
             }
@@ -223,7 +261,7 @@ WHERE CaseId = @CaseId;";
             if (caseId <= 0) return null;
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 using (var transaction = context.Database.BeginTransaction(IsolationLevel.ReadCommitted))
                 {
                     var parameters = new List<object>(extraParameters ?? Array.Empty<object>())
@@ -234,9 +272,18 @@ WHERE CaseId = @CaseId;";
                     int updated = context.Database.ExecuteSqlCommand(updateSql, parameters.ToArray());
                     if (updated == 0) return null;
 
+#if !NET11_0_OR_GREATER
                     auditNote.CaseId = caseId;
-                    auditNote.NoteId = InsertNote(context, auditNote);
+#endif
+                    long noteId = InsertNote(context, auditNote, caseId);
+#if !NET11_0_OR_GREATER
+                    auditNote.NoteId = noteId;
+#endif
                     transaction.Commit();
+#if NET11_0_OR_GREATER
+                    auditNote.CaseId = caseId;
+                    auditNote.NoteId = noteId;
+#endif
                 }
                 return LoadById(caseId);
             }
@@ -247,7 +294,7 @@ WHERE CaseId = @CaseId;";
             }
         }
 
-        private static long InsertNote(NosGmContext context, GmCaseNoteDTO note)
+        private static long InsertNote(NosGmContext context, GmCaseNoteDTO note, long caseId)
         {
             const string sql = @"
 INSERT INTO dbo.GmCaseNote
@@ -259,7 +306,7 @@ VALUES
 SELECT CAST(SCOPE_IDENTITY() AS bigint);";
 
             return context.Database.SqlQuery<long>(sql,
-                new SqlParameter("@CaseId", note.CaseId),
+                new SqlParameter("@CaseId", caseId),
                 new SqlParameter("@OccurredAtUtc", note.OccurredAtUtc),
                 new SqlParameter("@NoteType", (byte)note.NoteType),
                 new SqlParameter("@AuthorAccountId", note.AuthorAccountId),
@@ -270,11 +317,11 @@ SELECT CAST(SCOPE_IDENTITY() AS bigint);";
                 Parameter("@Metadata", Limit(note.Metadata, 2000))).Single();
         }
 
-        private static IEnumerable<GmCaseDTO> QueryCases(string sql, params object[] parameters)
+        private IEnumerable<GmCaseDTO> QueryCases(string sql, params object[] parameters)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return context.Database.SqlQuery<GmCaseDTO>(sql, parameters).ToList();
                 }
@@ -286,11 +333,11 @@ SELECT CAST(SCOPE_IDENTITY() AS bigint);";
             }
         }
 
-        private static IEnumerable<GmCaseNoteDTO> QueryNotes(string sql, params object[] parameters)
+        private IEnumerable<GmCaseNoteDTO> QueryNotes(string sql, params object[] parameters)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return context.Database.SqlQuery<GmCaseNoteDTO>(sql, parameters).ToList();
                 }
@@ -335,7 +382,7 @@ SELECT CAST(SCOPE_IDENTITY() AS bigint);";
             return trimmed.Length <= maximumLength ? trimmed : trimmed.Substring(0, maximumLength);
         }
 
-        private static void LogFailureOnce(string message, Exception exception)
+        private void LogFailureOnce(string message, Exception exception)
         {
             if (Interlocked.Exchange(ref _failureLogged, 1) == 0)
             {

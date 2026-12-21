@@ -1,4 +1,5 @@
 using NosGm.Core;
+using NosGm.DAL.EF;
 using NosGm.DAL.EF.Helpers;
 using NosGm.DAL.Interface;
 using NosGm.Data;
@@ -6,7 +7,11 @@ using NosGm.Domain;
 using System;
 using System.Collections.Generic;
 using System.Data;
+#if NET11_0_OR_GREATER
+using Microsoft.Data.SqlClient;
+#else
 using System.Data.SqlClient;
+#endif
 using System.Linq;
 using System.Threading;
 
@@ -14,8 +19,25 @@ namespace NosGm.DAL.DAO
 {
     public sealed class GmSanctionDAO : IGmSanctionDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public GmSanctionDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         private const int MaximumTake = 100;
+#if NET11_0_OR_GREATER
+        private int _failureLogged;
+#else
         private static int _failureLogged;
+#endif
 
         private const string ActionProjection = @"
 SELECT ActionId, OperationId, CaseId, OccurredAtUtc, ActionType, PenaltyLogId,
@@ -27,7 +49,7 @@ FROM dbo.GmSanctionAction ";
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return context.Database.SqlQuery<int>(@"
 SELECT CASE WHEN OBJECT_ID(N'dbo.GmSanctionAction', N'U') IS NOT NULL
@@ -45,6 +67,12 @@ SELECT CASE WHEN OBJECT_ID(N'dbo.GmSanctionAction', N'U') IS NOT NULL
         public GmSanctionResultDTO Execute(GmSanctionRequestDTO request)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
+#if NET11_0_OR_GREATER
+            if (!Enum.IsDefined(request.ActionType) || request.CaseId <= 0 ||
+                request.SubjectAccountId <= 0 || request.ActorAccountId <= 0 ||
+                request.DurationValue < 0 || string.IsNullOrWhiteSpace(request.Reason))
+                return Failed("Invalid case-linked sanction request.");
+#endif
             if (request.OperationId == Guid.Empty) request.OperationId = Guid.NewGuid();
             if (request.OccurredAtUtc == default(DateTime)) request.OccurredAtUtc = DateTime.UtcNow;
             if (request.PenaltyStart == default(DateTime)) request.PenaltyStart = DateTime.Now;
@@ -68,7 +96,7 @@ SELECT CASE WHEN OBJECT_ID(N'dbo.GmSanctionAction', N'U') IS NOT NULL
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return context.Database.SqlQuery<GmSanctionActionDTO>(ActionProjection + @"
 WHERE CaseId = @CaseId
@@ -86,14 +114,18 @@ OFFSET 0 ROWS FETCH NEXT @Take ROWS ONLY;",
             }
         }
 
-        private static GmSanctionResultDTO Apply(GmSanctionRequestDTO request)
+        private GmSanctionResultDTO Apply(GmSanctionRequestDTO request)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
             {
                 GmSanctionActionDTO existing = LoadOperation(context, request.OperationId);
                 if (existing != null)
                 {
+#if NET11_0_OR_GREATER
+                    if (!MatchesCommittedAction(existing, request))
+                        return Failed("Operation ID already belongs to another sanction request.");
+#endif
                     transaction.Commit();
                     return new GmSanctionResultDTO
                     {
@@ -162,14 +194,18 @@ SELECT CAST(SCOPE_IDENTITY() AS int);";
             }
         }
 
-        private static GmSanctionResultDTO Revoke(GmSanctionRequestDTO request)
+        private GmSanctionResultDTO Revoke(GmSanctionRequestDTO request)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
             {
                 GmSanctionActionDTO existing = LoadOperation(context, request.OperationId);
                 if (existing != null)
                 {
+#if NET11_0_OR_GREATER
+                    if (!MatchesCommittedAction(existing, request))
+                        return Failed("Operation ID already belongs to another sanction request.");
+#endif
                     transaction.Commit();
                     return new GmSanctionResultDTO
                     {
@@ -281,8 +317,32 @@ WHERE CaseId = @CaseId;", new SqlParameter("@CaseId", caseId)).FirstOrDefault();
         }
 
         private static GmSanctionActionDTO LoadOperation(System.Data.Entity.DbContext context, Guid operationId) =>
-            context.Database.SqlQuery<GmSanctionActionDTO>(ActionProjection + @"
-WHERE OperationId = @OperationId;", new SqlParameter("@OperationId", operationId)).FirstOrDefault();
+            context.Database.SqlQuery<GmSanctionActionDTO>(ActionProjection + 
+#if NET11_0_OR_GREATER
+                "WITH (UPDLOCK, HOLDLOCK) " +
+#endif
+                "WHERE OperationId = @OperationId;", new SqlParameter("@OperationId", operationId)).FirstOrDefault();
+
+#if NET11_0_OR_GREATER
+        // The existing ledger does not retain every request field (e.g. original IP and start).
+        // Compare all durable sanction semantics; never consider a different documented action a retry.
+        private static bool MatchesCommittedAction(GmSanctionActionDTO existing, GmSanctionRequestDTO request)
+        {
+            DateTime? expectedEnd = request.ActionType.IsReversal() ||
+                request.ActionType == GmSanctionActionType.Warning ? request.PenaltyStart : request.PenaltyEnd;
+            return existing.CaseId == request.CaseId && existing.ActionType == request.ActionType &&
+                existing.SubjectAccountId == request.SubjectAccountId &&
+                existing.SubjectCharacterId == request.SubjectCharacterId &&
+                existing.ActorAccountId == request.ActorAccountId &&
+                existing.ActorCharacterId == request.ActorCharacterId &&
+                existing.DurationValue == request.DurationValue &&
+                existing.SubjectName == Limit(request.SubjectName, 64) &&
+                existing.ActorName == Limit(request.ActorName, 64) &&
+                existing.Reason == Limit(request.Reason, 255) &&
+                existing.PenaltyEnd.HasValue && expectedEnd.HasValue &&
+                Math.Abs((existing.PenaltyEnd.Value - expectedEnd.Value).Ticks) < TimeSpan.TicksPerMillisecond;
+        }
+#endif
 
         private static long InsertAction(System.Data.Entity.DbContext context, GmSanctionActionDTO action)
         {
@@ -396,7 +456,7 @@ WHERE CaseId = @CaseId;",
             return trimmed.Length <= maximumLength ? trimmed : trimmed.Substring(0, maximumLength);
         }
 
-        private static void LogFailureOnce(string message, Exception exception)
+        private void LogFailureOnce(string message, Exception exception)
         {
             if (Interlocked.Exchange(ref _failureLogged, 1) == 0)
                 Logger.Error(message, exception);
@@ -404,6 +464,7 @@ WHERE CaseId = @CaseId;",
 
         private sealed class CaseSubjectRow
         {
+            public CaseSubjectRow() { }
             public long CaseId { get; set; }
             public long SubjectAccountId { get; set; }
             public long? SubjectCharacterId { get; set; }
