@@ -201,7 +201,7 @@ SELECT CAST(SCOPE_IDENTITY() AS int);";
                     new SqlParameter("@DateEnd", penaltyEnd),
                     new SqlParameter("@DateStart", request.PenaltyStart),
                     Parameter("@IP", Limit(request.IpAddress, 64)),
-                    new SqlParameter("@Penalty", (byte)penaltyType),
+                    new SqlParameter("@Penalty", SqlDbType.TinyInt) { Value = (byte)penaltyType },
                     new SqlParameter("@Reason", reason)).Single();
 
                 var action = NewAction(request, penaltyLogId, 1, penaltyEnd);
@@ -276,9 +276,9 @@ WHERE AccountId = @AccountId
                 {
                     new SqlParameter("@AccountId", request.SubjectAccountId),
                     new SqlParameter("@Now", request.PenaltyStart),
-                    new SqlParameter("@Muted", (byte)PenaltyType.Muted),
-                    new SqlParameter("@Banned", (byte)PenaltyType.Banned),
-                    new SqlParameter("@IpBanned", (byte)PenaltyType.IPBanned)
+                    new SqlParameter("@Muted", SqlDbType.TinyInt) { Value = (byte)PenaltyType.Muted },
+                    new SqlParameter("@Banned", SqlDbType.TinyInt) { Value = (byte)PenaltyType.Banned },
+                    new SqlParameter("@IpBanned", SqlDbType.TinyInt) { Value = (byte)PenaltyType.IPBanned }
                 };
 
                 List<int> activeIds = context.Database.SqlQuery<int>(selectSql, activeParameters).ToList();
@@ -293,9 +293,9 @@ WHERE AccountId = @AccountId
                 context.Database.ExecuteSqlCommand(updateSql,
                     new SqlParameter("@AccountId", request.SubjectAccountId),
                     new SqlParameter("@Now", request.PenaltyStart),
-                    new SqlParameter("@Muted", (byte)PenaltyType.Muted),
-                    new SqlParameter("@Banned", (byte)PenaltyType.Banned),
-                    new SqlParameter("@IpBanned", (byte)PenaltyType.IPBanned));
+                    new SqlParameter("@Muted", SqlDbType.TinyInt) { Value = (byte)PenaltyType.Muted },
+                    new SqlParameter("@Banned", SqlDbType.TinyInt) { Value = (byte)PenaltyType.Banned },
+                    new SqlParameter("@IpBanned", SqlDbType.TinyInt) { Value = (byte)PenaltyType.IPBanned });
 
                 var action = NewAction(request, activeIds[0], activeIds.Count, request.PenaltyStart);
                 action.ActionId = InsertAction(context, action);
@@ -330,9 +330,9 @@ WHERE AccountId = @AccountId
             return context.Database.SqlQuery<int>(sql,
                 new SqlParameter("@AccountId", accountId),
                 new SqlParameter("@Now", now),
-                new SqlParameter("@Muted", (byte)PenaltyType.Muted),
-                new SqlParameter("@Banned", (byte)PenaltyType.Banned),
-                new SqlParameter("@IpBanned", (byte)PenaltyType.IPBanned)).Single() > 0;
+                new SqlParameter("@Muted", SqlDbType.TinyInt) { Value = (byte)PenaltyType.Muted },
+                new SqlParameter("@Banned", SqlDbType.TinyInt) { Value = (byte)PenaltyType.Banned },
+                new SqlParameter("@IpBanned", SqlDbType.TinyInt) { Value = (byte)PenaltyType.IPBanned }).Single() > 0;
         }
 
         private static CaseSubjectRow LoadAndLockCase(System.Data.Entity.DbContext context, long caseId) =>

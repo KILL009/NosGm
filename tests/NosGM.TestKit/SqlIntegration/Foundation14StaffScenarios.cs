@@ -167,7 +167,11 @@ internal static partial class TradeSqlIntegration
             "one durable concurrent sanction: " + string.Join(" | ", applied.Select(x =>
                 $"success={x.Success}, replay={x.AlreadyCompleted}, error={x.Error ?? "none"}")));
         using (var ctx = CreateSecondaryDefinitionContext())
+        {
             Equal(1, ctx.PenaltyLog.Count(x => x.AccountId == seller.AccountId), "one persisted concurrent penalty");
+            Equal(PenaltyType.Muted, ctx.PenaltyLog.Single(x => x.AccountId == seller.AccountId).Penalty,
+                "zero-valued muted penalty persisted before reversal");
+        }
         Equal(1, staff.Sanctions.LoadByCase(caseId).Count(), "one persisted concurrent sanction action");
         Equal(GmCaseStatus.Investigating, staff.Cases.LoadById(caseId).Status, "sanction case progression");
         var conflict = StaffSanction(caseId);
