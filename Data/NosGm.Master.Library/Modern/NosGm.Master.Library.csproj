@@ -17,6 +17,7 @@
     <Error Text="The modern Master.Library requires NosGmNet11Pilot=true and legacy mode disabled." />
   </Target>
   <ItemGroup>
+    <Compile Include="ModernWorldPermitAdmission.cs" />
     <Compile Include="../Client/ConfigurationServiceClient.cs" Link="Client/ConfigurationServiceClient.cs" />
     <Compile Include="../Client/CommunicationGlobalEventMapper.cs" Link="Client/CommunicationGlobalEventMapper.cs" />
     <Compile Include="../Data/ConfigurationObject.cs" Link="Data/ConfigurationObject.cs" />

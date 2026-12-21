@@ -70,6 +70,8 @@ namespace NosGm.Core.Networking.Modern
                     connection.Disconnect();
                     return;
                 }
+                if (!connection.IsConnected || cancellationToken.IsCancellationRequested) return;
+                connection.SetNegotiatedWorldSessionId(sessionId);
                 _sessionId = sessionId;
                 _lastPacketId = initialId;
                 _terminator = WorldCryptography.GetInboundFrameTerminator(sessionId);

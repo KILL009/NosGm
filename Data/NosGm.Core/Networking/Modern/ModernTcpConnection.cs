@@ -38,6 +38,7 @@ namespace NosGm.Core.Networking.Modern
         // Same raw receive size as the legacy TcpCommunicationChannel/WireProtocol.
         public const int ReceiveBufferBytes = 4096;
         private readonly Socket _socket;
+        private readonly IPEndPoint _remoteEndPoint;
         private readonly CancellationTokenSource _lifetime;
         private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly InitialWorldFrameBuffer _worldFrame;
@@ -54,6 +55,7 @@ namespace NosGm.Core.Networking.Modern
         private int _queuedBytes;
         private long _droppedLowPriority;
         private int _reason;
+        private int _negotiatedWorldSessionId;
 
         internal ModernTcpConnection(long id, Socket socket, bool world, int maxQueuedPackets,
             int maxQueuedBytes, TimeSpan handshakeTimeout, CancellationToken serverToken)
@@ -61,7 +63,7 @@ namespace NosGm.Core.Networking.Modern
             Id = id;
             _socket = socket;
             _socket.NoDelay = true;
-            RemoteEndPoint = (IPEndPoint)socket.RemoteEndPoint;
+            _remoteEndPoint = (IPEndPoint)socket.RemoteEndPoint;
             _worldFrame = world ? new InitialWorldFrameBuffer() : null;
             _maxQueuedPackets = maxQueuedPackets;
             _maxQueuedBytes = maxQueuedBytes;
@@ -71,7 +73,28 @@ namespace NosGm.Core.Networking.Modern
 
         public long Id { get; }
         internal bool ExpectsWorldParameter => _worldFrame != null;
-        public IPEndPoint RemoteEndPoint { get; }
+        // Return a defensive copy: IPEndPoint (and IPv6 scope) are mutable.
+        // The admission bridge must always use the original socket peer.
+        public IPEndPoint RemoteEndPoint
+        {
+            get
+            {
+                IPAddress address = _remoteEndPoint.Address;
+                IPAddress copy = address.AddressFamily == AddressFamily.InterNetworkV6
+                    ? new IPAddress(address.GetAddressBytes(), address.ScopeId)
+                    : new IPAddress(address.GetAddressBytes());
+                return new IPEndPoint(copy, _remoteEndPoint.Port);
+            }
+        }
+        /// <summary>Transport negotiation only; this never means authenticated.</summary>
+        public int NegotiatedWorldSessionId => Volatile.Read(ref _negotiatedWorldSessionId);
+
+        internal void SetNegotiatedWorldSessionId(int sessionId)
+        {
+            if (!ExpectsWorldParameter || sessionId <= 0 ||
+                Interlocked.CompareExchange(ref _negotiatedWorldSessionId, sessionId, 0) != 0)
+                throw new InvalidOperationException("Invalid or repeated World parameter negotiation.");
+        }
         public TcpCloseReason CloseReason => (TcpCloseReason)Volatile.Read(ref _reason);
         public bool IsConnected => CloseReason == TcpCloseReason.None;
         public long DroppedLowPriorityPackets => Interlocked.Read(ref _droppedLowPriority);

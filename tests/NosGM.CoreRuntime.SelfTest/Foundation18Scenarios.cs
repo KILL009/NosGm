@@ -203,18 +203,30 @@ internal static class Foundation18Scenarios
         public ValueTask<bool> OnParameterAsync(ModernTcpConnection connection, int sessionId,
             ushort initialPacketId, CancellationToken cancellationToken)
         {
+            Check(connection.NegotiatedWorldSessionId == 0,
+                "connection does not publish a session before owner accepts the parameter");
+            var endpointCopy = connection.RemoteEndPoint;
+            endpointCopy.Address = IPAddress.Any;
+            Check(IPAddress.IsLoopback(connection.RemoteEndPoint.Address),
+                "mutable endpoint copy cannot replace original socket peer");
             Parameter.TrySetResult((sessionId, initialPacketId));
             return ValueTask.FromResult(allowParameter);
         }
 
         public ValueTask OnPacketAsync(ModernTcpConnection connection, string packet, CancellationToken cancellationToken)
         {
+            Check(Parameter.Task.IsCompletedSuccessfully &&
+                connection.NegotiatedWorldSessionId == Parameter.Task.Result.Item1,
+                "complete decoded packet belongs to the negotiated connection session");
             Packets.Writer.TryWrite(packet);
             return ValueTask.CompletedTask;
         }
 
         public ValueTask OnClosedAsync(ModernTcpConnection connection, TcpCloseReason reason)
         {
+            if (!allowParameter || !Parameter.Task.IsCompleted)
+                Check(connection.NegotiatedWorldSessionId == 0,
+                    "rejected negotiation never publishes a session");
             Interlocked.Increment(ref CloseCount);
             Closed.TrySetResult(reason);
             return ValueTask.CompletedTask;

@@ -36,6 +36,12 @@ internal static class Foundation16Scenarios
             });
         Expect<InvalidOperationException>(() => ConfigurationServiceClient.Create(loginOptions),
             "Login denied before certificate loading");
+        Check(typeof(ModernWorldPermitAdmission).Assembly == library,
+            "modern World permit bridge is in actual Master.Library assembly");
+        Expect<ArgumentNullException>(() => new ModernWorldPermitAdmission(null),
+            "missing World admission options denied");
+        Expect<InvalidOperationException>(() => new ModernWorldPermitAdmission(loginOptions),
+            "World admission rejects Login identity before certificate loading");
         int mutations = 0;
         ConfigurationServiceClient.RunWithConfigurationMutationBarrier(() => mutations++);
         Check(mutations == 1, "real configuration mutation barrier");

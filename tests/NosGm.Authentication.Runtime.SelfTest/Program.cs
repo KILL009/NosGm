@@ -289,8 +289,89 @@ static async Task RunLiveGrpcAcceptanceAsync()
             timeout.Token),
         "A revoked live World permit cannot be consumed");
 
+    await RunWorldPermitAdmissionAcceptanceAsync(login, timeout.Token);
     Console.WriteLine(
         "Live NosGM authentication gRPC acceptance completed successfully.");
+}
+
+// Exercise the production admission client against both actual authoritative
+// gRPC services, not a permissive mock or alternate ticket store.
+static async Task RunWorldPermitAdmissionAcceptanceAsync(
+    GrpcGameforgeAuthenticationTransport login, CancellationToken token)
+{
+    var options = LoadLiveClientOptions(ClusterNodeRole.World, "World");
+    using var admission = new WorldPermitAdmissionClient(options);
+    using var communication = new NosGm.Communication.Client.GrpcClusterCommunicationTransport(
+        LoadLiveClientOptions(ClusterNodeRole.Login, "Login"));
+    AssertThrows<InvalidOperationException>(() =>
+        new WorldPermitAdmissionClient(LoadLiveClientOptions(ClusterNodeRole.Login, "Login")),
+        "World admission rejects the Login identity");
+
+    const long account = 9100451;
+    const int session = 61991;
+    var peer = System.Net.IPAddress.Loopback;
+
+    async Task IssueAsync()
+    {
+        AssertEqual(AuthenticationTransportResultCode.Success,
+            await login.IssueWorldPermitAsync(account, session, peer.ToString(), token),
+            "Live admission test issues a new permit");
+    }
+
+    try
+    {
+        await IssueAsync();
+        AssertEqual(false, await admission.VerifyAsync(account, session, peer, token),
+            "Permit alone cannot authorize an unregistered account");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Success,
+            await communication.RegisterAccountLoginAsync(account, session, peer.ToString(), token),
+            "Live admission test registers exact account/session");
+        AssertEqual(false, await admission.VerifyAsync(account, session + 1, peer, token),
+            "Admission rejects a different session");
+        AssertEqual(false, await admission.VerifyAsync(account, session, System.Net.IPAddress.Any, token),
+            "Admission rejects an unspecified peer address");
+        // The invalid/unregistered requests must not have consumed the permit.
+        using (var cancelled = new CancellationTokenSource())
+        {
+            cancelled.Cancel();
+            try
+            {
+                await admission.VerifyAsync(account, session, peer, cancelled.Token);
+                throw new InvalidOperationException("Cancelled admission was unexpectedly accepted.");
+            }
+            catch (OperationCanceledException) { }
+        }
+        AssertEqual(true, await admission.VerifyAsync(account, session, peer, token),
+            "Registered account/session and peer-bound permit authorize the entry");
+        AssertEqual(false, await admission.VerifyAsync(account, session, peer, token),
+            "Admission rejects replay of a consumed permit");
+
+        await IssueAsync();
+        bool[] contenders = await Task.WhenAll(
+            admission.VerifyAsync(account, session, peer, token),
+            admission.VerifyAsync(account, session, peer, token));
+        AssertEqual(1, contenders.Count(accepted => accepted),
+            "Concurrent live permit admission has exactly one winner");
+
+        await IssueAsync();
+        AssertEqual(false, await admission.VerifyAsync(account, session,
+            System.Net.IPAddress.Parse("127.0.0.2"), token),
+            "Admission rejects wrong peer address");
+        AssertEqual(false, await admission.VerifyAsync(account, session, peer, token),
+            "Existing authority invalidates mismatched-IP permits; fresh entry required");
+
+        await IssueAsync();
+        AssertEqual(AuthenticationTransportResultCode.Success,
+            await login.RevokeWorldPermitAsync(account, session, token), "Live admission permit revoked");
+        AssertEqual(false, await admission.VerifyAsync(account, session, peer, token),
+            "Admission rejects revoked permit");
+        Console.WriteLine("[PASS] Foundation 19.0 live World permit admission, registration, peer identity, cancellation, replay and concurrency.");
+    }
+    finally
+    {
+        await login.RevokeWorldPermitAsync(account, session, token);
+        await communication.DisconnectAccountAsync(account, session, false, token);
+    }
 }
 
 AssertEqual(
