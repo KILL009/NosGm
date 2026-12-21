@@ -38,13 +38,13 @@ as migrated if the real client can no longer reach the same state.
 | SDK-style legacy projects | 8 | AI, Core, DAL, GameObject, Packets, PathFinder, Pathfinder benchmark and LiveOperationsPublisher compile check retain `net481` defaults |
 | Modern game modules | 2 | Temporarily target .NET 8 while the server graph is migrated |
 | Remaining classic server and libraries | 17 | .NET Framework 4.8.1 only; migrate in dependency order |
-| Explicit .NET 11-only projects | 6 | CoreRuntime self-test, four partial DAL profiles and Persistence SQL self-test; isolated pilot only |
-| Total | 62 | Migration tracked by waves below |
+| Explicit .NET 11-only projects | 9 | CoreRuntime and Persistence SQL self-tests, five modern DAL profiles, modern Master.Library and World.Runtime; isolated pilot only |
+| Total | 65 | Migration tracked by waves below |
 
 The inventory above reflects the tracked projects and the classification
 reported by `scripts/verify-dotnet10-foundation.ps1`: 18 explicit .NET 10
 projects, three inherited Web projects, eight dual-target bridges, seventeen
-classic legacy projects, ten deferred SDK-style projects, and six explicitly
+classic legacy projects, ten deferred SDK-style projects, and nine explicitly
 classified .NET 11-only projects. TestKit is
 an isolated .NET 10 regression executable and does not change the legacy
 server target. Its dedicated workflow runs the session, Login and World
