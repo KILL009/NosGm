@@ -248,6 +248,7 @@ try {
         Run-Pilot "Data/NosGm.PathFinder.Benchmark/PathFinderBenchmark.csproj"
         Write-Host "[PASS] Foundation 3.0 production graph, deterministic regressions and benchmark."
         Write-Host "[PASS] Foundation 16.0 typed Master.Library and shared packet ingress."
+        Write-Host "[PASS] Foundation 17.0 modern loopback socket transport and bounded lifecycle."
     }
 
     Write-Host "[PASS] NosGM .NET 11 pilot: $Phase"

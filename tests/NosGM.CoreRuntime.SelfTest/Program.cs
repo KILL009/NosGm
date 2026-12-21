@@ -131,6 +131,7 @@ foreach (byte invalid in new byte[] { 3, 255 })
 Console.WriteLine("[PASS] Monster defense accepted types unchanged; invalid attack type fails closed.");
 Console.WriteLine("[PASS] Foundation 3.0 production-assembly self-test.");
 Foundation16Scenarios.Run();
+await Foundation17Scenarios.RunAsync();
 
 static void Check(bool condition, string description)
 {

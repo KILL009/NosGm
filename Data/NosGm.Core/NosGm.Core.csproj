@@ -11,6 +11,7 @@
   <ItemGroup Condition="'$(TargetFramework)' == 'net481'">
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Configuration" />
+    <Compile Remove="Networking\Modern\**\*.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -18,9 +19,9 @@
   </ItemGroup>
 
   <!-- The .NET 11 assembly is an explicit safe subset, not a drop-in World/Logger
-       runtime. SCS/remoting, object serialization and network dispatch remain legacy
-       until typed transport dispatch is migrated. The shared handshake buffer and
-       packet-rate guards are available to both targets without SCS. -->
+       runtime. SCS/remoting, object serialization and production session dispatch remain legacy.
+       The shared handshake buffer and packet-rate guards are available to both targets;
+       the opt-in TCP listener itself is .NET 11-only. -->
   <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0'">
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
@@ -31,6 +32,7 @@
     <Compile Include="Cryptography\CryptographyBase.cs;Cryptography\LoginCryptography.cs;Cryptography\WorldCryptography.cs" />
     <Compile Include="Security\PasswordHashService.cs" />
     <Compile Include="Networking\InitialWorldFrameBuffer.cs;Diagnostics\PacketSecurityMonitor.cs" />
+    <Compile Include="Networking\Modern\ModernTcpConnection.cs;Networking\Modern\ModernTcpServer.cs" />
     <Compile Include="Logger.cs;Language.cs;Singleton.cs;SessionFactory.cs;DelegateBuilder.cs" />
     <Compile Include="Extensions\AssemblyExtension.cs;Extensions\StringExtension.cs" />
   </ItemGroup>
