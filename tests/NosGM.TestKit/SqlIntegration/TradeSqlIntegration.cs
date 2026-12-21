@@ -474,6 +474,8 @@ internal static partial class TradeSqlIntegration
         FinalState();
         RunFoundation15ServiceScenarios();
         FinalState();
+        RunFoundation22IdentityScenarios();
+        FinalState();
 #endif
     }
 
@@ -521,6 +523,9 @@ internal static partial class TradeSqlIntegration
         VerifyFoundation15ServiceScenarios();
         FinalState();
         Pass("Foundation 15 service composition recovery after LocalDB stop/start with trade and bazaar conservation intact");
+        VerifyFoundation22IdentityScenarios();
+        FinalState();
+        Pass("Foundation 22 identity eligibility and ownership after LocalDB stop/start");
 #endif
     }
 }

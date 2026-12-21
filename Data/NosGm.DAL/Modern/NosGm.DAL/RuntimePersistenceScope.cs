@@ -19,6 +19,7 @@ namespace NosGm.DAL
         private readonly StaffDaoScope _staff;
         private int _disposed;
 
+        public WorldEntryIdentityReader WorldEntryIdentity { get; }
         public AccountDAO Accounts { get; }
         public CharacterDAO Characters { get; }
         public ItemInstanceDAO Inventory { get; }
@@ -42,6 +43,7 @@ namespace NosGm.DAL
         public RuntimePersistenceScope(Func<NosGmContext> createContext)
         {
             _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+            WorldEntryIdentity = new WorldEntryIdentityReader(CreateContext);
             Accounts = new AccountDAO(CreateContext);
             Characters = new CharacterDAO(CreateContext);
             Inventory = new ItemInstanceDAO(CreateContext);
