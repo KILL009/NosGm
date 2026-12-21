@@ -172,6 +172,7 @@ $net11OnlyProjects = @(
     "Data\NosGm.DAL\Modern\NosGm.DAL.EF\NosGm.DAL.EF.csproj",
     "Data\NosGm.DAL\Modern\NosGm.Mapper\NosGm.Mapper.csproj",
     "Data\NosGm.DAL\Modern\NosGm.DAL.DAO\NosGm.DAL.DAO.csproj",
+    "Data\NosGm.DAL\Modern\NosGm.DAL\NosGm.DAL.csproj",
     "tests\NosGM.Persistence.Sql.SelfTest\NosGM.Persistence.Sql.SelfTest.csproj"
 )
 foreach ($project in $net11OnlyProjects) {
@@ -213,8 +214,8 @@ foreach ($project in $deferredModern) {
     Write-Host "[DEFERRED] $project" -ForegroundColor Yellow
 }
 
-if ($allProjects.Count -ne 62) {
-    throw "Project inventory changed: expected 62 projects but found $($allProjects.Count). Review the migration matrix."
+if ($allProjects.Count -ne 63) {
+    throw "Project inventory changed: expected 63 projects but found $($allProjects.Count). Review the migration matrix."
 }
 if ($net11OnlyCount -ne $net11OnlyProjects.Count) {
     throw "Explicit .NET 11-only inventory changed: expected $($net11OnlyProjects.Count) but found $net11OnlyCount."
