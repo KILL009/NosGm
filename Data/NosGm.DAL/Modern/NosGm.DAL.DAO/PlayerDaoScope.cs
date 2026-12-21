@@ -50,6 +50,12 @@ namespace NosGm.DAL.DAO
         public FamilySkillMissionDAO FamilyMissions { get; }
         public AccountDailyActionDAO DailyActions { get; }
 
+        public BazaarListingDAO BazaarListings { get; }
+        public BazaarPurchaseDAO BazaarPurchases { get; }
+        public BazaarPriceChangeDAO BazaarPriceChanges { get; }
+        public BazaarRecollectDAO BazaarRecollections { get; }
+        public BazaarAuditDAO BazaarAudit { get; }
+
         public PlayerDaoScope(Func<NosGmContext> createContext)
         {
             _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
@@ -88,6 +94,11 @@ namespace NosGm.DAL.DAO
             BattlePassPrizes = new BattlePassPrizeDAO(CreateContext);
             FamilyMissions = new FamilySkillMissionDAO(CreateContext);
             DailyActions = new AccountDailyActionDAO(CreateContext);
+            BazaarListings = new BazaarListingDAO(CreateContext);
+            BazaarPurchases = new BazaarPurchaseDAO(CreateContext);
+            BazaarPriceChanges = new BazaarPriceChangeDAO(CreateContext);
+            BazaarRecollections = new BazaarRecollectDAO(CreateContext);
+            BazaarAudit = new BazaarAuditDAO(CreateContext);
         }
 
         private NosGmContext CreateContext()

@@ -40,6 +40,11 @@
     <Compile Include="..\..\NosGm.DAL.DAO\RecipeListDAO.cs" Link="RecipeListDAO.cs" />
     <Compile Include="PlayerDaoScope.cs" />
     <Compile Include="ActivityDaoBatch.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BazaarListingDAO.cs" Link="BazaarListingDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BazaarPurchaseDAO.cs" Link="BazaarPurchaseDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BazaarPriceChangeDAO.cs" Link="BazaarPriceChangeDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BazaarRecollectDAO.cs" Link="BazaarRecollectDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BazaarAuditDAO.cs" Link="BazaarAuditDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\BattlePassAccountLogDAO.cs" Link="BattlePassAccountLogDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\BattlePassQuestProgressDAO.cs" Link="BattlePassQuestProgressDAO.cs" />
     <Compile Include="..\..\NosGm.DAL.DAO\BattlePassQuestDAO.cs" Link="BattlePassQuestDAO.cs" />

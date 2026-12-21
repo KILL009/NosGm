@@ -465,6 +465,8 @@ internal static partial class TradeSqlIntegration
         FinalState();
         RunFoundation12ProgressScenarios();
         FinalState();
+        RunFoundation13BazaarScenarios();
+        FinalState();
 #endif
     }
 
@@ -502,6 +504,9 @@ internal static partial class TradeSqlIntegration
         VerifyFoundation12ProgressScenarios();
         FinalState();
         Pass("Foundation 12 progress recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation13BazaarScenarios();
+        FinalState();
+        Pass("Foundation 13 bazaar recovery after LocalDB stop/start with primary trade conservation intact");
 #endif
     }
 }

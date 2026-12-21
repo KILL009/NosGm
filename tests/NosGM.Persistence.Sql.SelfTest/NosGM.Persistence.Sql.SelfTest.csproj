@@ -16,6 +16,11 @@
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation10SocialEquipmentScenarios.cs" Link="Foundation10SocialEquipmentScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation11ActivityScenarios.cs" Link="Foundation11ActivityScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation12ProgressScenarios.cs" Link="Foundation12ProgressScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation13BazaarScenarios.cs" Link="Foundation13BazaarScenarios.cs" />
+    <None Include="..\..\Database\Migrations\20260720_BazaarListingOperation.sql" Link="BazaarListingOperation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_BazaarPurchaseOperation.sql" Link="BazaarPurchaseOperation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_BazaarPriceChangeOperation.sql" Link="BazaarPriceChangeOperation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_BazaarRecollectOperation.sql" Link="BazaarRecollectOperation.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Database\Migrations\20260724_AccountDailyAction.sql" Link="AccountDailyAction.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Database\Migrations\20260720_MailDeliveryOperation.sql" Link="MailDeliveryOperation.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Database\Migrations\20260720_TradeOperation.sql" Link="TradeOperation.sql" CopyToOutputDirectory="PreserveNewest" />
