@@ -172,6 +172,7 @@ try {
         foreach ($name in @("NosGm.DAL.Interface", "NosGm.DAL.EF", "NosGm.Mapper", "NosGm.DAL.DAO", "NosGm.DAL")) {
             Assert-Target "Data/NosGm.DAL/Modern/$name/$name.csproj" $true $false "net11.0" ""
         }
+        Assert-Target "Data/NosGm.Program/NosGm.World.Runtime/NosGm.World.Runtime.csproj" $true $false "net11.0" ""
         Assert-Target $sqlTest $true $false "net11.0" ""
         Invoke-DotNet (@("build", $sqlTest, "-c", "Release", "-f", "net11.0", "--disable-build-servers", "--nologo") + $strict)
         $assets = Get-Content -LiteralPath "tests/NosGM.Persistence.Sql.SelfTest/obj/net11-pilot/project.assets.json" -Raw | ConvertFrom-Json -AsHashtable
@@ -179,7 +180,7 @@ try {
             @($assets.libraries.Keys | Where-Object { $_ -match '^(NosGm\.LogServer|Microsoft\.EntityFrameworkCore(?:\.[^/]+)?|Z\.EntityFramework\.Extensions|System\.Runtime\.Serialization\.Formatters|System\.Runtime\.Remoting)/' }).Count -gt 0) {
             throw "Modern persistence graph contains a legacy or unsupported dependency."
         }
-        foreach ($entry in @("NosGm.DAL.Interface", "NosGm.DAL.EF", "NosGm.Mapper", "NosGm.DAL.DAO", "NosGm.DAL", "NosGm.Data", "NosGm.Core")) {
+        foreach ($entry in @("NosGm.DAL.Interface", "NosGm.DAL.EF", "NosGm.Mapper", "NosGm.DAL.DAO", "NosGm.DAL", "NosGm.Data", "NosGm.Core", "NosGm.World.Runtime", "NosGm.Master.Library", "NosGm.Authentication.Client", "NosGm.Cluster.Contracts")) {
             $matches = @($assets.targets["net11.0"].Keys | Where-Object { $_ -like "$entry/*" })
             if ($matches.Count -ne 1 -or $assets.libraries[$matches[0]].type -ne "project") {
                 throw "Expected real project in modern persistence graph: $entry"

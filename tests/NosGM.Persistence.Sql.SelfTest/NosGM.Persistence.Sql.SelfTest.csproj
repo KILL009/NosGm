@@ -20,6 +20,7 @@
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation14StaffScenarios.cs" Link="Foundation14StaffScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation15ServiceScenarios.cs" Link="Foundation15ServiceScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation22IdentityScenarios.cs" Link="Foundation22IdentityScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation23SessionScenarios.cs" Link="Foundation23SessionScenarios.cs" />
     <None Include="..\..\Database\Migrations\20260720_GmCase.sql" Link="GmCase.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Database\Migrations\20260720_GmSanctionAction.sql" Link="GmSanctionAction.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Database\Migrations\20260720_ItemTrace.sql" Link="ItemTrace.sql" CopyToOutputDirectory="PreserveNewest" />
@@ -35,5 +36,6 @@
     <None Include="..\..\Database\Migrations\20260720_TradeOperation.sql" Link="TradeOperation.sql" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\..\Data\NosGm.DAL\Modern\NosGm.DAL.DAO\NosGm.DAL.DAO.csproj" />
     <ProjectReference Include="..\..\Data\NosGm.DAL\Modern\NosGm.DAL\NosGm.DAL.csproj" />
+    <ProjectReference Include="..\..\Data\NosGm.Program\NosGm.World.Runtime\NosGm.World.Runtime.csproj" />
   </ItemGroup>
 </Project>

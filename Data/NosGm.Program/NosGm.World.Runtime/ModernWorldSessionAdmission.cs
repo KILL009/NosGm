@@ -1,0 +1,252 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using NosGm.Communication.Client;
+using NosGm.Core.Networking.Modern;
+using NosGm.DAL;
+using NosGm.Master.Library.Client;
+using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
+
+namespace NosGm.World.Runtime
+{
+    public readonly record struct WorldSessionAdmissionResult(
+        CommunicationTransportResultCode Status, long AccountId = 0, long CharacterId = 0);
+
+    // Only the production TCP/gRPC adapter is publicly constructible through
+    // this assembly. The internal port exists for deterministic lifecycle tests.
+    internal interface IWorldSessionLeasePort
+    {
+        bool IsReady { get; }
+        void Disconnect();
+        Task<Result> AdmitAsync(long accountId, Guid lease, CancellationToken token);
+        Task<Result> PulseAsync(long accountId, Guid lease, CancellationToken token);
+        Task<Result> BindAsync(long accountId, Guid lease, long characterId, CancellationToken token);
+        Task<Result> ReleaseAsync(long accountId, Guid lease);
+    }
+
+    /// <summary>
+    /// One coordinator per modern TCP connection. The trusted World host must
+    /// complete multipart entry, canonical name resolution, independent account
+    /// mode, IP and configuration policy before calling AdmitAsync. This object
+    /// does not expose a listener, gameplay dispatcher, character load, callback
+    /// routes, automatic heartbeat scheduler, or SCS fallback.
+    /// The supplied persistence scope and permit bridge belong to the host; drain
+    /// coordinators with CloseAsync before disposing either dependency.
+    /// </summary>
+    public sealed class ModernWorldSessionAdmission
+    {
+        private readonly WorldEntryIdentityReader _identity;
+        private readonly IWorldSessionLeasePort _port;
+        private readonly SemaphoreSlim _gate = new(1, 1);
+        private long _accountId;
+        private long _characterId;
+        private Guid _lease;
+        private bool _admitted;
+        private int _closing;
+        private bool _releaseAttempted;
+        private Result _releaseResult = Result.NotFound;
+
+        public ModernWorldSessionAdmission(ModernTcpConnection connection, Guid worldId,
+            RuntimePersistenceScope persistence, ModernWorldPermitAdmission authority)
+            : this((persistence ?? throw new ArgumentNullException(nameof(persistence))).WorldEntryIdentity,
+                new TcpLeasePort(connection, worldId, authority))
+        {
+        }
+
+        internal ModernWorldSessionAdmission(WorldEntryIdentityReader identity, IWorldSessionLeasePort port)
+        {
+            _identity = identity ?? throw new ArgumentNullException(nameof(identity));
+            _port = port ?? throw new ArgumentNullException(nameof(port));
+        }
+
+        private bool Alive => Volatile.Read(ref _closing) == 0 && _port.IsReady;
+
+        public async Task<WorldSessionAdmissionResult> AdmitAsync(string canonicalAccountName, CancellationToken token)
+        {
+            await _gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (!Alive || token.IsCancellationRequested)
+                    return await FailAsync(Result.Unavailable).ConfigureAwait(false);
+                if (_lease != Guid.Empty) return new(Result.Conflict);
+
+                var identity = _identity.ResolveAccountByName(canonicalAccountName);
+                var status = Map(identity.Status);
+                if (status != Result.Success || identity.AccountId <= 0)
+                    return await FailAsync(status == Result.Success ? Result.InvalidRequest : status).ConfigureAwait(false);
+                if (!Alive || token.IsCancellationRequested)
+                    return await FailAsync(Result.Unavailable).ConfigureAwait(false);
+
+                // Retain the exact attempted tuple BEFORE an RPC can take effect.
+                _accountId = identity.AccountId;
+                _lease = Guid.NewGuid();
+                var admitted = await _port.AdmitAsync(_accountId, _lease, token).ConfigureAwait(false);
+                if (admitted != Result.Success)
+                    return await FailAsync(admitted).ConfigureAwait(false);
+                if (!Alive || token.IsCancellationRequested)
+                    return await FailAsync(Result.Unavailable).ConfigureAwait(false);
+
+                var rechecked = _identity.RecheckAccount(_accountId);
+                if (rechecked.Status != WorldEntryIdentityStatus.Success || rechecked.AccountId != _accountId)
+                    return await FailAsync(rechecked.Status == WorldEntryIdentityStatus.Success ?
+                        Result.Unauthorized : Map(rechecked.Status)).ConfigureAwait(false);
+                if (!Alive || token.IsCancellationRequested)
+                    return await FailAsync(Result.Unavailable).ConfigureAwait(false);
+                _admitted = true;
+                return new(Result.Success, _accountId);
+            }
+            catch (Exception)
+            {
+                // Fixed result; never log connection strings, entry contents or RPC exceptions.
+                return await FailAsync(Result.Unavailable).ConfigureAwait(false);
+            }
+            finally { _gate.Release(); }
+        }
+
+        public async Task<WorldSessionAdmissionResult> SelectCharacterAsync(byte slot, CancellationToken token)
+        {
+            await _gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (!Alive || token.IsCancellationRequested)
+                    return await FailAsync(Result.Unavailable).ConfigureAwait(false);
+                if (!_admitted || _characterId != 0) return new(Result.Conflict);
+
+                var identity = _identity.ResolveCharacterBySlot(_accountId, slot);
+                if (identity.Status != WorldEntryIdentityStatus.Success ||
+                    identity.AccountId != _accountId || identity.CharacterId <= 0)
+                    return await FailAsync(identity.Status == WorldEntryIdentityStatus.Success ?
+                        Result.Unauthorized : Map(identity.Status)).ConfigureAwait(false);
+                if (!Alive || token.IsCancellationRequested)
+                    return await FailAsync(Result.Unavailable).ConfigureAwait(false);
+
+                var bound = await _port.BindAsync(_accountId, _lease, identity.CharacterId, token).ConfigureAwait(false);
+                if (bound != Result.Success)
+                    return await FailAsync(bound).ConfigureAwait(false);
+                if (!Alive || token.IsCancellationRequested)
+                    return await FailAsync(Result.Unavailable).ConfigureAwait(false);
+
+                // Recheck the same owned slot after the asynchronous authority
+                // boundary; a changed or disabled character cannot proceed.
+                var rechecked = _identity.ResolveCharacterBySlot(_accountId, slot);
+                if (rechecked.Status != WorldEntryIdentityStatus.Success || rechecked.AccountId != _accountId ||
+                    rechecked.CharacterId != identity.CharacterId)
+                    return await FailAsync(rechecked.Status == WorldEntryIdentityStatus.Success ?
+                        Result.Unauthorized : Map(rechecked.Status)).ConfigureAwait(false);
+                if (!Alive || token.IsCancellationRequested)
+                    return await FailAsync(Result.Unavailable).ConfigureAwait(false);
+                _characterId = identity.CharacterId;
+                return new(Result.Success, _accountId, _characterId);
+            }
+            catch (Exception)
+            {
+                return await FailAsync(Result.Unavailable).ConfigureAwait(false);
+            }
+            finally { _gate.Release(); }
+        }
+
+        /// <summary>Host schedules calls using the established lease policy.
+        /// A failure closes and releases the exact lease, not a fresh login.</summary>
+        public async Task<Result> PulseAsync(CancellationToken token)
+        {
+            await _gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (!Alive || token.IsCancellationRequested)
+                    return (await FailAsync(Result.Unavailable).ConfigureAwait(false)).Status;
+                if (!_admitted) return Result.Conflict;
+                var result = await _port.PulseAsync(_accountId, _lease, token).ConfigureAwait(false);
+                if (result != Result.Success)
+                    return (await FailAsync(result).ConfigureAwait(false)).Status;
+                if (!Alive || token.IsCancellationRequested)
+                    return (await FailAsync(Result.Unavailable).ConfigureAwait(false)).Status;
+                return Result.Success;
+            }
+            catch (Exception)
+            {
+                return (await FailAsync(Result.Unavailable).ConfigureAwait(false)).Status;
+            }
+            finally { _gate.Release(); }
+        }
+
+        /// <summary>Signal closure before waiting for an in-flight mutation.
+        /// No caller cancellation can skip cleanup. An ambiguous/failed release
+        /// is returned explicitly; existing authority expiry is the backstop.
+        /// This first pilot always deletes the login registration on exact release;
+        /// reselection must establish a fresh login/permit.</summary>
+        public async Task<Result> CloseAsync()
+        {
+            Stop();
+            await _gate.WaitAsync().ConfigureAwait(false);
+            try { return await ReleaseOnceAsync().ConfigureAwait(false); }
+            finally { _gate.Release(); }
+        }
+
+        private void Stop()
+        {
+            if (Interlocked.Exchange(ref _closing, 1) == 0) _port.Disconnect();
+        }
+
+        private async Task<WorldSessionAdmissionResult> FailAsync(Result status)
+        {
+            Stop();
+            await ReleaseOnceAsync().ConfigureAwait(false);
+            return new(status == Result.Success || status == Result.Unspecified ? Result.Unavailable : status);
+        }
+
+        // Called with the per-session gate. No legacy disconnect or new lease
+        // retry; even an ambiguous admission gets one exact-release attempt.
+        private async Task<Result> ReleaseOnceAsync()
+        {
+            _admitted = false;
+            _characterId = 0;
+            if (_lease == Guid.Empty || _releaseAttempted) return _releaseResult;
+            _releaseAttempted = true;
+            try
+            {
+                _releaseResult = await _port.ReleaseAsync(_accountId, _lease).ConfigureAwait(false);
+                if (_releaseResult == Result.Unspecified) _releaseResult = Result.Unavailable;
+            }
+            catch (Exception) { _releaseResult = Result.Unavailable; }
+            return _releaseResult;
+        }
+
+        private static Result Map(WorldEntryIdentityStatus status) => status switch
+        {
+            WorldEntryIdentityStatus.Success => Result.Success,
+            WorldEntryIdentityStatus.NotFound => Result.NotFound,
+            WorldEntryIdentityStatus.Ineligible => Result.Unauthorized,
+            WorldEntryIdentityStatus.Ambiguous => Result.Conflict,
+            WorldEntryIdentityStatus.InvalidRequest => Result.InvalidRequest,
+            _ => Result.Unavailable
+        };
+
+        private sealed class TcpLeasePort : IWorldSessionLeasePort
+        {
+            private readonly ModernTcpConnection _connection;
+            private readonly Guid _worldId;
+            private readonly ModernWorldPermitAdmission _authority;
+
+            public TcpLeasePort(ModernTcpConnection connection, Guid worldId, ModernWorldPermitAdmission authority)
+            {
+                _connection = connection ?? throw new ArgumentNullException(nameof(connection));
+                _authority = authority ?? throw new ArgumentNullException(nameof(authority));
+                if (worldId == Guid.Empty) throw new ArgumentException("World identity is required.", nameof(worldId));
+                _worldId = worldId;
+            }
+
+            public bool IsReady => _connection.IsConnected && _connection.NegotiatedWorldSessionId > 0;
+            public void Disconnect() => _connection.Disconnect();
+            public Task<Result> AdmitAsync(long accountId, Guid lease, CancellationToken token) =>
+                _authority.AdmitAsync(_connection, _worldId, accountId, lease, token);
+            public Task<Result> PulseAsync(long accountId, Guid lease, CancellationToken token) =>
+                _authority.PulseAsync(_connection, _worldId, accountId, lease, token);
+            public Task<Result> BindAsync(long accountId, Guid lease, long characterId, CancellationToken token) =>
+                _authority.BindCharacterAsync(_connection, _worldId, accountId, lease, characterId, token);
+            // The gRPC client applies its existing configured deadline; do not
+            // pass the closed socket's canceled admission/heartbeat token.
+            public Task<Result> ReleaseAsync(long accountId, Guid lease) =>
+                _authority.ReleaseAsync(_connection, _worldId, accountId, lease, false, CancellationToken.None);
+        }
+    }
+}
