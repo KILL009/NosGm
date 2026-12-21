@@ -14,6 +14,7 @@
     <ProjectReference Include="../../Data/NosGm.PathFinder/NosGm.PathFinder.csproj" />
     <ProjectReference Include="../../Data/NosGm.AI/NosGm.AI.csproj" />
     <ProjectReference Include="../../Data/NosGm.Algorithm/NosGm.Algorithm.csproj" />
+    <ProjectReference Include="../../Data/NosGm.Master.Library/Modern/NosGm.Master.Library.csproj" />
     <Compile Include="../NosGM.TestKit/MovementScenarios.cs" Link="Regression/MovementScenarios.cs" />
     <Compile Include="../../Data/NosGm.PathFinder.Benchmark/PathValidation.cs" Link="Regression/PathValidation.cs" />
   </ItemGroup>

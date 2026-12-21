@@ -19,7 +19,8 @@
 
   <!-- The .NET 11 assembly is an explicit safe subset, not a drop-in World/Logger
        runtime. SCS/remoting, object serialization and network dispatch remain legacy
-       until the typed transport and its security guards are migrated together. -->
+       until typed transport dispatch is migrated. The shared handshake buffer and
+       packet-rate guards are available to both targets without SCS. -->
   <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0'">
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
@@ -29,6 +30,7 @@
     <Compile Include="Interfaces\Packets\**\*.cs" />
     <Compile Include="Cryptography\CryptographyBase.cs;Cryptography\LoginCryptography.cs;Cryptography\WorldCryptography.cs" />
     <Compile Include="Security\PasswordHashService.cs" />
+    <Compile Include="Networking\InitialWorldFrameBuffer.cs;Diagnostics\PacketSecurityMonitor.cs" />
     <Compile Include="Logger.cs;Language.cs;Singleton.cs;SessionFactory.cs;DelegateBuilder.cs" />
     <Compile Include="Extensions\AssemblyExtension.cs;Extensions\StringExtension.cs" />
   </ItemGroup>

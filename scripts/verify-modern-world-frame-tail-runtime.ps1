@@ -120,9 +120,13 @@ foreach ($sourcePath in @($NetworkClientSourcePath, $ServerClientSourcePath)) {
 }
 
 $networkSource = Get-Content -LiteralPath $NetworkClientSourcePath -Raw
+$bufferPath = Join-Path (Split-Path -Parent $NetworkClientSourcePath) "InitialWorldFrameBuffer.cs"
+$bufferSource = Get-Content -LiteralPath $bufferPath -Raw
 $serverSource = Get-Content -LiteralPath $ServerClientSourcePath -Raw
 if ($networkSource.IndexOf("MaximumInitialCustomParameterBytes", [StringComparison]::Ordinal) -lt 0 -or
-    $networkSource.IndexOf("_pendingInitialCustomParameterBytes", [StringComparison]::Ordinal) -lt 0) {
+    $networkSource.IndexOf("_initialWorldFrame.Append(rawMessage.MessageData)", [StringComparison]::Ordinal) -lt 0 -or
+    $bufferSource.IndexOf("_pendingInitialCustomParameterBytes", [StringComparison]::Ordinal) -lt 0 -or
+    $bufferSource.IndexOf("MaximumInitialCustomParameterBytes - pendingLength", [StringComparison]::Ordinal) -lt 0) {
     throw "The fragmented initial World frame is not bounded and buffered."
 }
 if ($serverSource.IndexOf(

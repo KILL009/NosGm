@@ -213,7 +213,7 @@ try {
 
     if ($Phase -in @("All", "CoreRuntime")) {
         # A legacy project may never be resolved through framework fallback.
-        $strictModern = @($serial | Where-Object { $_ -notlike "-warnAsError:*" }) + @("-warnAsError:MSB3539;NU1701;NU1702;NU1605;MSB3277;NU1900;NU1901;NU1902;NU1903;NU1904;NU1905")
+        $strictModern = @($serial | Where-Object { $_ -notlike "-warnAsError:*" }) + @("-p:NuGetAuditMode=all", "-warnAsError:MSB3539;NU1701;NU1702;NU1605;MSB3277;NU1900;NU1901;NU1902;NU1903;NU1904;NU1905")
         $runtimeProjects = @(
             "Data/NosGm.Core/NosGm.Core.csproj",
             "Data/NosGm.Packets/NosGm.Packets.csproj",
@@ -228,16 +228,17 @@ try {
             Invoke-DotNet (@("build", $project, "-c", "Release", "-f", "net11.0", "--disable-build-servers", "--nologo") + $strictModern)
         }
 
+        Assert-Target "Data/NosGm.Master.Library/Modern/NosGm.Master.Library.csproj" $true $false "net11.0" ""
         $coreTests = "tests/NosGM.CoreRuntime.SelfTest/NosGM.CoreRuntime.SelfTest.csproj"
         Assert-Target $coreTests $true $false "net11.0" ""
         Invoke-DotNet (@("build", $coreTests, "-c", "Release", "-f", "net11.0", "--disable-build-servers", "--nologo") + $strictModern)
         $assetsPath = "tests/NosGM.CoreRuntime.SelfTest/obj/net11-pilot/project.assets.json"
         $assets = Get-Content -LiteralPath $assetsPath -Raw | ConvertFrom-Json -AsHashtable
         if (-not $assets.targets.ContainsKey("net11.0") -or
-            @($assets.libraries.Keys | Where-Object { $_ -match '^(NosGm\.LogServer|System\.Runtime\.Serialization\.Formatters|System\.Runtime\.Remoting)/' }).Count -gt 0) {
+            @($assets.libraries.Keys | Where-Object { $_ -match '^(NosGm\.LogServer|NosGm\.SCS|System\.Runtime\.Serialization\.Formatters|System\.Runtime\.Remoting)/' }).Count -gt 0) {
             throw "Foundation core graph contains legacy or unsafe compatibility dependencies."
         }
-        foreach ($entry in @("NosGm.Core", "NosGm.Packets", "NosGm.PathFinder", "NosGm.AI", "NosGm.Algorithm")) {
+        foreach ($entry in @("NosGm.Core", "NosGm.Packets", "NosGm.PathFinder", "NosGm.AI", "NosGm.Algorithm", "NosGm.Master.Library", "NosGm.Authentication.Client", "NosGm.Cluster.Contracts")) {
             $matches = @($assets.targets["net11.0"].Keys | Where-Object { $_ -like "$entry/*" })
             if ($matches.Count -ne 1 -or $assets.libraries[$matches[0]].type -ne "project") {
                 throw "Expected actual production project in net11.0 restore graph: $entry"
@@ -246,6 +247,7 @@ try {
         Run-Pilot $coreTests
         Run-Pilot "Data/NosGm.PathFinder.Benchmark/PathFinderBenchmark.csproj"
         Write-Host "[PASS] Foundation 3.0 production graph, deterministic regressions and benchmark."
+        Write-Host "[PASS] Foundation 16.0 typed Master.Library and shared packet ingress."
     }
 
     Write-Host "[PASS] NosGM .NET 11 pilot: $Phase"

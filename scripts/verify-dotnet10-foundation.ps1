@@ -167,6 +167,7 @@ foreach ($project in $net11LegacyPilot) {
 }
 # .NET 11-only profiles are explicitly inventoried, never built by the .NET 10 job.
 $net11OnlyProjects = @(
+    "Data\NosGm.Master.Library\Modern\NosGm.Master.Library.csproj",
     "tests\NosGM.CoreRuntime.SelfTest\NosGM.CoreRuntime.SelfTest.csproj",
     "Data\NosGm.DAL\Modern\NosGm.DAL.Interface\NosGm.DAL.Interface.csproj",
     "Data\NosGm.DAL\Modern\NosGm.DAL.EF\NosGm.DAL.EF.csproj",
@@ -214,8 +215,8 @@ foreach ($project in $deferredModern) {
     Write-Host "[DEFERRED] $project" -ForegroundColor Yellow
 }
 
-if ($allProjects.Count -ne 63) {
-    throw "Project inventory changed: expected 63 projects but found $($allProjects.Count). Review the migration matrix."
+if ($allProjects.Count -ne 64) {
+    throw "Project inventory changed: expected 64 projects but found $($allProjects.Count). Review the migration matrix."
 }
 if ($net11OnlyCount -ne $net11OnlyProjects.Count) {
     throw "Explicit .NET 11-only inventory changed: expected $($net11OnlyProjects.Count) but found $net11OnlyCount."

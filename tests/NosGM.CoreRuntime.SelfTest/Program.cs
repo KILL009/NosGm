@@ -18,7 +18,10 @@ foreach (Assembly assembly in new[]
 {
     typeof(PacketFactory).Assembly, typeof(WalkPacket).Assembly,
     typeof(AStarPathFinder).Assembly, typeof(BehaviorTree).Assembly,
-    typeof(MonsterAlgs).Assembly, typeof(AuthorityType).Assembly
+    typeof(MonsterAlgs).Assembly, typeof(AuthorityType).Assembly,
+    typeof(NosGm.Master.Library.Client.ConfigurationServiceClient).Assembly,
+    typeof(NosGm.Authentication.Client.AuthenticationGrpcClientOptions).Assembly,
+    typeof(NosGm.Cluster.Wire.V1.ClusterNodeRole).Assembly
 })
 {
     Check(assembly.GetCustomAttribute<TargetFrameworkAttribute>()?.FrameworkName ==
@@ -127,6 +130,7 @@ foreach (byte invalid in new byte[] { 3, 255 })
 }
 Console.WriteLine("[PASS] Monster defense accepted types unchanged; invalid attack type fails closed.");
 Console.WriteLine("[PASS] Foundation 3.0 production-assembly self-test.");
+Foundation16Scenarios.Run();
 
 static void Check(bool condition, string description)
 {
