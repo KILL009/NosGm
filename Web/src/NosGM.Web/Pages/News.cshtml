@@ -3,7 +3,16 @@
 @{
     ViewData["Title"] = Model.T("news.title");
 }
-<section class="page-hero"><div class="shell"><p class="eyebrow">NosGM Dispatch</p><h1>@Model.T("news.title")</h1><p>@Model.T("news.body")</p></div></section>
+<section class="page-hero">
+    <div class="shell">
+        <p class="eyebrow">NosGM Dispatch</p>
+        <h1>@Model.T("news.title")</h1>
+        <p>@Model.T("news.body")</p>
+        <a class="weekly-link" asp-page="/Index" asp-fragment="weekly" asp-route-lang="@Model.Language">
+            @Model.T("weekly.eyebrow") · @Model.T("weekly.title")
+        </a>
+    </div>
+</section>
 <section class="section shell">
 @if (Model.Items.Count == 0)
 {
