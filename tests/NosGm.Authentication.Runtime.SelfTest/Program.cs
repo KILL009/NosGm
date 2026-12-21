@@ -463,6 +463,42 @@ static async Task RunAtomicWorldAdmissionAcceptanceAsync(
             await wrongOwner.UnregisterWorldServerAsync(worldId, token),
             "Different World instance cannot unregister a World with active modern lease");
 
+        AssertEqual(conflict, await world.PulseAccountAsync(account, session, token),
+            "Legacy heartbeat cannot renew modern admission");
+        await AssertPermissionDeniedAsync(async () =>
+        {
+            await communication.PulseWorldAdmissionAsync(worldId, account, session, winner, token);
+        }, "Login certificate cannot pulse World admission");
+        await AssertPermissionDeniedAsync(async () =>
+        {
+            await communication.BindWorldAdmissionCharacterAsync(worldId, account, session, winner, 9100472, token);
+        }, "Login certificate cannot bind World character");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.InvalidRequest,
+            await world.PulseWorldAdmissionAsync(worldId, account, session, Guid.Empty, token),
+            "Authority rejects empty heartbeat lease");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.InvalidRequest,
+            await world.BindWorldAdmissionCharacterAsync(worldId, account, session, winner, 0, token),
+            "Authority rejects invalid character");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Unauthorized,
+            await other.PulseAsync(worldId, account, session, winner, token),
+            "Different World instance cannot renew lease");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Unauthorized,
+            await other.BindCharacterAsync(worldId, account, session, winner, 9100472, token),
+            "Different World instance cannot bind character");
+        AssertEqual(conflict, await admission.PulseAsync(worldId, account, session, loser, token),
+            "Losing lease cannot renew winner");
+        AssertEqual(conflict, await admission.BindCharacterAsync(worldId, account, session, loser, 9100472, token),
+            "Losing lease cannot bind character");
+        AssertEqual(success, await admission.PulseAsync(worldId, account, session, winner, token), "Exact lease heartbeat");
+        var selections = await Task.WhenAll(
+            admission.BindCharacterAsync(worldId, account, session, winner, 9100472, token),
+            admission.BindCharacterAsync(worldId, account, session, winner, 9100473, token));
+        AssertEqual(1, selections.Count(result => result == success), "Exactly one concurrent character reservation");
+        AssertEqual(1, selections.Count(result => result == conflict), "Competing character reservation rejected");
+        long selected = selections[0] == success ? 9100472 : 9100473;
+        AssertEqual(success, await admission.BindCharacterAsync(worldId, account, session, winner, selected, token),
+            "Exact character bind is idempotent");
+
         await IssueAsync();
         AssertEqual(conflict, await admission.AdmitAsync(worldId, account, session, peer, nextLease, token),
             "A new permit cannot replace an active lease");
@@ -474,8 +510,20 @@ static async Task RunAtomicWorldAdmissionAcceptanceAsync(
             "Stale release cannot clear replacement lease");
         AssertEqual(true, (await world.IsAccountConnectedAsync(account, token)).Value,
             "Replacement lease survives stale teardown");
+        AssertEqual(conflict, await admission.PulseAsync(worldId, account, session, winner, token),
+            "Old heartbeat cannot renew replacement lease");
+        AssertEqual(conflict, await admission.BindCharacterAsync(worldId, account, session, winner, selected, token),
+            "Old character bind cannot affect replacement lease");
+        AssertEqual(success, await admission.BindCharacterAsync(worldId, account, session, nextLease, selected, token),
+            "Replacement lease can reserve character after exact release");
+        AssertEqual(success, await admission.PulseAsync(worldId, account, session, nextLease, token),
+            "Replacement lease has its own heartbeat");
         AssertEqual(success, await admission.ReleaseAsync(worldId, account, session, nextLease, false, token),
             "Exact final release deletes login registration");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.NotFound,
+            await admission.PulseAsync(worldId, account, session, nextLease, token),
+            "Deleted lease cannot be renewed");
+        Console.WriteLine("[PASS] Foundation 21.0 live lease-aware renewal and exclusive character reservation.");
         AssertEqual(false, (await communication.IsAccountSessionRegisteredAsync(account, session, token)).Value,
             "Released account registration is absent");
         Console.WriteLine("[PASS] Foundation 20.0 live atomic World permit and account binding, owner scope, concurrent claims and exact lease release.");

@@ -141,8 +141,7 @@ public sealed class ClusterCommunicationService
     public override Task<WireV1.CommunicationMutationResponse> ReleaseWorldAccount(
         WireV1.ReleaseWorldAccountRequest request, ServerCallContext context)
     {
-        // Account-only modern leases never bind character callback routes.
-        // Character routing and lease-aware heartbeats are a separate phase.
+        // Modern leases do not publish character callback routes yet.
         return RunMutationAsync(
             request?.Context,
             ClusterCommunicationContractValidator.Validate(request),
@@ -153,6 +152,29 @@ public sealed class ClusterCommunicationService
                 Guid.ParseExact(request.WorldId, "D"), request.AccountId, request.SessionId,
                 Guid.ParseExact(request.AdmissionId, "D"), ResolveAdmissionOwner(request.Context, context),
                 request.PreserveSessionRegistration));
+    }
+
+    public override Task<WireV1.CommunicationMutationResponse> PulseWorldAdmission(
+        WireV1.WorldAdmissionRequest request, ServerCallContext context)
+    {
+        return RunMutationAsync(
+            request?.Context, ClusterCommunicationContractValidator.Validate(request),
+            "PulseWorldAdmission", context, new[] { WireV1.ClusterNodeRole.World },
+            () => _state.PulseWorldAdmission(Guid.ParseExact(request.WorldId, "D"),
+                request.AccountId, request.SessionId, Guid.ParseExact(request.AdmissionId, "D"),
+                ResolveAdmissionOwner(request.Context, context)));
+    }
+
+    public override Task<WireV1.CommunicationMutationResponse> BindWorldAdmissionCharacter(
+        WireV1.WorldAdmissionCharacterRequest request, ServerCallContext context)
+    {
+        // Do not write legacy callback routes: they do not carry lease IDs.
+        return RunMutationAsync(
+            request?.Context, ClusterCommunicationContractValidator.Validate(request),
+            "BindWorldAdmissionCharacter", context, new[] { WireV1.ClusterNodeRole.World },
+            () => _state.BindWorldAdmissionCharacter(Guid.ParseExact(request.WorldId, "D"),
+                request.AccountId, request.SessionId, Guid.ParseExact(request.AdmissionId, "D"),
+                ResolveAdmissionOwner(request.Context, context), request.CharacterId));
     }
 
     private static string ResolveAdmissionOwner(WireV1.RequestContext request, ServerCallContext context)

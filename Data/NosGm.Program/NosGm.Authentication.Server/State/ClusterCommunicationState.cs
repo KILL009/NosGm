@@ -284,6 +284,49 @@ public sealed class ClusterCommunicationState
         }
     }
 
+    public CommunicationResultCode PulseWorldAdmission(Guid worldId, long accountId, int sessionId,
+        Guid admissionId, string admissionOwner) =>
+        UpdateWorldAdmission(worldId, accountId, sessionId, admissionId, admissionOwner, null);
+
+    // Character ownership must already have been resolved from trusted World
+    // persistence. This reserves the identity in authority state, not routing
+    // callbacks or authorizing gameplay. Reselection requires exact release and
+    // a fresh admission; an older delayed bind cannot replace the selection.
+    public CommunicationResultCode BindWorldAdmissionCharacter(Guid worldId, long accountId, int sessionId,
+        Guid admissionId, string admissionOwner, long characterId) =>
+        UpdateWorldAdmission(worldId, accountId, sessionId, admissionId, admissionOwner, characterId);
+
+    private CommunicationResultCode UpdateWorldAdmission(Guid worldId, long accountId, int sessionId,
+        Guid admissionId, string admissionOwner, long? characterId)
+    {
+        if (worldId == Guid.Empty || accountId <= 0 || sessionId <= 0 || admissionId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(admissionOwner) || (characterId.HasValue && characterId.Value <= 0))
+            return CommunicationResultCode.InvalidRequest;
+        lock (_syncRoot)
+        {
+            DateTimeOffset now = _timeProvider.GetUtcNow();
+            RemoveExpiredAccounts(now);
+            if (!_worlds.TryGetValue(worldId, out WorldRegistration world) ||
+                !TryGetExactAccount(accountId, sessionId, out AccountRegistration account))
+                return CommunicationResultCode.NotFound;
+            if (!string.Equals(world.AdmissionOwner, admissionOwner, StringComparison.Ordinal))
+                return CommunicationResultCode.Unauthorized;
+            if (account.ConnectedWorldId != worldId || account.AdmissionId != admissionId)
+                return CommunicationResultCode.Conflict;
+            if (characterId.HasValue)
+            {
+                long selected = characterId.Value;
+                if ((account.CharacterId != 0 && account.CharacterId != selected) ||
+                    _accounts.Values.Any(candidate =>
+                        candidate.AccountId != accountId && candidate.CharacterId == selected))
+                    return CommunicationResultCode.Conflict;
+                account.CharacterId = selected;
+            }
+            account.LastPulse = now;
+            return CommunicationResultCode.Success;
+        }
+    }
+
     public CommunicationResultCode DisconnectAccount(
         long accountId,
         int sessionId,

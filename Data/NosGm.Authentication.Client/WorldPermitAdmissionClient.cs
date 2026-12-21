@@ -12,8 +12,8 @@ namespace NosGm.Authentication.Client
     /// Explicit World-role authentication boundary for passwordless admission.
     /// VerifyAsync is the previous verification-only seam and must not precede
     /// AdmitAsync. AdmitAsync atomically consumes the permit and binds an
-    /// account-only lease at the authority. Character authorization, heartbeat,
-    /// handler policy and cleanup remain the host's responsibility. No fallback.
+    /// account-only lease at the authority. The host owns heartbeat scheduling,
+    /// trusted character authorization, handler policy and cleanup. No fallback.
     /// </summary>
     public sealed class WorldPermitAdmissionClient : IDisposable
     {
@@ -107,6 +107,33 @@ namespace NosGm.Authentication.Client
                 return Task.FromResult(CommunicationTransportResultCode.InvalidRequest);
             return _communication.ReleaseWorldAccountAsync(worldId, accountId, sessionId,
                 admissionId, preserveSessionRegistration, cancellationToken);
+        }
+
+        public Task<CommunicationTransportResultCode> PulseAsync(Guid worldId, long accountId,
+            int sessionId, Guid admissionId, CancellationToken cancellationToken)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+                throw new ObjectDisposedException(nameof(WorldPermitAdmissionClient));
+            cancellationToken.ThrowIfCancellationRequested();
+            if (worldId == Guid.Empty || accountId <= 0 || sessionId <= 0 || admissionId == Guid.Empty)
+                return Task.FromResult(CommunicationTransportResultCode.InvalidRequest);
+            return _communication.PulseWorldAdmissionAsync(worldId, accountId, sessionId,
+                admissionId, cancellationToken);
+        }
+
+        /// <summary>Pass only a character resolved and authorized against trusted
+        /// persistence for this account. This reserves the identity, not gameplay.</summary>
+        public Task<CommunicationTransportResultCode> BindCharacterAsync(Guid worldId, long accountId,
+            int sessionId, Guid admissionId, long authorizedCharacterId, CancellationToken cancellationToken)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+                throw new ObjectDisposedException(nameof(WorldPermitAdmissionClient));
+            cancellationToken.ThrowIfCancellationRequested();
+            if (worldId == Guid.Empty || accountId <= 0 || sessionId <= 0 || admissionId == Guid.Empty ||
+                authorizedCharacterId <= 0)
+                return Task.FromResult(CommunicationTransportResultCode.InvalidRequest);
+            return _communication.BindWorldAdmissionCharacterAsync(worldId, accountId, sessionId,
+                admissionId, authorizedCharacterId, cancellationToken);
         }
 
         private async Task<bool> IsRegisteredAndPermittedAsync(long accountId, int sessionId,

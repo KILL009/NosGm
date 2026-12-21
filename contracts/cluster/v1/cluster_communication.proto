@@ -25,6 +25,10 @@ service ClusterCommunication {
       returns (CommunicationMutationResponse);
   rpc ReleaseWorldAccount(ReleaseWorldAccountRequest)
       returns (CommunicationMutationResponse);
+  rpc PulseWorldAdmission(WorldAdmissionRequest)
+      returns (CommunicationMutationResponse);
+  rpc BindWorldAdmissionCharacter(WorldAdmissionCharacterRequest)
+      returns (CommunicationMutationResponse);
   rpc DisconnectAccount(DisconnectAccountRequest)
       returns (CommunicationMutationResponse);
   rpc PulseAccount(AccountSessionRequest)
@@ -102,6 +106,25 @@ message ReleaseWorldAccountRequest {
   int32 session_id = 4;
   string admission_id = 5;
   bool preserve_session_registration = 6;
+}
+
+// Exact modern lease. Character binding is an authority reservation only;
+// the trusted World must establish persistence ownership before invoking it.
+message WorldAdmissionRequest {
+  RequestContext context = 1;
+  string world_id = 2;
+  int64 account_id = 3;
+  int32 session_id = 4;
+  string admission_id = 5;
+}
+
+message WorldAdmissionCharacterRequest {
+  RequestContext context = 1;
+  string world_id = 2;
+  int64 account_id = 3;
+  int32 session_id = 4;
+  string admission_id = 5;
+  int64 character_id = 6;
 }
 
 message DisconnectAccountRequest {

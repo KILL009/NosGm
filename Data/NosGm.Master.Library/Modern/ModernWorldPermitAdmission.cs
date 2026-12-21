@@ -64,6 +64,30 @@ namespace NosGm.Master.Library.Client
                 admissionId, preserveSessionRegistration, cancellationToken);
         }
 
+        public Task<CommunicationTransportResultCode> PulseAsync(ModernTcpConnection connection, Guid worldId,
+            long resolvedAccountId, Guid admissionId, CancellationToken cancellationToken)
+        {
+            if (connection == null) throw new ArgumentNullException(nameof(connection));
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!connection.IsConnected)
+                return Task.FromResult(CommunicationTransportResultCode.InvalidRequest);
+            return _client.PulseAsync(worldId, resolvedAccountId, connection.NegotiatedWorldSessionId,
+                admissionId, cancellationToken);
+        }
+
+        /// <summary>Use only after trusted account/character persistence checks.
+        /// The host must still recheck socket liveness and enforce all entry gates.</summary>
+        public Task<CommunicationTransportResultCode> BindCharacterAsync(ModernTcpConnection connection, Guid worldId,
+            long resolvedAccountId, Guid admissionId, long authorizedCharacterId, CancellationToken cancellationToken)
+        {
+            if (connection == null) throw new ArgumentNullException(nameof(connection));
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!connection.IsConnected)
+                return Task.FromResult(CommunicationTransportResultCode.InvalidRequest);
+            return _client.BindCharacterAsync(worldId, resolvedAccountId, connection.NegotiatedWorldSessionId,
+                admissionId, authorizedCharacterId, cancellationToken);
+        }
+
         public void Dispose() => _client.Dispose();
     }
 }

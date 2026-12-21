@@ -92,6 +92,23 @@ namespace NosGm.Cluster.Contracts.Communication.V1
                 ValidateAdmissionTuple(request.WorldId, request.AccountId, request.SessionId, request.AdmissionId);
         }
 
+        public static CommunicationContractValidationError Validate(WireV1.WorldAdmissionRequest request)
+        {
+            var error = ValidateRequest(request, request?.Context, ClusterNodeRole.World);
+            return error != CommunicationContractValidationError.None ? error :
+                ValidateAdmissionTuple(request.WorldId, request.AccountId, request.SessionId, request.AdmissionId);
+        }
+
+        public static CommunicationContractValidationError Validate(WireV1.WorldAdmissionCharacterRequest request)
+        {
+            var error = ValidateRequest(request, request?.Context, ClusterNodeRole.World);
+            if (error != CommunicationContractValidationError.None) return error;
+            error = ValidateAdmissionTuple(request.WorldId, request.AccountId, request.SessionId, request.AdmissionId);
+            if (error != CommunicationContractValidationError.None) return error;
+            return request.CharacterId > 0 ? CommunicationContractValidationError.None :
+                CommunicationContractValidationError.InvalidCharacterId;
+        }
+
         private static CommunicationContractValidationError ValidateAdmissionTuple(
             string worldId, long accountId, int sessionId, string admissionId)
         {
