@@ -132,6 +132,7 @@ Console.WriteLine("[PASS] Monster defense accepted types unchanged; invalid atta
 Console.WriteLine("[PASS] Foundation 3.0 production-assembly self-test.");
 Foundation16Scenarios.Run();
 await Foundation17Scenarios.RunAsync();
+await Foundation18Scenarios.RunAsync();
 
 static void Check(bool condition, string description)
 {

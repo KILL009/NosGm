@@ -12,7 +12,8 @@ namespace NosGm.Core.Networking.Modern
     public enum TcpCloseReason
     {
         None, Requested, PeerClosed, ServerStopping, RateLimited,
-        OversizedHandshake, HandshakeTimeout, OutboundOverflow, TransportFault, SessionFault
+        OversizedHandshake, HandshakeTimeout, OutboundOverflow, TransportFault, SessionFault,
+        InvalidWorldPacket, OversizedWorldPacket
     }
 
     public enum TcpQueueResult
@@ -69,6 +70,7 @@ namespace NosGm.Core.Networking.Modern
         }
 
         public long Id { get; }
+        internal bool ExpectsWorldParameter => _worldFrame != null;
         public IPEndPoint RemoteEndPoint { get; }
         public TcpCloseReason CloseReason => (TcpCloseReason)Volatile.Read(ref _reason);
         public bool IsConnected => CloseReason == TcpCloseReason.None;
@@ -114,6 +116,14 @@ namespace NosGm.Core.Networking.Modern
         }
 
         public void Disconnect() => Close(TcpCloseReason.Requested);
+
+        internal void RejectWorldPacket(bool oversized, int bytes)
+        {
+            PacketSecurityMonitor.Instance.RecordBlocked(PacketSecurityStage.Transport,
+                oversized ? PacketSecurityReasons.OversizedMessage : PacketSecurityReasons.InvalidMessage,
+                "world-packet-frame", bytes, true);
+            Close(oversized ? TcpCloseReason.OversizedWorldPacket : TcpCloseReason.InvalidWorldPacket);
+        }
 
         private bool HasCapacity(int bytes) =>
             _queuedPackets < _maxQueuedPackets && bytes <= _maxQueuedBytes - _queuedBytes;
