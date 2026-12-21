@@ -79,6 +79,31 @@ SELECT CASE WHEN OBJECT_ID(N'dbo.GmSanctionAction', N'U') IS NOT NULL
             if (request.OccurredAtUtc == default(DateTime)) request.OccurredAtUtc = DateTime.UtcNow;
             if (request.PenaltyStart == default(DateTime)) request.PenaltyStart = DateTime.Now;
 
+#if NET11_0_OR_GREATER
+            // A deadlock victim was rolled back by SQL Server. Retry only that specific failure
+            // in a new owned context, retaining the same operation ID and replay verification.
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    return request.ActionType.IsReversal() ? Revoke(request) : Apply(request);
+                }
+                catch (Exception exception)
+                {
+                    var sql = FindSqlError(exception);
+                    if (attempt < 2 && sql != null && sql.Number == 1205)
+                    {
+                        Thread.Sleep(25 * (attempt + 1));
+                        continue;
+                    }
+                    LogFailureOnce("Unable to persist a case-linked sanction. Apply the sanction migration.", exception);
+                    // Return only an error category/number, never raw SQL messages, values or connection details.
+                    return Failed(sql != null
+                        ? $"Sanction persistence failed ({string.Join("; ", sql.Errors.Cast<SqlError>().Select(error => "SQL " + error.Number).Distinct())}). Inspect the server log."
+                        : $"Sanction persistence failed ({exception.GetType().Name}). Inspect the server log.");
+                }
+            }
+#else
             try
             {
                 return request.ActionType.IsReversal()
@@ -90,6 +115,7 @@ SELECT CASE WHEN OBJECT_ID(N'dbo.GmSanctionAction', N'U') IS NOT NULL
                 LogFailureOnce("Unable to persist a case-linked sanction. Apply the sanction migration.", exception);
                 return Failed("Sanction persistence failed. Inspect the server log.");
             }
+#endif
         }
 
         public IEnumerable<GmSanctionActionDTO> LoadByCase(long caseId, int take = 20)
@@ -121,6 +147,13 @@ OFFSET 0 ROWS FETCH NEXT @Take ROWS ONLY;",
             using (var context = CreateContext())
             using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
             {
+#if NET11_0_OR_GREATER
+                // Same transaction-owned lock protocol as the persisted bazaar. Every modern
+                // sanction uses operation then account order, including reversals and replays.
+                // Hold the locks until commit or disposal; no lock is shared across catalogs.
+                if (!AcquireSanctionLocks(context, request))
+                    return Failed("Sanction transaction lock was not granted.");
+#endif
                 GmSanctionActionDTO existing = LoadOperation(context, request.OperationId);
                 if (existing != null)
                 {
@@ -201,6 +234,13 @@ SELECT CAST(SCOPE_IDENTITY() AS int);";
             using (var context = CreateContext())
             using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
             {
+#if NET11_0_OR_GREATER
+                // Same transaction-owned lock protocol as the persisted bazaar. Every modern
+                // sanction uses operation then account order, including reversals and replays.
+                // Hold the locks until commit or disposal; no lock is shared across catalogs.
+                if (!AcquireSanctionLocks(context, request))
+                    return Failed("Sanction transaction lock was not granted.");
+#endif
                 GmSanctionActionDTO existing = LoadOperation(context, request.OperationId);
                 if (existing != null)
                 {
@@ -326,6 +366,33 @@ WHERE CaseId = @CaseId;", new SqlParameter("@CaseId", caseId)).FirstOrDefault();
                 "WHERE OperationId = @OperationId;", new SqlParameter("@OperationId", operationId)).FirstOrDefault();
 
 #if NET11_0_OR_GREATER
+        private static SqlException FindSqlError(Exception exception)
+        {
+            for (var current = exception; current != null; current = current.InnerException)
+                if (current is SqlException sql) return sql;
+            return null;
+        }
+
+        private static bool AcquireSanctionLocks(NosGmContext context, GmSanctionRequestDTO request)
+        {
+            return AcquireLock(context, "NosGM:GmSanction:Operation:" + request.OperationId.ToString("D")) >= 0 &&
+                   AcquireLock(context, "NosGM:GmSanction:Account:" +
+                       request.SubjectAccountId.ToString(System.Globalization.CultureInfo.InvariantCulture)) >= 0;
+        }
+
+        private static int AcquireLock(NosGmContext context, string resource)
+        {
+            const string sql = @"
+DECLARE @Result int;
+EXEC @Result = sys.sp_getapplock
+    @Resource = @Resource,
+    @LockMode = 'Exclusive',
+    @LockOwner = 'Transaction',
+    @LockTimeout = 10000;
+SELECT @Result;";
+            return context.Database.SqlQuery<int>(sql, new SqlParameter("@Resource", resource)).Single();
+        }
+
         // The existing ledger does not retain every request field (e.g. original IP and start).
         // Compare all durable sanction semantics; never consider a different documented action a retry.
         private static bool MatchesCommittedAction(GmSanctionActionDTO existing, GmSanctionRequestDTO request)
@@ -370,7 +437,12 @@ SELECT CAST(SCOPE_IDENTITY() AS bigint);";
                 Parameter("@SubjectCharacterId", action.SubjectCharacterId),
                 Parameter("@SubjectName", Limit(action.SubjectName, 64)),
                 new SqlParameter("@DurationValue", action.DurationValue),
+#if NET11_0_OR_GREATER
+                // SQL datetime2(3) ledger: avoid the implicit datetime provider's 3.33ms rounding.
+                new SqlParameter("@PenaltyEnd", SqlDbType.DateTime2) { Scale = 3, Value = (object)action.PenaltyEnd ?? DBNull.Value },
+#else
                 Parameter("@PenaltyEnd", action.PenaltyEnd),
+#endif
                 new SqlParameter("@Reason", Limit(action.Reason, 255)),
                 new SqlParameter("@ActorAccountId", action.ActorAccountId),
                 Parameter("@ActorCharacterId", action.ActorCharacterId),

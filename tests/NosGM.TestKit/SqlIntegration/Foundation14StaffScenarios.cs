@@ -136,18 +136,25 @@ internal static partial class TradeSqlIntegration
 
         var wrong = StaffSanction(caseId);
         wrong.SubjectAccountId = buyer.AccountId;
-        Check(!staff.Sanctions.Execute(wrong).Success, "mismatched sanction target");
+        var wrongResult = staff.Sanctions.Execute(wrong);
+        Check(!wrongResult.Success && wrongResult.Error == "The case subject does not match the target account.",
+            "mismatched sanction target: " + wrongResult.Error);
         var invalidAction = StaffSanction(caseId);
         invalidAction.ActionType = (GmSanctionActionType)255;
         Check(!staff.Sanctions.Execute(invalidAction).Success, "invalid action never defaults to warning");
 
-        // Force an actual failure after penalty and action inserts, before case note.
-        MarketSql("ALTER TABLE dbo.GmCaseNote ADD CONSTRAINT CK_TestKitFoundation14Note CHECK (NoteType <> 7);");
+        // Fail specifically at the audit note, after penalty and action writes.
+        // A distinctive test-only SQL code prevents an earlier failure passing as a rollback test.
+        MarketSql("CREATE TRIGGER dbo.TR_TestKitFoundation14Note ON dbo.GmCaseNote AFTER INSERT AS " +
+            "BEGIN SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM inserted WHERE NoteType = 7) " +
+            "THROW 51014, 'Synthetic TestKit note collision', 1; END;");
         try
         {
-            Check(!staff.Sanctions.Execute(StaffSanction(caseId)).Success, "sanction note failure rolls back");
+            var failure = staff.Sanctions.Execute(StaffSanction(caseId));
+            Check(!failure.Success && (failure.Error ?? string.Empty).Contains("SQL 51014"),
+                "sanction note trigger must be reached: " + (failure.Error ?? "no error"));
         }
-        finally { MarketSql("ALTER TABLE dbo.GmCaseNote DROP CONSTRAINT CK_TestKitFoundation14Note;"); }
+        finally { MarketSql("DROP TRIGGER dbo.TR_TestKitFoundation14Note;"); }
         using (var ctx = CreateSecondaryDefinitionContext())
             Check(!ctx.PenaltyLog.Any(x => x.AccountId == seller.AccountId), "failed sanction did not leave penalty");
         Check(!staff.Sanctions.LoadByCase(caseId).Any(), "failed sanction did not leave ledger");
@@ -155,8 +162,13 @@ internal static partial class TradeSqlIntegration
 
         var applied = Race(() => staff.Sanctions.Execute(StaffSanction(caseId)),
             () => staff.Sanctions.Execute(StaffSanction(caseId)));
-        Check(applied.All(x => x.Success) && applied.Count(x => !x.AlreadyCompleted) == 1 &&
-            applied.Select(x => x.Action.ActionId).Distinct().Count() == 1, "one durable concurrent sanction");
+        Check(applied.All(x => x.Success && x.Action != null) && applied.Count(x => !x.AlreadyCompleted) == 1 &&
+            applied.Select(x => x.Action.ActionId).Distinct().Count() == 1,
+            "one durable concurrent sanction: " + string.Join(" | ", applied.Select(x =>
+                $"success={x.Success}, replay={x.AlreadyCompleted}, error={x.Error ?? "none"}")));
+        using (var ctx = CreateSecondaryDefinitionContext())
+            Equal(1, ctx.PenaltyLog.Count(x => x.AccountId == seller.AccountId), "one persisted concurrent penalty");
+        Equal(1, staff.Sanctions.LoadByCase(caseId).Count(), "one persisted concurrent sanction action");
         Equal(GmCaseStatus.Investigating, staff.Cases.LoadById(caseId).Status, "sanction case progression");
         var conflict = StaffSanction(caseId);
         conflict.Reason = "Conflicting request";
@@ -166,12 +178,21 @@ internal static partial class TradeSqlIntegration
         Check(!staff.Sanctions.Execute(conflictingActor).Success, "sanction replay actor mismatch rejected");
         var active = StaffSanction(caseId);
         active.OperationId = Id(3417);
-        Check(!staff.Sanctions.Execute(active).Success, "duplicate active sanction rejected");
+        var activeResult = staff.Sanctions.Execute(active);
+        Check(!activeResult.Success && activeResult.Error == "An active sanction of the same family already exists for this account.",
+            "duplicate active sanction rejected: " + activeResult.Error);
         Check(staff.Cases.UpdateStatus(caseId, GmCaseStatus.Resolved, StaffNote(GmCaseNoteType.StatusChange, 5)) != null,
             "close case");
-        Check(!staff.Sanctions.Execute(active).Success, "closed case cannot apply sanction");
-        var reversal = staff.Sanctions.Execute(StaffSanction(caseId, true));
-        Check(reversal.Success && !reversal.AlreadyCompleted && reversal.Action.AffectedPenaltyCount == 1, "closed resolved case can reverse sanction");
+        var closedResult = staff.Sanctions.Execute(active);
+        Check(!closedResult.Success && closedResult.Error == "The case must be open, investigating or waiting before applying a sanction.",
+            "closed case cannot apply sanction: " + closedResult.Error);
+        var reversed = Race(() => staff.Sanctions.Execute(StaffSanction(caseId, true)),
+            () => staff.Sanctions.Execute(StaffSanction(caseId, true)));
+        Check(reversed.All(x => x.Success && x.Action != null && x.Action.AffectedPenaltyCount == 1) &&
+            reversed.Count(x => !x.AlreadyCompleted) == 1 &&
+            reversed.Select(x => x.Action.ActionId).Distinct().Count() == 1,
+            "one concurrent reversal on resolved case: " + string.Join(" | ", reversed.Select(x =>
+                $"success={x.Success}, replay={x.AlreadyCompleted}, error={x.Error ?? "none"}")));
         Check(staff.Sanctions.Execute(StaffSanction(caseId, true)).AlreadyCompleted, "reversal replay");
         var mismatchedReversal = StaffSanction(caseId, true);
         mismatchedReversal.ActionType = GmSanctionActionType.Unban;
