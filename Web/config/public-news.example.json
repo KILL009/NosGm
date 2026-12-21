@@ -1,5 +1,85 @@
 [
   {
+    "id": "weekly-update-2026-12-20-es",
+    "slug": "weekly-update-2026-12-20",
+    "title": "NosGM: Hoja de ruta 2.0 y pruebas de .NET 11",
+    "summary": "La rama principal ya incluye la nueva hoja de ruta y las actualizaciones de dependencias. La migración a .NET 11 sigue en pruebas. El piloto abarca el launcher, el guardado de datos del bazar, la configuración por gRPC y la recepción de los primeros paquetes en World. Las 21 comprobaciones de GitHub pasaron en c5c0aa8. Falta validar Login, Master y World juntos en un servidor real.",
+    "publishedAt": "2026-12-20T23:37:00-04:00",
+    "language": "es"
+  },
+  {
+    "id": "weekly-update-2026-12-20-en",
+    "slug": "weekly-update-2026-12-20",
+    "title": "NosGM: Roadmap 2.0 and .NET 11 testing",
+    "summary": "The new roadmap and several package updates are now on the main branch. The .NET 11 migration is still in testing. The pilot covers the launcher, bazaar data persistence, gRPC configuration and initial packet handling in World. All 21 GitHub checks passed at c5c0aa8. Login, Master and World still need to be tested together on a real server.",
+    "publishedAt": "2026-12-20T23:37:00-04:00",
+    "language": "en"
+  },
+  {
+    "id": "weekly-update-2026-12-20-de",
+    "slug": "weekly-update-2026-12-20",
+    "title": "NosGM: Roadmap 2.0 und Tests mit .NET 11",
+    "summary": "Die neue Roadmap und mehrere Paketupdates sind jetzt in main. Die Umstellung auf .NET 11 wird noch getestet. Das Pilotprojekt umfasst den Launcher, das Speichern von Basardaten, die gRPC-Konfiguration und die ersten Pakete einer Verbindung in World. Alle 21 GitHub-Prüfungen für c5c0aa8 waren erfolgreich. Der gemeinsame Test von Login, Master und World auf einem echten Server steht noch aus.",
+    "publishedAt": "2026-12-20T23:37:00-04:00",
+    "language": "de"
+  },
+  {
+    "id": "weekly-update-2026-12-20-fr",
+    "slug": "weekly-update-2026-12-20",
+    "title": "NosGM: Feuille de route 2.0 et essais de .NET 11",
+    "summary": "La nouvelle feuille de route et plusieurs mises à jour de paquets ont rejoint la branche main. La migration vers .NET 11 reste en phase de test. Le pilote couvre le lanceur, la sauvegarde des données du bazar, la configuration via gRPC et les premiers paquets reçus par World. Les 21 contrôles GitHub ont réussi pour c5c0aa8. Il reste à tester ensemble Login, Master et World sur un serveur réel.",
+    "publishedAt": "2026-12-20T23:37:00-04:00",
+    "language": "fr"
+  },
+  {
+    "id": "weekly-update-2026-12-20-it",
+    "slug": "weekly-update-2026-12-20",
+    "title": "NosGM: Roadmap 2.0 e test di .NET 11",
+    "summary": "Il ramo main include la nuova roadmap e diversi aggiornamenti dei pacchetti. La migrazione a .NET 11 è ancora in fase di test. Il progetto pilota copre il launcher, il salvataggio dei dati del bazar, la configurazione tramite gRPC e i primi pacchetti ricevuti da World. Tutti i 21 controlli GitHub su c5c0aa8 sono riusciti. Resta da provare insieme Login, Master e World su un server reale.",
+    "publishedAt": "2026-12-20T23:37:00-04:00",
+    "language": "it"
+  },
+  {
+    "id": "weekly-update-2026-12-20-pl",
+    "slug": "weekly-update-2026-12-20",
+    "title": "NosGM: Plan rozwoju 2.0 i testy .NET 11",
+    "summary": "Nowy plan rozwoju i aktualizacje pakietów są już w gałęzi main. Migracja do .NET 11 jest nadal testowana. Pilotaż obejmuje program uruchamiający, zapis danych bazaru, konfigurację przez gRPC i odbiór pierwszych pakietów przez World. Wszystkie 21 kontroli GitHub dla c5c0aa8 zakończyło się powodzeniem. Pozostaje wspólny test Login, Master i World na rzeczywistym serwerze.",
+    "publishedAt": "2026-12-20T23:37:00-04:00",
+    "language": "pl"
+  },
+  {
+    "id": "weekly-update-2026-12-20-cs",
+    "slug": "weekly-update-2026-12-20",
+    "title": "NosGM: Plán vývoje 2.0 a testy .NET 11",
+    "summary": "Větev main už obsahuje nový plán vývoje i aktualizace balíčků. Přechod na .NET 11 se stále testuje. Pilotní verze zahrnuje spouštěč, ukládání dat bazaru, konfiguraci přes gRPC a příjem prvních paketů ve World. Všech 21 kontrol na GitHubu pro c5c0aa8 prošlo. Zbývá společný test Login, Master a World na skutečném serveru.",
+    "publishedAt": "2026-12-20T23:37:00-04:00",
+    "language": "cs"
+  },
+  {
+    "id": "weekly-update-2026-12-20-ru",
+    "slug": "weekly-update-2026-12-20",
+    "title": "NosGM: План развития 2.0 и тесты .NET 11",
+    "summary": "В ветку main вошли новый план развития и обновления пакетов. Переход на .NET 11 пока проходит проверку. Пилотный проект охватывает лаунчер, сохранение данных базара, настройку через gRPC и приём первых пакетов в World. Коммит c5c0aa8 прошёл все проверки GitHub (21 из 21). Осталось проверить совместную работу Login, Master и World на реальном сервере.",
+    "publishedAt": "2026-12-20T23:37:00-04:00",
+    "language": "ru"
+  },
+  {
+    "id": "weekly-update-2026-12-20-ja",
+    "slug": "weekly-update-2026-12-20",
+    "title": "NosGM: ロードマップ 2.0 と .NET 11 の検証",
+    "summary": "新しいロードマップと依存パッケージの更新が main に入りました。.NET 11 への移行は検証中です。試験版の対象はランチャー、バザーのデータ保存、gRPC による設定、World での接続時のパケット受信です。c5c0aa8 では GitHub の全21件のチェックに合格しました。実サーバーでの Login、Master、World の連携確認はこれからです。",
+    "publishedAt": "2026-12-20T23:37:00-04:00",
+    "language": "ja"
+  },
+  {
+    "id": "weekly-update-2026-12-20-zh-cn",
+    "slug": "weekly-update-2026-12-20",
+    "title": "NosGM: 路线图 2.0 与 .NET 11 测试",
+    "summary": "新版路线图和依赖包更新已合并到 main 分支。.NET 11 迁移仍在测试中。试点范围涵盖启动器、市场数据保存、gRPC 配置和 World 接收首批数据包的处理逻辑。提交 c5c0aa8 通过了 GitHub 的全部 21 项检查。Login、Master 和 World 仍需在真实服务器上联合验证。",
+    "publishedAt": "2026-12-20T23:37:00-04:00",
+    "language": "zh-CN"
+  },
+  {
     "id": "weekly-update-2026-08-21-es",
     "slug": "weekly-update-2026-08-21",
     "title": "NosGM: avances técnicos de la semana",

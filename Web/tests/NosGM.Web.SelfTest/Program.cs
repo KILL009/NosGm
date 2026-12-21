@@ -16,9 +16,25 @@ Assert(PortalCulture.Normalize("cz") == "cs", "Czech alias failed.");
 Assert(PortalCulture.Normalize("jp") == "ja", "Japanese alias failed.");
 Assert(PortalCulture.Normalize("cn") == "zh-CN", "Chinese alias failed.");
 Assert(PortalCulture.Normalize("unknown") == "en", "Unknown language must fall back to English.");
-Assert(
-    PortalText.Languages.All(language => PortalText.Get(language, "weekly.title") != "weekly.title"),
-    "Weekly progress copy must be available in every language.");
+string[] weeklyKeys =
+[
+    "weekly.eyebrow", "weekly.title", "weekly.body", "weekly.source",
+    "weekly.merged", "weekly.testing", "weekly.paused",
+    "weekly.roadmap.title", "weekly.roadmap.body", "weekly.packages.title", "weekly.packages.body",
+    "weekly.pilot.body", "weekly.combat.title", "weekly.combat.body", "weekly.economy.title", "weekly.economy.body"
+];
+foreach (var language in PortalText.Languages)
+{
+    foreach (var key in weeklyKeys)
+    {
+        var copy = PortalText.Get(language, key);
+        Assert(!string.IsNullOrWhiteSpace(copy) && copy != key, $"Missing {key} in {language}.");
+    }
+
+    var labels = new[] { "weekly.merged", "weekly.testing", "weekly.paused" }
+        .Select(key => PortalText.Get(language, key));
+    Assert(labels.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 3, $"Ambiguous weekly statuses in {language}.");
+}
 Assert(WebSecurityPolicy.ContentSecurityPolicy.Contains("default-src 'none'", StringComparison.Ordinal), "CSP default deny missing.");
 Assert(WebSecurityPolicy.ContentSecurityPolicy.Contains("frame-ancestors 'none'", StringComparison.Ordinal), "Frame denial missing.");
 Assert(PortalOptions.IsSafe(new PortalOptions { LauncherDownloadUrl = string.Empty }), "Empty launcher URL should be allowed.");

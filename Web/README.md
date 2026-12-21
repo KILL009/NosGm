@@ -6,7 +6,7 @@ It is deliberately outside `NosGm.sln`, does not reference the legacy game DAL a
 ## Included
 
 - original responsive interface with no commercial theme assets;
-- multilingual weekly technical progress sourced from confirmed `main` changes;
+- weekly progress in ten languages, distinguishing changes merged into `main` from pilot work and paused PRs;
 - Spanish, English, German, French, Italian, Polish, Czech, Russian, Japanese and Simplified Chinese;
 - public home, news, service status, rankings and launcher download pages;
 - versioned public JSON endpoints under `/api/v1/public`;
@@ -28,6 +28,19 @@ The development profile listens on localhost only. Production deployment must te
 provide a trusted reverse-proxy configuration explicitly, and keep all secrets outside Git.
 
 Without a valid signed snapshot, the portal starts safely but reports public services as unavailable and `/health/ready` fails. See `Web/docs/PUBLIC_API_V1.md` for publisher, signing-key, news and deployment configuration.
+
+## Weekly updates
+
+The homepage section at `/#weekly` and its link from `/News` ship with the portal.
+They are editorial content, independent of live service status and the signed news API.
+For the December 14–20, 2026 edition, the comparison covers #293, #301 and #283.
+The .NET 11 checks refer only to `c5c0aa8` in #302; #299 and #292 remain separate.
+
+To include the same edition in the signed feed, merge the ten records with slug
+`weekly-update-2026-12-20` from `Web/config/public-news.example.json` into the
+publisher's configured `NOSGM_PUBLIC_NEWS_FILE` by ID. Preserve existing announcements.
+Let World publish the next signed snapshot, then check `/api/v1/public/news?lang=es&limit=5`.
+Do not edit the signed snapshot directly.
 
 ## Public API v1
 
