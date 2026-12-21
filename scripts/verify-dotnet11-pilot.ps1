@@ -169,7 +169,7 @@ try {
         $strict = @($serial | Where-Object { $_ -notlike "-warnAsError:*" }) + @(
             "-p:NuGetAuditMode=all", "-warnAsError:MSB3539;NU1701;NU1702;NU1605;MSB3277;NU1900;NU1901;NU1902;NU1903;NU1904;NU1905")
         $sqlTest = "tests/NosGM.Persistence.Sql.SelfTest/NosGM.Persistence.Sql.SelfTest.csproj"
-        foreach ($name in @("NosGm.DAL.Interface", "NosGm.DAL.EF", "NosGm.Mapper", "NosGm.DAL.DAO")) {
+        foreach ($name in @("NosGm.DAL.Interface", "NosGm.DAL.EF", "NosGm.Mapper", "NosGm.DAL.DAO", "NosGm.DAL")) {
             Assert-Target "Data/NosGm.DAL/Modern/$name/$name.csproj" $true $false "net11.0" ""
         }
         Assert-Target $sqlTest $true $false "net11.0" ""
@@ -179,7 +179,7 @@ try {
             @($assets.libraries.Keys | Where-Object { $_ -match '^(NosGm\.LogServer|Microsoft\.EntityFrameworkCore(?:\.[^/]+)?|Z\.EntityFramework\.Extensions|System\.Runtime\.Serialization\.Formatters|System\.Runtime\.Remoting)/' }).Count -gt 0) {
             throw "Modern persistence graph contains a legacy or unsupported dependency."
         }
-        foreach ($entry in @("NosGm.DAL.Interface", "NosGm.DAL.EF", "NosGm.Mapper", "NosGm.DAL.DAO", "NosGm.Data", "NosGm.Core")) {
+        foreach ($entry in @("NosGm.DAL.Interface", "NosGm.DAL.EF", "NosGm.Mapper", "NosGm.DAL.DAO", "NosGm.DAL", "NosGm.Data", "NosGm.Core")) {
             $matches = @($assets.targets["net11.0"].Keys | Where-Object { $_ -like "$entry/*" })
             if ($matches.Count -ne 1 -or $assets.libraries[$matches[0]].type -ne "project") {
                 throw "Expected real project in modern persistence graph: $entry"
@@ -190,6 +190,7 @@ try {
         }
         & ./scripts/verify-dotnet11-trade-sql.ps1
         Write-Host "[PASS] Foundation 4.0 real modern persistence graph and SQL integration."
+        Write-Host "[PASS] Foundation 15 service assembly, isolated SQL composition and recovery."
     }
 
     if ($Phase -in @("All", "GrpcLive")) {

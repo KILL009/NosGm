@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using NosGm.DAL;
 using NosGm.DAL.DAO;
 using NosGm.DAL.EF;
 using NosGm.Data;
@@ -92,6 +93,7 @@ internal static partial class TradeSqlIntegration
 
     private static void RunFoundation13BazaarScenarios()
     {
+        using var runtime = new RuntimePersistenceScope(CreateSecondaryDefinitionContext);
         using var market = new PlayerDaoScope(CreateSecondaryDefinitionContext);
         using var primary = new PlayerDaoScope(CreateContext);
         using (var ctx = CreateSecondaryDefinitionContext())
@@ -168,7 +170,7 @@ internal static partial class TradeSqlIntegration
         Pass("Foundation 13 actual bazaar listing, constraint rollback, concurrent replay and isolated ledger");
 
         var price = MarketPrice(seller, listingId);
-        Equal(BazaarPriceChangeResult.Success, market.BazaarPriceChanges.Commit(price), "price change");
+        Equal(BazaarPriceChangeResult.Success, runtime.BazaarPriceChanges.Commit(price), "price change");
         Equal(BazaarPriceChangeResult.AlreadyCommitted, market.BazaarPriceChanges.Commit(MarketPrice(seller, listingId)), "price exact replay");
         var conflictingPrice = MarketPrice(seller, listingId);
         conflictingPrice.NewPrice = 121;
@@ -182,7 +184,7 @@ internal static partial class TradeSqlIntegration
             "BEGIN SET NOCOUNT ON; THROW 51013, 'TestKit purchase failure', 1; END");
         try
         {
-            Equal(BazaarPurchaseResult.Error, market.BazaarPurchases.Commit(MarketBuy(seller, buyer, listingId)), "purchase SQL rollback");
+            Equal(BazaarPurchaseResult.Error, runtime.BazaarPurchases.Commit(MarketBuy(seller, buyer, listingId)), "purchase SQL rollback");
         }
         finally { MarketSql("DROP TRIGGER dbo.TestKitFoundation13RejectPurchase"); }
         Equal(5000L, MarketCharacter(MarketBuyer).Gold, "failed purchase restores gold");
@@ -190,8 +192,8 @@ internal static partial class TradeSqlIntegration
         using (var ctx = CreateSecondaryDefinitionContext())
             Check(ctx.ItemInstance.Find(MarketBought) == null, "failed purchase restores destination inventory");
 
-        var purchases = Race(() => market.BazaarPurchases.Commit(MarketBuy(seller, buyer, listingId)),
-            () => market.BazaarPurchases.Commit(MarketBuy(seller, buyer, listingId)));
+        var purchases = Race(() => runtime.BazaarPurchases.Commit(MarketBuy(seller, buyer, listingId)),
+            () => runtime.BazaarPurchases.Commit(MarketBuy(seller, buyer, listingId)));
         Equal(1, purchases.Count(x => x == BazaarPurchaseResult.Success), "one purchase commit");
         Equal(1, purchases.Count(x => x == BazaarPurchaseResult.AlreadyCommitted), "verified concurrent purchase replay");
         var conflictingPurchase = MarketBuy(seller, buyer, listingId);
@@ -207,7 +209,7 @@ internal static partial class TradeSqlIntegration
         duplicates.ItemsAfter.Add(duplicates.ItemsAfter[0]);
         Equal(BazaarRecollectResult.StateChanged, market.BazaarRecollections.Commit(duplicates), "duplicate recollection plan rejected");
         var recollect = MarketReturn(seller, listingId);
-        Equal(BazaarRecollectResult.Success, market.BazaarRecollections.Commit(recollect), "recollect proceeds and remaining items");
+        Equal(BazaarRecollectResult.Success, runtime.BazaarRecollections.Commit(recollect), "recollect proceeds and remaining items");
         var replay = MarketReturn(seller, listingId);
         Equal(BazaarRecollectResult.AlreadyCommitted, market.BazaarRecollections.Commit(replay), "recollect replay");
         Equal(432L, replay.Proceeds, "durable replay proceeds");

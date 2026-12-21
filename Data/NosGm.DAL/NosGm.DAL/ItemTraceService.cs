@@ -15,8 +15,10 @@ namespace NosGm.DAL
     /// </summary>
     public sealed class ItemTraceService
     {
+#if !NET11_0_OR_GREATER
         private static readonly Lazy<ItemTraceService> LazyInstance =
             new Lazy<ItemTraceService>(() => new ItemTraceService(new ItemTraceDAO()));
+#endif
 
         private readonly IItemTraceDAO _traceDao;
 
@@ -25,7 +27,9 @@ namespace NosGm.DAL
             _traceDao = traceDao ?? throw new ArgumentNullException(nameof(traceDao));
         }
 
+#if !NET11_0_OR_GREATER
         public static ItemTraceService Instance => LazyInstance.Value;
+#endif
 
         public Guid BeginOperation() => Guid.NewGuid();
 
@@ -131,8 +135,10 @@ namespace NosGm.DAL
     /// </summary>
     public sealed class GmCommandAuditService
     {
+#if !NET11_0_OR_GREATER
         private static readonly Lazy<GmCommandAuditService> LazyInstance =
             new Lazy<GmCommandAuditService>(() => new GmCommandAuditService(new GmCommandAuditDAO()));
+#endif
 
         private readonly IGmCommandAuditDAO _auditDao;
 
@@ -141,7 +147,9 @@ namespace NosGm.DAL
             _auditDao = auditDao ?? throw new ArgumentNullException(nameof(auditDao));
         }
 
+#if !NET11_0_OR_GREATER
         public static GmCommandAuditService Instance => LazyInstance.Value;
+#endif
 
         public bool IsAvailable() => _auditDao.IsAvailable();
 
@@ -179,7 +187,12 @@ namespace NosGm.DAL
                 SessionId = sessionId,
                 Failure = exception == null
                     ? null
+#if NET11_0_OR_GREATER
+                    // Runtime audit cannot persist arbitrary exception text (which may contain credentials).
+                    : Limit(exception.GetType().Name, 2000)
+#else
                     : Limit($"{exception.GetType().Name}: {exception.Message}", 2000)
+#endif
             };
 
             return _auditDao.Insert(audit);
@@ -250,14 +263,17 @@ namespace NosGm.DAL
         }
     }
 
+#if !NET11_0_OR_GREATER
     /// <summary>
     /// Cached authorization service. Missing or disabled profiles preserve legacy
     /// AuthorityType checks; enabled profiles only narrow access and never elevate it.
     /// </summary>
     public sealed class StaffPermissionService
     {
+#if !NET11_0_OR_GREATER
         private static readonly Lazy<StaffPermissionService> LazyInstance =
             new Lazy<StaffPermissionService>(() => new StaffPermissionService(new StaffPermissionDAO()));
+#endif
 
         private static readonly TimeSpan CacheLifetime = TimeSpan.FromSeconds(30);
         private readonly IStaffPermissionDAO _permissionDao;
@@ -269,7 +285,9 @@ namespace NosGm.DAL
             _permissionDao = permissionDao ?? throw new ArgumentNullException(nameof(permissionDao));
         }
 
+#if !NET11_0_OR_GREATER
         public static StaffPermissionService Instance => LazyInstance.Value;
+#endif
 
         public bool IsAvailable() => _permissionDao.IsAvailable();
 
@@ -429,4 +447,5 @@ namespace NosGm.DAL
             public DateTime LoadedAtUtc { get; }
         }
     }
+#endif
 }

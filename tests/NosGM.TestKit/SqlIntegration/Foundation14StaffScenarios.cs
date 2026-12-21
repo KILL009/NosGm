@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using NosGm.DAL;
 using NosGm.DAL.DAO;
 using NosGm.Data;
 using NosGm.Domain;
@@ -87,6 +88,7 @@ internal static partial class TradeSqlIntegration
 
     private static void RunFoundation14StaffScenarios()
     {
+        using var runtime = new RuntimePersistenceScope(CreateSecondaryDefinitionContext);
         using var staff = new StaffDaoScope(CreateSecondaryDefinitionContext);
         using var primary = new StaffDaoScope(CreateContext);
         var seller = MarketCharacter(MarketSeller);
@@ -150,7 +152,7 @@ internal static partial class TradeSqlIntegration
             "THROW 51014, 'Synthetic TestKit note collision', 1; END;");
         try
         {
-            var failure = staff.Sanctions.Execute(StaffSanction(caseId));
+            var failure = runtime.Sanctions.Execute(StaffSanction(caseId));
             Check(!failure.Success && (failure.Error ?? string.Empty).Contains("SQL 51014"),
                 "sanction note trigger must be reached: " + (failure.Error ?? "no error"));
         }
@@ -160,8 +162,8 @@ internal static partial class TradeSqlIntegration
         Check(!staff.Sanctions.LoadByCase(caseId).Any(), "failed sanction did not leave ledger");
         Equal(GmCaseStatus.Open, staff.Cases.LoadById(caseId).Status, "failed sanction did not touch case");
 
-        var applied = Race(() => staff.Sanctions.Execute(StaffSanction(caseId)),
-            () => staff.Sanctions.Execute(StaffSanction(caseId)));
+        var applied = Race(() => runtime.Sanctions.Execute(StaffSanction(caseId)),
+            () => runtime.Sanctions.Execute(StaffSanction(caseId)));
         Check(applied.All(x => x.Success && x.Action != null) && applied.Count(x => !x.AlreadyCompleted) == 1 &&
             applied.Select(x => x.Action.ActionId).Distinct().Count() == 1,
             "one durable concurrent sanction: " + string.Join(" | ", applied.Select(x =>
@@ -190,8 +192,8 @@ internal static partial class TradeSqlIntegration
         var closedResult = staff.Sanctions.Execute(active);
         Check(!closedResult.Success && closedResult.Error == "The case must be open, investigating or waiting before applying a sanction.",
             "closed case cannot apply sanction: " + closedResult.Error);
-        var reversed = Race(() => staff.Sanctions.Execute(StaffSanction(caseId, true)),
-            () => staff.Sanctions.Execute(StaffSanction(caseId, true)));
+        var reversed = Race(() => runtime.Sanctions.Execute(StaffSanction(caseId, true)),
+            () => runtime.Sanctions.Execute(StaffSanction(caseId, true)));
         Check(reversed.All(x => x.Success && x.Action != null && x.Action.AffectedPenaltyCount == 1) &&
             reversed.Count(x => !x.AlreadyCompleted) == 1 &&
             reversed.Select(x => x.Action.ActionId).Distinct().Count() == 1,

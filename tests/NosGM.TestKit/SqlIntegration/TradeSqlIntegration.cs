@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 #if NET11_0_OR_GREATER
 using Microsoft.Data.SqlClient;
+using NosGm.DAL;
 using System.Reflection;
 using System.Runtime.Versioning;
 #else
@@ -264,7 +265,8 @@ internal static partial class TradeSqlIntegration
     private static void AssertModernAssemblies()
     {
         foreach (var type in new[] { typeof(NosGmContext), typeof(TradeCommitDAO),
-            typeof(ItemInstanceMapper), typeof(NosGm.DAL.Interface.IAccountDAO), typeof(ItemInstanceDTO) })
+            typeof(ItemInstanceMapper), typeof(NosGm.DAL.Interface.IAccountDAO), typeof(ItemInstanceDTO),
+            typeof(RuntimePersistenceScope) })
         {
             var assembly = type.Assembly;
             Check(assembly.GetCustomAttribute<TargetFrameworkAttribute>()?.FrameworkName == ".NETCoreApp,Version=v11.0",
@@ -281,7 +283,8 @@ internal static partial class TradeSqlIntegration
     private static TradeCommitResult Commit(TradeCommitDTO r)
     {
 #if NET11_0_OR_GREATER
-        return new TradeCommitDAO(CreateContext).Commit(r);
+        using var runtime = new RuntimePersistenceScope(CreateContext);
+        return runtime.Trade.Commit(r);
 #else
         return new TradeCommitDAO().Commit(r);
 #endif
@@ -469,6 +472,8 @@ internal static partial class TradeSqlIntegration
         FinalState();
         RunFoundation14StaffScenarios();
         FinalState();
+        RunFoundation15ServiceScenarios();
+        FinalState();
 #endif
     }
 
@@ -513,6 +518,9 @@ internal static partial class TradeSqlIntegration
         VerifyFoundation13BazaarScenarios();
         FinalState();
         Pass("Foundation 14 staff persistence recovery after LocalDB stop/start with trade and bazaar conservation intact");
+        VerifyFoundation15ServiceScenarios();
+        FinalState();
+        Pass("Foundation 15 service composition recovery after LocalDB stop/start with trade and bazaar conservation intact");
 #endif
     }
 }
