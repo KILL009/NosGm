@@ -70,6 +70,41 @@ namespace NosGm.Cluster.Contracts.Communication.V1
         }
 
         public static CommunicationContractValidationError Validate(
+            WireV1.AdmitWorldAccountRequest request)
+        {
+            var error = ValidateRequest(request, request?.Context, ClusterNodeRole.World);
+            if (error != CommunicationContractValidationError.None) return error;
+            error = ValidateAdmissionTuple(request.WorldId, request.AccountId, request.SessionId, request.AdmissionId);
+            if (error != CommunicationContractValidationError.None) return error;
+            error = ValidateIpAddress(request.IpAddress);
+            if (error != CommunicationContractValidationError.None) return error;
+            IPAddress peer = IPAddress.Parse(request.IpAddress);
+            return peer.Equals(IPAddress.Any) || peer.Equals(IPAddress.IPv6Any) || peer.Equals(IPAddress.None)
+                ? CommunicationContractValidationError.InvalidIpAddress
+                : CommunicationContractValidationError.None;
+        }
+
+        public static CommunicationContractValidationError Validate(
+            WireV1.ReleaseWorldAccountRequest request)
+        {
+            var error = ValidateRequest(request, request?.Context, ClusterNodeRole.World);
+            return error != CommunicationContractValidationError.None ? error :
+                ValidateAdmissionTuple(request.WorldId, request.AccountId, request.SessionId, request.AdmissionId);
+        }
+
+        private static CommunicationContractValidationError ValidateAdmissionTuple(
+            string worldId, long accountId, int sessionId, string admissionId)
+        {
+            var error = ValidateWorldId(worldId);
+            if (error != CommunicationContractValidationError.None) return error;
+            error = ValidateAccountSession(accountId, sessionId);
+            if (error != CommunicationContractValidationError.None) return error;
+            return Guid.TryParseExact(admissionId, "D", out Guid parsed) && parsed != Guid.Empty
+                ? CommunicationContractValidationError.None
+                : CommunicationContractValidationError.InvalidAdmissionId;
+        }
+
+        public static CommunicationContractValidationError Validate(
             WireV1.DisconnectAccountRequest request)
         {
             CommunicationContractValidationError error = ValidateRequest(

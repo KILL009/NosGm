@@ -17,6 +17,7 @@ public sealed class ClusterCommunicationService
     private readonly AuthenticationRequestReplayGuard _replayGuard;
     private readonly ClientCertificateRoleMap _roleMap;
     private readonly ClusterCommunicationState _state;
+    private readonly GameforgeAuthenticationState _authenticationState;
     private readonly TimeProvider _timeProvider;
 
     public ClusterCommunicationService(
@@ -25,6 +26,7 @@ public sealed class ClusterCommunicationService
         ClientCertificateRoleMap roleMap,
         ClusterCommunicationState state,
         CommunicationCallbackHub callbackHub,
+        GameforgeAuthenticationState authenticationState,
         TimeProvider timeProvider,
         ILogger<ClusterCommunicationService> logger)
     {
@@ -33,6 +35,7 @@ public sealed class ClusterCommunicationService
         _roleMap = roleMap;
         _state = state;
         _callbackHub = callbackHub;
+        _authenticationState = authenticationState ?? throw new ArgumentNullException(nameof(authenticationState));
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -118,6 +121,48 @@ public sealed class ClusterCommunicationService
                 Guid.ParseExact(request.WorldId, "D"),
                 request.AccountId,
                 request.SessionId));
+    }
+
+    public override Task<WireV1.CommunicationMutationResponse> AdmitWorldAccount(
+        WireV1.AdmitWorldAccountRequest request, ServerCallContext context)
+    {
+        return RunMutationAsync(
+            request?.Context,
+            ClusterCommunicationContractValidator.Validate(request),
+            "AdmitWorldAccount",
+            context,
+            new[] { WireV1.ClusterNodeRole.World },
+            () => _state.AdmitWorldAccount(
+                Guid.ParseExact(request.WorldId, "D"), request.AccountId, request.SessionId,
+                request.IpAddress, Guid.ParseExact(request.AdmissionId, "D"),
+                ResolveAdmissionOwner(request.Context, context), _authenticationState));
+    }
+
+    public override Task<WireV1.CommunicationMutationResponse> ReleaseWorldAccount(
+        WireV1.ReleaseWorldAccountRequest request, ServerCallContext context)
+    {
+        // Account-only modern leases never bind character callback routes.
+        // Character routing and lease-aware heartbeats are a separate phase.
+        return RunMutationAsync(
+            request?.Context,
+            ClusterCommunicationContractValidator.Validate(request),
+            "ReleaseWorldAccount",
+            context,
+            new[] { WireV1.ClusterNodeRole.World },
+            () => _state.ReleaseWorldAccount(
+                Guid.ParseExact(request.WorldId, "D"), request.AccountId, request.SessionId,
+                Guid.ParseExact(request.AdmissionId, "D"), ResolveAdmissionOwner(request.Context, context),
+                request.PreserveSessionRegistration));
+    }
+
+    private static string ResolveAdmissionOwner(WireV1.RequestContext request, ServerCallContext context)
+    {
+        // Called only after the existing mTLS role and request-context checks.
+        // The owner string is internal state, never emitted to audit or clients.
+        var certificate = context.GetHttpContext().Connection.ClientCertificate ??
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "World certificate required."));
+        return certificate.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256) +
+            ":" + request.CallerInstanceId;
     }
 
     public override Task<WireV1.CommunicationMutationResponse> DisconnectAccount(
@@ -265,7 +310,8 @@ public sealed class ClusterCommunicationService
                             request.World.EndpointIp,
                             checked((int)request.World.EndpointPort),
                             checked((int)request.World.AccountLimit),
-                            request.World.WorldGroup)
+                            request.World.WorldGroup,
+                            ResolveAdmissionOwner(request.Context, context))
                         : new ClusterCommunicationState.RegisterWorldResult
                         {
                             Result = validation
@@ -315,7 +361,7 @@ public sealed class ClusterCommunicationService
             {
                 Guid worldId = Guid.ParseExact(request.WorldId, "D");
                 WireV1.CommunicationResultCode result =
-                    _state.UnregisterWorldServer(worldId);
+                    _state.UnregisterWorldServer(worldId, ResolveAdmissionOwner(request.Context, context));
                 if (result == WireV1.CommunicationResultCode.Success)
                 {
                     _callbackHub.UnregisterWorld(worldId);

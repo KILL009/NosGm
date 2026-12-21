@@ -19,6 +19,12 @@ service ClusterCommunication {
       returns (CommunicationBooleanResponse);
   rpc ConnectAccount(ConnectAccountRequest)
       returns (CommunicationMutationResponse);
+  // Opt-in modern account admission. The permit and registration are checked
+  // together by the authority; legacy ConnectAccount semantics are unchanged.
+  rpc AdmitWorldAccount(AdmitWorldAccountRequest)
+      returns (CommunicationMutationResponse);
+  rpc ReleaseWorldAccount(ReleaseWorldAccountRequest)
+      returns (CommunicationMutationResponse);
   rpc DisconnectAccount(DisconnectAccountRequest)
       returns (CommunicationMutationResponse);
   rpc PulseAccount(AccountSessionRequest)
@@ -78,6 +84,24 @@ message ConnectAccountRequest {
   string world_id = 2;
   int64 account_id = 3;
   int32 session_id = 4;
+}
+
+message AdmitWorldAccountRequest {
+  RequestContext context = 1;
+  string world_id = 2;
+  int64 account_id = 3;
+  int32 session_id = 4;
+  string ip_address = 5;
+  string admission_id = 6;
+}
+
+message ReleaseWorldAccountRequest {
+  RequestContext context = 1;
+  string world_id = 2;
+  int64 account_id = 3;
+  int32 session_id = 4;
+  string admission_id = 5;
+  bool preserve_session_registration = 6;
 }
 
 message DisconnectAccountRequest {

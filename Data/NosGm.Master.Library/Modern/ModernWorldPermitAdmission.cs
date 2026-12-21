@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using NosGm.Authentication.Client;
+using NosGm.Communication.Client;
 using NosGm.Core.Networking.Modern;
 
 namespace NosGm.Master.Library.Client
@@ -34,6 +35,33 @@ namespace NosGm.Master.Library.Client
             // A consumed permit must never resurrect a closed connection.
             cancellationToken.ThrowIfCancellationRequested();
             return permitted && connection.IsConnected;
+        }
+
+        /// <summary>
+        /// Use instead of VerifyAsync for the account-only modern path. The
+        /// trusted host retains the attempted lease id (including RPC failures)
+        /// and must release it on disconnect, even when the socket closes during
+        /// the RPC. Success reports binding, not that the socket is still alive.
+        /// </summary>
+        public Task<CommunicationTransportResultCode> AdmitAsync(ModernTcpConnection connection, Guid worldId,
+            long resolvedAccountId, Guid admissionId, CancellationToken cancellationToken)
+        {
+            if (connection == null) throw new ArgumentNullException(nameof(connection));
+            cancellationToken.ThrowIfCancellationRequested();
+            int sessionId = connection.NegotiatedWorldSessionId;
+            if (!connection.IsConnected || sessionId <= 0)
+                return Task.FromResult(CommunicationTransportResultCode.InvalidRequest);
+            return _client.AdmitAsync(worldId, resolvedAccountId, sessionId,
+                connection.RemoteEndPoint.Address, admissionId, cancellationToken);
+        }
+
+        public Task<CommunicationTransportResultCode> ReleaseAsync(ModernTcpConnection connection, Guid worldId,
+            long resolvedAccountId, Guid admissionId, bool preserveSessionRegistration, CancellationToken cancellationToken)
+        {
+            if (connection == null) throw new ArgumentNullException(nameof(connection));
+            // A closed socket retains its negotiated session for exact cleanup.
+            return _client.ReleaseAsync(worldId, resolvedAccountId, connection.NegotiatedWorldSessionId,
+                admissionId, preserveSessionRegistration, cancellationToken);
         }
 
         public void Dispose() => _client.Dispose();
