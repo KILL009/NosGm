@@ -13,7 +13,7 @@ public readonly record struct WorldMapOccupant(long CharacterId, short X, short 
 public sealed record WorldMapSnapshot(Guid WorldId, short MapId, long Revision,
     IReadOnlyList<WorldMapOccupant> Occupants);
 
-public enum WorldMapChange { Initial, Enter, Leave }
+public enum WorldMapChange { Initial, Enter, Leave, Move, Correction }
 public sealed record WorldMapUpdate(WorldMapChange Change, WorldMapSnapshot Map);
 
 public sealed class WorldMapPresence
@@ -87,6 +87,38 @@ public sealed class WorldMapPresence
             members.Add(id, new(id, character.MapX, character.MapY));
             _revision++;
             return true;
+        }
+    }
+
+    // Called by the one paced worker for this session. Resolve the origin
+    // from the live lease, never from client input or the login snapshot.
+    internal bool Step(Guid world, long id, Guid lease, WorldMapDefinition map, short x, short y, bool canMove)
+    {
+        lock (_gate)
+        {
+            if (!_owners.TryGetValue((world, id), out var owner) || owner.Lease != lease ||
+                owner.Map != map.MapId) return false;
+            var key = (world, owner.Map);
+            if (!_feeds.TryGetValue(key, out var peers) || !peers.TryGetValue(id, out var self)) return false;
+            var members = _maps[key];
+            var current = members[id];
+            if (current.X == x && current.Y == y) return false;
+            short nx = (short)(current.X + Math.Sign(x - current.X));
+            short ny = (short)(current.Y + Math.Sign(y - current.Y));
+            if (!canMove || !map.CanEnter(x, y) || !map.CanEnter(nx, ny) ||
+                (nx != current.X && ny != current.Y &&
+                 (!map.CanEnter(nx, current.Y) || !map.CanEnter(current.X, ny))))
+            {
+                // Only the rejected mover needs to resynchronize.
+                var fix = new WorldMapUpdate(WorldMapChange.Correction,
+                    new(world, owner.Map, ++_revision, Array.AsReadOnly(new[] { current })));
+                if (!self.Writer.TryWrite(fix)) self.Writer.TryComplete(new InvalidOperationException("Map feed full"));
+                return false;
+            }
+            var next = new WorldMapOccupant(id, nx, ny);
+            members[id] = next;
+            Notify(peers, WorldMapChange.Move, world, owner.Map, ++_revision, next);
+            return nx != x || ny != y;
         }
     }
 

@@ -1,5 +1,7 @@
 using System;
 using System.Threading;
+using System.Threading.Channels;
+using System.Globalization;
 using System.Threading.Tasks;
 using NosGm.Core.Networking.Modern;
 using NosGm.DAL;
@@ -14,6 +16,32 @@ namespace NosGm.World.Runtime
     public interface IModernWorldMapEncoder
     {
         ReadOnlyMemory<byte> EncodeMapUpdate(WorldMapUpdate update);
+    }
+
+    // Evaluated on the movement worker for every step. The host must
+    // supply a thread-safe, authoritative speed and return zero when frozen.
+    public interface IModernWorldMovementPolicy : IModernWorldMapEncoder
+    {
+        byte MovementSpeed { get; }
+    }
+
+    internal readonly record struct WorldWalkTarget(short X, short Y)
+    {
+        internal static bool TryParse(string frame, out WorldWalkTarget target)
+        {
+            target = default;
+            if (string.IsNullOrEmpty(frame) || frame.Length > 48) return false;
+            // The ingress already verified the ordered packet sequence.
+            var fields = frame.Split(' ');
+            static bool Number(string field, out short value) =>
+                short.TryParse(field, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value);
+            if (fields.Length != 6 || fields[1] != "walk" ||
+                !ushort.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out _) ||
+                !Number(fields[2], out var x) || !Number(fields[3], out var y) ||
+                !Number(fields[4], out _) || !Number(fields[5], out _)) return false;
+            target = new(x, y);
+            return true;
+        }
     }
 
     // Optional host extension. Return null for ordinary selection. Extract the command
@@ -92,6 +120,8 @@ namespace NosGm.World.Runtime
         private readonly CancellationTokenSource _stop = new();
         private readonly CancellationTokenSource _entryDone = new();
         private Task _entryTimer = Task.CompletedTask;
+        private Channel<WorldWalkTarget> _targets;
+        private Task _movement = Task.CompletedTask;
         private Task _mapWriter = Task.CompletedTask;
         private Task _heartbeat = Task.CompletedTask;
         private int _stage, _entryFrames, _closed;
@@ -194,13 +224,52 @@ namespace NosGm.World.Runtime
                     var reader = await _admission.SubscribeMapAsync(token).ConfigureAwait(false);
                     if (reader == null || !Live(Reserved, token)) { Disconnect(); return; }
                     _mapWriter = PumpMapAsync(reader, encoder, _stop.Token);
+                    if (encoder is IModernWorldMovementPolicy movement)
+                    {
+                        _targets = Channel.CreateBounded<WorldWalkTarget>(new BoundedChannelOptions(1)
+                        {
+                            SingleReader = true, SingleWriter = true,
+                            FullMode = BoundedChannelFullMode.DropOldest
+                        });
+                        _movement = WalkAsync(_targets.Reader, movement, result.Bootstrap.Map, _stop.Token);
+                    }
                 }
                 return;
             }
 
+            if (Live(Reserved, token) && _targets != null &&
+                WorldWalkTarget.TryParse(packet, out var target) && _targets.Writer.TryWrite(target)) return;
+
             // Reservation is not gameplay readiness. No packet can fall through
             // to an unported handler or implicitly change a selected character.
             Disconnect();
+        }
+
+        private async Task WalkAsync(ChannelReader<WorldWalkTarget> reader, IModernWorldMovementPolicy policy,
+            WorldMapDefinition map, CancellationToken token)
+        {
+            try
+            {
+                while (await reader.WaitToReadAsync(token).ConfigureAwait(false))
+                {
+                    if (!reader.TryRead(out var target)) continue;
+                    while (Live(Reserved, token))
+                    {
+                        byte speed = policy.MovementSpeed;
+                        bool more = await _admission.StepAsync(map, target.X, target.Y, speed != 0, token)
+                            .ConfigureAwait(false);
+                        // Preserve the legacy interval with a floor for extreme speeds.
+                        // Even a completed/blocked request pays the interval. Retargeting
+                        // replaces pending work without resetting the cooldown.
+                        await Task.Delay(Math.Max(25, 200 - 5 * speed), token).ConfigureAwait(false);
+                        if (reader.TryRead(out var latest)) target = latest;
+                        else if (!more) break;
+                    }
+                    if (!Live(Reserved, token)) return;
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception) { Disconnect(); }
         }
 
         private async Task PumpMapAsync(System.Threading.Channels.ChannelReader<WorldMapUpdate> reader,
@@ -270,7 +339,7 @@ namespace NosGm.World.Runtime
                 try { _stop.Cancel(); }
                 catch (AggregateException) { /* Cleanup must still run. */ }
                 var release = await _admission.CloseAsync().ConfigureAwait(false);
-                await Task.WhenAll(_entryTimer, _heartbeat, _mapWriter).ConfigureAwait(false);
+                await Task.WhenAll(_entryTimer, _heartbeat, _mapWriter, _movement).ConfigureAwait(false);
                 await _policy.ClosedAsync(connection, reason, release).ConfigureAwait(false);
             }
             finally

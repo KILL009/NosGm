@@ -80,6 +80,17 @@ namespace NosGm.World.Runtime
             finally { _gate.Release(); }
         }
 
+        internal async Task<bool> StepAsync(WorldMapDefinition map, short x, short y, bool canMove, CancellationToken token)
+        {
+            await _gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                return Alive && !token.IsCancellationRequested && _characterId != 0 &&
+                    _presence.Step(_worldId, _characterId, _lease, map, x, y, canMove);
+            }
+            finally { _gate.Release(); }
+        }
+
         private bool Alive => Volatile.Read(ref _closing) == 0 && _port.IsReady;
 
         public async Task<WorldSessionAdmissionResult> AdmitAsync(string canonicalAccountName, CancellationToken token)

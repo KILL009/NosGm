@@ -28,7 +28,15 @@ namespace NosGm.DAL
 
     // Detached, read-only initialization manifest. In particular, stored
     // inventory location is NOT a grant of ownership, usability or trade authority.
-    public sealed record WorldMapDefinition(short MapId, short GridMapId, string Name, int Music);
+    public sealed record WorldMapDefinition(short MapId, short GridMapId, string Name, int Music)
+    {
+        private readonly byte[] _terrain;
+
+        internal WorldMapDefinition(short mapId, short gridMapId, string name, int music, byte[] terrain)
+            : this(mapId, gridMapId, name, music) => _terrain = terrain;
+
+        public bool CanEnter(short x, short y) => WorldSpawn.CanEnter(_terrain, x, y);
+    }
     public sealed record WorldItemDefinition(short VNum, string Name, byte ItemType,
         EquipmentType EquipmentSlot, byte LevelMinimum);
     public sealed record WorldSkillDefinition(short SkillVNum, string Name, short CastId,
@@ -96,7 +104,7 @@ namespace NosGm.DAL
                     }).SingleOrDefaultAsync(token).ConfigureAwait(false);
                 if (character == null) return new(WorldEntryIdentityStatus.NotFound);
 
-                // Read only the selected map. Its raw grid never leaves this transaction.
+                // Read only the selected map. Keep the detached grid private to its definition.
                 var mapId = character.MapId;
                 var map = await context.Map.AsNoTracking().Where(m => m.MapId == mapId)
                     .Select(m => new { m.MapId, m.GridMapId, m.Name, m.Music, m.Data })
@@ -165,7 +173,7 @@ namespace NosGm.DAL
                         s.IsTattoo, s.TattooLevel, s.IsPartnerSkill, skillDefinitions[s.SkillVNum])).ToArray()),
                     Array.AsReadOnly(quicklist.Select(q => new WorldBootstrapQuicklist(q.Id, q.Morph,
                         q.Pos, q.Q1, q.Q2, q.Slot, q.Type)).ToArray()),
-                    new WorldMapDefinition(map.MapId, map.GridMapId, map.Name, map.Music));
+                    new WorldMapDefinition(map.MapId, map.GridMapId, map.Name, map.Music, map.Data));
                 token.ThrowIfCancellationRequested();
                 transaction.Commit();
                 token.ThrowIfCancellationRequested();

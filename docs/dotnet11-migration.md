@@ -408,3 +408,20 @@ uses synthetic frames and two SQL identities, plus a separate 250-member
 in-memory fanout test. This is not a 250-client network benchmark.
 Real-client encoding, invisibility rules, private instances and movement
 still require host integration and acceptance testing.
+
+## Foundation 32 — Opt-in base-map movement
+
+Use IModernWorldMovementPolicy only on mutually visible maps whose encoders
+handle Move (all enrolled peers including self) and Correction (mover only).
+Supply a thread-safe server speed, zero when movement is disabled. The ordered
+walk frame supplies only a destination. Its reported speed never sets timing.
+One worker per opted-in connection advances one tile per interval, using
+max(25, 200 - 5 * speed) milliseconds. A single pending destination replaces
+older requests without restarting the timer.
+
+The selected map definition retains its private terrain bytes for the session.
+Each step checks ownership, bounds, terrain and both diagonal neighbors under
+the map lock. The direct route stops at obstructions. There is no automatic
+detour, map transfer, dynamic obstacle handling or position save in this pilot.
+Measure terrain memory and update fanout before production. The two-socket
+fixture uses synthetic wire encoding. Real-client acceptance remains pending.

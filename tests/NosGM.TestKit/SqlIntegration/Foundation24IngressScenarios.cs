@@ -135,8 +135,9 @@ internal static partial class TradeSqlIntegration
 
     // Synthetic output is confined to this loopback fixture. The host owns
     // the real wire codec and must explicitly opt in.
-    private sealed class MapTestPolicy : IngressPolicy, IModernWorldMapEncoder
+    private sealed class MapTestPolicy : IngressPolicy, IModernWorldMovementPolicy
     {
+        public byte MovementSpeed => 10;
         private long _revision;
         public ReadOnlyMemory<byte> EncodeMapUpdate(WorldMapUpdate update)
         {
@@ -144,6 +145,11 @@ internal static partial class TradeSqlIntegration
             Check(map.Revision > _revision && map.MapId == DefinitionKey, "ordered scoped map stream");
             _revision = map.Revision;
             var ids = string.Join(",", map.Occupants.Select(x => x.CharacterId));
+            if (update.Change is WorldMapChange.Move or WorldMapChange.Correction)
+            {
+                var player = map.Occupants.Single();
+                ids += $"|{player.X}|{player.Y}";
+            }
             return System.Text.Encoding.ASCII.GetBytes($"{update.Change}|{ids}\n");
         }
     }
@@ -185,6 +191,37 @@ internal static partial class TradeSqlIntegration
         Equal($"Initial|{a.CharacterId}", await secondReader.ReadLineAsync(token), "new peer sees existing peer");
         Equal($"Enter|{b.CharacterId}", await firstReader.ReadLineAsync(token), "existing peer sees arrival");
         Equal(2, WorldMapPresence.For(scope).Read(world, DefinitionKey).Occupants.Count, "two concurrent TCP peers");
+        Check(!WorldWalkTarget.TryParse("3 walk 1 2 3", out _) &&
+            !WorldWalkTarget.TryParse("3 walk 32768 1 0 10", out _) &&
+            !WorldWalkTarget.TryParse("3 other 1 1 0 10", out _), "strict walk frame");
+        async Task ExpectMove(long id, int x, int y)
+        {
+            string expected = $"Move|{id}|{x}|{y}";
+            Equal(expected, await firstReader.ReadLineAsync(token), "first socket sees authoritative step");
+            Equal(expected, await secondReader.ReadLineAsync(token), "second socket sees same step");
+        }
+        await second.GetStream().WriteAsync(PacketFrame("3 walk 1 0 0 32767", 1), token);
+        await ExpectMove(b.CharacterId, 1, 0);
+        // The seeded map blocks (2,0). Neither that tile nor the diagonal
+        // through its corner may be entered. Corrections stay on the mover.
+        int sequence = 4;
+        foreach (string destination in new[] { "2 0", "2 1", "-1 0", "22 0", "3 0" })
+        {
+            await second.GetStream().WriteAsync(PacketFrame($"{sequence++} walk {destination} 0 99", 1), token);
+            Equal($"Correction|{b.CharacterId}|1|0", await secondReader.ReadLineAsync(token),
+                "blocked, corner, bounds and intermediate obstruction");
+        }
+        await second.GetStream().WriteAsync(PacketFrame($"{sequence++} walk 1 1 0 0", 1), token);
+        await ExpectMove(b.CharacterId, 1, 1);
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        await second.GetStream().WriteAsync(PacketFrame($"{sequence++} walk 4 1 0 32767", 1), token);
+        for (int x = 2; x <= 4; x++) await ExpectMove(b.CharacterId, x, 1);
+        Check(elapsed.ElapsedMilliseconds >= 250, "three steps respect two server intervals despite client speed");
+        var occupants = WorldMapPresence.For(scope).Read(world, DefinitionKey).Occupants;
+        Equal(new WorldMapOccupant(b.CharacterId, 4, 1), occupants.Single(x => x.CharacterId == b.CharacterId),
+            "late map reads use live coordinates");
+        await first.GetStream().WriteAsync(PacketFrame("3 walk 1 1 0 10", 1), token);
+        await ExpectMove(a.CharacterId, 1, 1);
         second.Close();
         Equal($"Leave|{b.CharacterId}", await firstReader.ReadLineAsync(token), "EOF publishes departure");
         Equal(Result.Success, await policies[1].Closed.Task.WaitAsync(token), "second socket released");
@@ -192,8 +229,34 @@ internal static partial class TradeSqlIntegration
         Equal(Result.Success, await policies[0].Closed.Task.WaitAsync(token), "first socket released");
         await server.StopAsync().WaitAsync(token);
         Equal(0, WorldMapPresence.For(scope).Read(world, DefinitionKey).Occupants.Count, "empty after drain");
+        CheckMovementRace(scope, a);
+        Pass("Foundation 32 TCP step synchronization, bounds, speed and corner rejection");
         CheckMapFanout(scope, a);
         Pass("Foundation 31 two loopback TCP peers, SQL identities, initial view, arrival and departure");
+    }
+
+    private static void CheckMovementRace(RuntimePersistenceScope scope, WorldCharacterBootstrap seed)
+    {
+        Guid world = Guid.NewGuid(), lease = Guid.NewGuid();
+        var presence = WorldMapPresence.For(scope);
+        long id = seed.CharacterId;
+        Check(presence.TryEnter(world, lease, seed), "movement race membership");
+        var stream = presence.Subscribe(world, id, lease);
+        Check(stream.TryRead(out _), "initial sync");
+        presence.Step(world, id, lease, seed.Map, 1, 0, false);
+        Check(stream.TryRead(out var frozen) && frozen.Change == WorldMapChange.Correction &&
+            frozen.Map.Occupants.Single().X == 0, "frozen actor remains stationary");
+        Parallel.Invoke(() => presence.Step(world, id, lease, seed.Map, 1, 0, true),
+            () => presence.Leave(world, id, lease));
+        Equal(0, presence.Read(world, DefinitionKey).Occupants.Count, "no resurrection after concurrent close");
+        Guid fresh = Guid.NewGuid();
+        Check(presence.TryEnter(world, fresh, seed), "replacement enters");
+        var replacement = presence.Subscribe(world, id, fresh);
+        Check(replacement.TryRead(out _), "replacement initial view");
+        presence.Step(world, id, lease, seed.Map, 1, 0, true);
+        Check(!replacement.TryRead(out _) && presence.Read(world, DefinitionKey).Occupants.Single().X == 0,
+            "stale movement cannot mutate replacement");
+        presence.Leave(world, id, fresh);
     }
 
     private static void CheckMapFanout(RuntimePersistenceScope scope, WorldCharacterBootstrap seed)
