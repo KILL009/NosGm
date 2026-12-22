@@ -23,7 +23,7 @@ public sealed class WorldMapPresence
 {
     private static readonly ConditionalWeakTable<RuntimePersistenceScope, WorldMapPresence> Scopes = new();
     private readonly object _gate = new();
-    private readonly Dictionary<(Guid World, long Character), (Guid Lease, short Map)> _owners = new();
+    private readonly Dictionary<(Guid World, long Character), (Guid Lease, short Map, string Terrain)> _owners = new();
     private readonly Dictionary<(Guid World, short Map), Dictionary<long, WorldMapOccupant>> _maps = new();
     private readonly Dictionary<(Guid World, short Map), Dictionary<long, Channel<WorldMapUpdate>>> _feeds = new();
     private long _revision;
@@ -45,6 +45,43 @@ public sealed class WorldMapPresence
         // The immutable terrain and origin are captured under the membership lock.
         // Search and its bounded cache never run while holding that lock.
         return await _routes.FindAsync(world, map, origin, target, token).ConfigureAwait(false);
+    }
+
+    // Trusted navigation uses only currently enrolled players on the exact
+    // map terrain. The lease never leaves the internal target handle.
+    internal bool TryCaptureNavigationTarget(Guid world, WorldMapDefinition map, long id,
+        out WorldNavigationTarget target)
+    {
+        lock (_gate)
+        {
+            target = default;
+            var key = (world, map.MapId);
+            if (!_owners.TryGetValue((world, id), out var owner) || owner.Map != map.MapId ||
+                owner.Terrain != map.TerrainVersion ||
+                !_feeds.TryGetValue(key, out var peers) || !peers.ContainsKey(id)) return false;
+            var member = _maps[key][id];
+            target = new(id, owner.Lease, new(member.X, member.Y));
+            return true;
+        }
+    }
+
+    // Called only by the serial map navigation tick after terrain validation.
+    // Recheck the captured target and apply one position atomically with
+    // respect to player departure or movement. No host callback under this lock.
+    internal bool TryCommitNavigationStep(Guid world, WorldMapDefinition map,
+        WorldNavigationTarget expected, WorldNavigationActor actor, RouteCell next)
+    {
+        lock (_gate)
+        {
+            var key = (world, map.MapId);
+            if (!_owners.TryGetValue((world, expected.CharacterId), out var owner) ||
+                owner.Lease != expected.Lease || owner.Map != map.MapId || owner.Terrain != map.TerrainVersion ||
+                !_feeds.TryGetValue(key, out var peers) || !peers.ContainsKey(expected.CharacterId)) return false;
+            var member = _maps[key][expected.CharacterId];
+            if (new RouteCell(member.X, member.Y) != expected.Position) return false;
+            actor.Position = next;
+            return true;
+        }
     }
 
     // Enrollment and the initial view share the same lock as departures.
@@ -102,7 +139,7 @@ public sealed class WorldMapPresence
         lock (_gate)
         {
             var id = character.CharacterId;
-            if (!_owners.TryAdd((world, id), (lease, character.MapId))) return false;
+            if (!_owners.TryAdd((world, id), (lease, character.MapId, character.Map?.TerrainVersion))) return false;
             var key = (world, character.MapId);
             if (!_maps.TryGetValue(key, out var members))
                 _maps.Add(key, members = new());

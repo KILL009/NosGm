@@ -474,3 +474,38 @@ movement after the last confirmed checkpoint. No schema changes, private
 instance positions, or map transfers are included. The fixture checks SQL
 recovery, stale coordinates, wrong ownership, blocked terrain, failed
 confirmation, concurrent bootstrap and EOF over both live RPC transports.
+
+## Foundation 34 — Shared navigation and AI movement pilot
+
+The net11-only BoundedFlowField computes reverse Dijkstra distances and
+adjacent next steps with the strict diagonal policy from Foundation 33.
+It uses a 32-cell path-cost radius, at most 4,096 settled cells and 100,000
+terrain checks; only settled entries can be used even on budget exhaustion.
+The kernel is independent of NosCore code and leaves classic BrushFire intact.
+
+A trusted World host may own a WorldMapNavigation for one base map and
+dispose it on map unload. Register only monsters or already-authorized pets
+and partners. The host assigns eligible monster targets, effective speeds,
+and published packets; the pilot does not spawn real SQL monsters, grant
+mate ownership, calculate damage, or implement packet encoding. It follows
+the exact currently enrolled character lease and terrain version. Movement
+commits only adjacent legal cells; target movement or disconnect invalidates
+the capture before commit. Monsters outside their chase leash return to
+spawn. Pets and partners stop near the owner and are removed on lease loss.
+
+One immutable field per target cell is reused by the group and retained in
+a 16-entry map-local LRU. There are at most 1,024 actors, 256 decisions,
+4 field builds, and 8 individual hybrid fallback searches per tick; a
+round-robin cursor defers excess work. Movement follows the existing server
+speed interval with a 25ms floor. The host supplies the tick schedule, so
+this adds no global timer or background task. On partial tick cancellation
+already committed deltas are returned with Interrupted=true.
+
+The isolated test compares 1,000 field observations against A*, benchmarks
+500 distinct reachable actors pursuing one goal (one sequential strategy
+per sample, cold shared build included in total), and exercises 500 spawned
+synthetic monsters, pets and partners through actual World presence, target
+changes, stale leases, terrain revisions, fallback fairness and LRU capacity.
+The benchmark is CPU navigation work, not a full live server benchmark.
+Classic gameplay, real monster hydration, map instancing, combat and
+client encoding remain separate acceptance work.

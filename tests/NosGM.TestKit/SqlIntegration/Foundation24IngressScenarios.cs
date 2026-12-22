@@ -259,6 +259,7 @@ internal static partial class TradeSqlIntegration
         await CheckPositionCloseRaceAsync(scope, a, token);
         await CheckRouteCacheAsync(a.Map, token);
         CheckRouteAlgorithms();
+        await RunFoundation34NavigationScenariosAsync(scope, a, token);
         await Check250MapMovementAsync(scope, a, token);
         CheckMovementRace(scope, a);
         Pass("Foundation 32 TCP step synchronization, bounds, speed and corner rejection");
