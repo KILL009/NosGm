@@ -106,6 +106,11 @@ public sealed class WorldCharacterCreationService
         if (await active.AnyAsync(c => c.Name == name, token).ConfigureAwait(false))
             return CreationStatus.NameTaken;
 
+        var mapId = starter.MapId;
+        var grid = await db.Map.AsNoTracking().Where(m => m.MapId == mapId)
+            .Select(m => m.Data).SingleOrDefaultAsync(token).ConfigureAwait(false);
+        if (!WorldSpawn.CanEnter(grid, starter.X, starter.Y)) return CreationStatus.MissingProfile;
+
         db.Character.Add(new Character
         {
             AccountId = accountId, Name = name, Slot = request.Slot, Class = (byte)request.Target,

@@ -12,6 +12,20 @@ using NosGm.Domain;
 
 namespace NosGm.DAL
 {
+    internal static class WorldSpawn
+    {
+        // Same row order as Map and terrain rules as GridPos.IsWalkable.
+        // The signed Int16 dimensions keep all offset arithmetic within Int32.
+        internal static bool CanEnter(byte[] data, short x, short y)
+        {
+            if (data == null || data.Length < 4 || x < 0 || y < 0) return false;
+            int width = System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(data);
+            int height = System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(2));
+            if (x >= width || y >= height || data.Length < 4 + width * height) return false;
+            return data[4 + y * width + x] is 0 or 2 or >= 16 and <= 19;
+        }
+    }
+
     // Detached, read-only initialization manifest. In particular, stored
     // inventory location is NOT a grant of ownership, usability or trade authority.
     public sealed record WorldMapDefinition(short MapId, short GridMapId, string Name, int Music);
@@ -82,14 +96,13 @@ namespace NosGm.DAL
                     }).SingleOrDefaultAsync(token).ConfigureAwait(false);
                 if (character == null) return new(WorldEntryIdentityStatus.NotFound);
 
-                // Resolve from the same catalog and transaction. Do not load the map grid
-                // or pull complete catalogs into memory. Missing references must never
-                // silently erase owned rows from the prepared character.
+                // Read only the selected map. Its raw grid never leaves this transaction.
                 var mapId = character.MapId;
                 var map = await context.Map.AsNoTracking().Where(m => m.MapId == mapId)
-                    .Select(m => new { m.MapId, m.GridMapId, m.Name, m.Music })
+                    .Select(m => new { m.MapId, m.GridMapId, m.Name, m.Music, m.Data })
                     .SingleOrDefaultAsync(token).ConfigureAwait(false);
-                if (map == null) return new(WorldEntryIdentityStatus.Unavailable);
+                if (map == null || !WorldSpawn.CanEnter(map.Data, character.MapX, character.MapY))
+                    return new(WorldEntryIdentityStatus.Unavailable);
 
                 var items = await context.ItemInstance.AsNoTracking()
                     .Where(i => i.CharacterId == reservedCharacterId)

@@ -41,8 +41,14 @@ internal static partial class TradeSqlIntegration
 
     private static void SeedDefinitions(DefinitionDaoScope scope, string marker, byte mapByte)
     {
+        // Preserve the catalog marker as the width. Two rows distinguish X from Y.
+        var grid = new byte[4 + 2 * mapByte];
+        grid[0] = mapByte;
+        grid[2] = 2;
+        grid[4 + 2] = 1; // blocked (2, 0)
+        grid[4 + mapByte + 1] = 19;
         var map = new MapDTO { MapId = DefinitionKey, GridMapId = DefinitionKey, Name = marker + "-map",
-            Data = new byte[] { mapByte, 2, 3 } };
+            Data = grid };
         Check(scope.Maps.Insert(map) != null, "map insert");
         map.Data[0] = 99;
         map.Name = "mutated input";

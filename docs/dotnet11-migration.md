@@ -361,3 +361,18 @@ The isolated SQL fixture changes definitions, verifies a fresh read and the old
 detached result, then restores the fixture. The same assertions run after recovery
 and in both live transport scenarios. Map placement, gameplay dispatch and
 real-client validation remain pending. No default runtime switch.
+
+## Foundation 29 — World spawn validation
+
+Creation checks the host profile before inserting the character. Selection
+rechecks the saved position after binding, before publishing the snapshot.
+Both read the selected map's Data in the existing transaction, including
+secondary maps. This adds a full single-map binary read per selection and
+creation attempt reaching the check. Measure the cost before rollout.
+
+A missing, malformed, truncated, blocked or out-of-bounds destination yields
+MissingProfile on creation or Unavailable on selection. Selection follows
+the existing exact lease cleanup path. No automatic relocation or grants.
+The isolated SQL scenarios cover immediate cleanup, repeated close and
+fresh admission after repair. Live occupancy, client synchronization and
+gameplay remain pending.

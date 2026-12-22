@@ -158,9 +158,65 @@ internal static partial class TradeSqlIntegration
         Equal(Result.Success, await coordinator.CloseAsync(), "load failure releases original lease");
         Equal(1, port.Releases, "exactly one cleanup on failure");
 
+        await CheckWorldSpawnAsync(scope, character.CharacterId, token);
         VerifyFoundation26BootstrapScenarios();
         Pass("Foundation 28 scoped map, item and skill metadata with detached refresh");
         Pass("Foundation 26 ownership-scoped read-only character bootstrap, durable item/skill/quicklist, denied and failed load");
+    }
+
+    private static async Task CheckWorldSpawnAsync(RuntimePersistenceScope scope, long id, CancellationToken token)
+    {
+        using var db = CreateSecondaryDefinitionContext();
+        var player = db.Character.Single(c => c.CharacterId == id);
+        var map = db.Map.Single(m => m.MapId == DefinitionKey);
+        var original = map.Data;
+        var originalX = player.MapX;
+        var originalY = player.MapY;
+        async Task Reject(short x, short y, byte[] grid)
+        {
+            player.MapX = x;
+            player.MapY = y;
+            map.Data = grid;
+            db.SaveChanges();
+            var port = new SessionTestPort();
+            var session = new ModernWorldSessionAdmission(scope, port);
+            Equal(Result.Success, (await session.AdmitAsync(EntryOwner, token)).Status, "admit before spawn check");
+            Equal(new WorldSessionAdmissionResult(Result.Unavailable),
+                await session.SelectCharacterAsync(0, token), "invalid spawn publishes nothing");
+            Check(port.Binds == 1 && port.Character == id && port.Disconnects == 1 && port.Releases == 1,
+                "invalid position immediately releases exact reservation");
+            Equal(Result.Success, await session.CloseAsync(), "subsequent close succeeds");
+            Equal(1, port.Releases, "no second release");
+        }
+        try
+        {
+            await Reject(-1, 0, original);
+            await Reject(0, -1, original);
+            await Reject(22, 0, original);
+            await Reject(0, 2, original);
+            await Reject(2, 0, original);
+            await Reject(0, 0, new byte[] { 1, 0, 1 });
+            await Reject(0, 0, new byte[] { 2, 0, 2, 0, 0 });
+            await Reject(0, 0, new byte[] { 0, 0, 1, 0, 0 });
+            player.MapX = 21;
+            player.MapY = 1;
+            map.Data = original;
+            db.SaveChanges();
+            var recovered = new ModernWorldSessionAdmission(scope, new SessionTestPort());
+            Equal(Result.Success, (await recovered.AdmitAsync(EntryOwner, token)).Status, "fresh admission");
+            var result = await recovered.SelectCharacterAsync(0, token);
+            Check(result.Status == Result.Success && result.Bootstrap is { MapX: 21, MapY: 1 },
+                "last valid cell accepted after repair");
+            Equal(Result.Success, await recovered.CloseAsync(), "release recovered session");
+        }
+        finally
+        {
+            map.Data = original;
+            player.MapX = originalX;
+            player.MapY = originalY;
+            db.SaveChanges();
+        }
+        Pass("Foundation 29 World spawn validation, exact cleanup and re-entry");
     }
 
     private static void VerifyFoundation26BootstrapScenarios()

@@ -47,6 +47,10 @@ internal static partial class TradeSqlIntegration
                 && request.Target == targets[i], "wire job mapping");
             Equal(CreationStatus.MissingProfile, await session.CreateJobAsync(request, martial, token), "wrong starter");
             var profile = Profile(targets[i]);
+            Equal(CreationStatus.MissingProfile,
+                await session.CreateJobAsync(request, profile with { X = 2, Y = 0 }, token), "blocked spawn");
+            Equal(CreationStatus.MissingProfile,
+                await session.CreateJobAsync(request, profile with { Y = 2 }, token), "outside map");
             Equal(CreationStatus.Created, await session.CreateJobAsync(request, profile, token), "direct creation");
             Equal(CreationStatus.SlotOccupied, await session.CreateJobAsync(request, profile, token), "occupied slot");
             Equal(CreationStatus.NameTaken, await session.CreateJobAsync(request with { Slot = 3 }, profile, token), "name reuse");
