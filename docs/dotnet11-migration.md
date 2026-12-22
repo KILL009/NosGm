@@ -425,3 +425,31 @@ the map lock. The direct route stops at obstructions. There is no automatic
 detour, map transfer, dynamic obstacle handling or position save in this pilot.
 Measure terrain memory and update fanout before production. The two-socket
 fixture uses synthetic wire encoding. Real-client acceptance remains pending.
+
+## Foundation 33 — Bounded path search and detours
+
+The modern PathFinder project adds A* and an independent strict-corner jump
+point search candidate over the same terrain predicate. Both return adjacent
+cells, exclude the origin, include the destination, and report budget
+exhaustion separately from unreachable destinations. Search caps are
+100,000 terrain checks, 4,096 expanded nodes and 512 output cells per request.
+The existing net481 A* and tests remain in place.
+
+The World pilot uses bounded A* by default. One planned route is followed
+at the existing server-controlled step interval and replanned on retarget.
+Every executed cell is revalidated against the lease and terrain. The
+per-host cache is LRU, limited to 128 entries, scoped by world, map ID,
+exact terrain SHA256 and endpoints; at most eight searches run concurrently.
+The grid remains immutable during a session. No cache entry survives a
+different terrain version. No SQL queries or host callbacks occur inside
+the map membership lock.
+
+The SQL fixture compares both strategies with the classic A* on 500 seeded
+small maps, and logs p50/p95/p99, requests/sec, CPU time, allocations and
+working-set change on 250 identical seeded route requests. These are
+in-process search measurements, not a full game server load test.
+The two TCP peers exercise legal detours, blocked targets and speed pacing.
+NosCoreIO/NosCore.PathFinder (f9ea5dac38b4ac5ad7498457946f213932b53eb3)
+was reviewed as an architectural reference; the strict-collision implementation
+does not import that library or its cache. Real-client acceptance and
+durable position checkpoints remain separate work.

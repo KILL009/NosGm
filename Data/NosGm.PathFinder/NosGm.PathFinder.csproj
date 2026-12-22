@@ -87,6 +87,7 @@
     <Compile Include="PathNode.cs" />
     <Compile Include="BinaryHeap.cs" />
     <Compile Include="AStarPathFinder.cs" />
+    <Compile Include="BoundedRouteSearch.cs" Condition="'$(TargetFramework)' == 'net11.0'" />
     <Compile Include="BrushFireMap.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

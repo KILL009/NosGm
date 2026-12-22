@@ -33,7 +33,13 @@ namespace NosGm.DAL
         private readonly byte[] _terrain;
 
         internal WorldMapDefinition(short mapId, short gridMapId, string name, int music, byte[] terrain)
-            : this(mapId, gridMapId, name, music) => _terrain = terrain;
+            : this(mapId, gridMapId, name, music)
+        {
+            _terrain = terrain;
+            TerrainVersion = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(terrain));
+        }
+
+        public string TerrainVersion { get; }
 
         public bool CanEnter(short x, short y) => WorldSpawn.CanEnter(_terrain, x, y);
     }

@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using NosGm.Core.Networking.Modern;
 using NosGm.DAL;
+using NosGm.PathFinder;
 using NosGm.World.Runtime;
 using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
 using static SyntheticWorldFrames;
@@ -205,12 +206,21 @@ internal static partial class TradeSqlIntegration
         // The seeded map blocks (2,0). Neither that tile nor the diagonal
         // through its corner may be entered. Corrections stay on the mover.
         int sequence = 4;
-        foreach (string destination in new[] { "2 0", "2 1", "-1 0", "22 0", "3 0" })
+        foreach (string destination in new[] { "2 0", "-1 0", "22 0" })
         {
             await second.GetStream().WriteAsync(PacketFrame($"{sequence++} walk {destination} 0 99", 1), token);
             Equal($"Correction|{b.CharacterId}|1|0", await secondReader.ReadLineAsync(token),
-                "blocked, corner, bounds and intermediate obstruction");
+                "blocked or outside destination");
         }
+        await second.GetStream().WriteAsync(PacketFrame($"{sequence++} walk 3 0 0 32767", 1), token);
+        await ExpectMove(b.CharacterId, 1, 1);
+        await ExpectMove(b.CharacterId, 2, 1);
+        await ExpectMove(b.CharacterId, 3, 1);
+        await ExpectMove(b.CharacterId, 3, 0);
+        // A diagonal crossing the blocked corner (2,0) must take two legal cells.
+        await second.GetStream().WriteAsync(PacketFrame($"{sequence++} walk 2 1 0 0", 1), token);
+        await ExpectMove(b.CharacterId, 3, 1);
+        await ExpectMove(b.CharacterId, 2, 1);
         await second.GetStream().WriteAsync(PacketFrame($"{sequence++} walk 1 1 0 0", 1), token);
         await ExpectMove(b.CharacterId, 1, 1);
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
@@ -229,10 +239,140 @@ internal static partial class TradeSqlIntegration
         Equal(Result.Success, await policies[0].Closed.Task.WaitAsync(token), "first socket released");
         await server.StopAsync().WaitAsync(token);
         Equal(0, WorldMapPresence.For(scope).Read(world, DefinitionKey).Occupants.Count, "empty after drain");
+        await CheckRouteCacheAsync(a.Map, token);
+        CheckRouteAlgorithms();
         CheckMovementRace(scope, a);
         Pass("Foundation 32 TCP step synchronization, bounds, speed and corner rejection");
         CheckMapFanout(scope, a);
         Pass("Foundation 31 two loopback TCP peers, SQL identities, initial view, arrival and departure");
+    }
+
+    private static async Task CheckRouteCacheAsync(WorldMapDefinition map, CancellationToken token)
+    {
+        var cache = new WorldRouteCache();
+        var world = Guid.NewGuid();
+        var origin = new RouteCell(0, 0);
+        var goal = new RouteCell(3, 0);
+        var first = await cache.FindAsync(world, map, origin, goal, token);
+        var reused = await cache.FindAsync(world, map, origin, goal, token);
+        Check(first.Status == RouteStatus.Found && ReferenceEquals(first.Steps, reused.Steps),
+            "same immutable terrain and endpoints reuse a route");
+        var other = await cache.FindAsync(Guid.NewGuid(), map, origin, goal, token);
+        Check(!ReferenceEquals(first.Steps, other.Steps), "different world never shares cached route");
+        for (int n = 0; n <= WorldRouteCache.Capacity; n++)
+            await cache.FindAsync(Guid.NewGuid(), map, origin, goal, token);
+        Equal(WorldRouteCache.Capacity, cache.Count, "strict cache entry limit");
+        var evicted = await cache.FindAsync(world, map, origin, goal, token);
+        Check(!ReferenceEquals(first.Steps, evicted.Steps), "least recent route evicted");
+        Pass("Foundation 33 immutable terrain route cache and bounded eviction");
+    }
+
+    private static void CheckRouteAlgorithms()
+    {
+        static double Validate(RouteCell start, RouteCell goal, bool[,] grid, RouteResult result)
+        {
+            if (result.Status != RouteStatus.Found) return double.PositiveInfinity;
+            bool Open(short x, short y) => x >= 0 && y >= 0 && x < grid.GetLength(0) &&
+                y < grid.GetLength(1) && grid[x, y];
+            double cost = 0;
+            foreach (var next in result.Steps)
+            {
+                int dx = Math.Abs(next.X - start.X), dy = Math.Abs(next.Y - start.Y);
+                Check(dx <= 1 && dy <= 1 && dx + dy > 0 && Open(next.X, next.Y) &&
+                    (dx == 0 || dy == 0 || (Open(start.X, next.Y) && Open(next.X, start.Y))), "validated route cell");
+                cost += dx + dy == 2 ? Math.Sqrt(2) : 1;
+                start = next;
+            }
+            Equal(goal, start, "route reaches exact requested goal");
+            return cost;
+        }
+        static (bool[,] Grid, RouteCell Start, RouteCell Goal) Sample(int seed, int size)
+        {
+            var rng = new Random(seed);
+            var grid = new bool[size, size];
+            for (int x = 0; x < size; x++)
+            for (int y = 0; y < size; y++)
+                grid[x, y] = rng.NextDouble() >= .23;
+            var start = new RouteCell((short)rng.Next(size), (short)rng.Next(size));
+            var goal = new RouteCell((short)rng.Next(size), (short)rng.Next(size));
+            grid[start.X, start.Y] = grid[goal.X, goal.Y] = true;
+            return (grid, start, goal);
+        }
+        static RouteResult Find((bool[,] Grid, RouteCell Start, RouteCell Goal) input, bool jump) =>
+            BoundedRouteSearch.Find(input.Start, input.Goal,
+                (x, y) => x >= 0 && y >= 0 && x < input.Grid.GetLength(0) && y < input.Grid.GetLength(1) &&
+                    input.Grid[x, y], jump);
+
+        // The previously shipped A* supplies independent results for small maps.
+        for (int seed = 0; seed < 500; seed++)
+        {
+            var input = Sample(seed, 12);
+            var (grid, start, goal) = input;
+            var legacy = Enumerable.Range(0, 12).Select(x =>
+                Enumerable.Range(0, 12).Select(y => new GridPos
+                {
+                    X = (short)x, Y = (short)y, Value = grid[x, y] ? (byte)0 : (byte)1
+                }).ToArray()).ToArray();
+            var expected = AStarPathFinder.FindPath(legacy[start.X][start.Y], legacy[goal.X][goal.Y], legacy);
+            var astar = Find(input, false);
+            var jps = Find(input, true);
+            Check(astar.Status != RouteStatus.BudgetExceeded && astar.Status == jps.Status,
+                "small-grid reachability parity");
+            Equal(expected.Count > 0, astar.Status == RouteStatus.Found, "legacy reachability parity");
+            var a = Validate(start, goal, grid, astar);
+            var b = Validate(start, goal, grid, jps);
+            Check(a == b || Math.Abs(a - b) < 1e-6, "strict collision shortest path parity");
+            if (expected.Count > 0)
+            {
+                var cells = expected.Where(c => c.X != start.X || c.Y != start.Y)
+                    .Select(c => new RouteCell(c.X, c.Y)).ToArray();
+                var oldCost = Validate(start, goal, grid, new RouteResult(RouteStatus.Found, cells, 0));
+                Check(Math.Abs(a - oldCost) < 1e-6, "legacy shortest path cost parity");
+            }
+        }
+
+        // Identical 250-player request set, independent of SQL and wire output.
+        // Large graphs may exhaust either budget; never treat exhaustion as a route.
+        var inputs = Enumerable.Range(0, 250).Select(n => Sample(n + 1000, 64)).ToArray();
+        var results = new RouteResult[2][];
+        for (int algorithm = 0; algorithm < results.Length; algorithm++)
+        {
+            bool jump = algorithm == 1;
+            var times = new double[inputs.Length];
+            var allocations = new long[inputs.Length];
+            var output = results[algorithm] = new RouteResult[inputs.Length];
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            TimeSpan cpuStart = process.TotalProcessorTime;
+            long ramStart = process.WorkingSet64;
+            var wall = System.Diagnostics.Stopwatch.StartNew();
+            Parallel.For(0, inputs.Length, new ParallelOptions { MaxDegreeOfParallelism = 8 }, n =>
+            {
+                long alloc = GC.GetAllocatedBytesForCurrentThread();
+                long tick = System.Diagnostics.Stopwatch.GetTimestamp();
+                output[n] = Find(inputs[n], jump);
+                times[n] = System.Diagnostics.Stopwatch.GetElapsedTime(tick).TotalMilliseconds;
+                allocations[n] = GC.GetAllocatedBytesForCurrentThread() - alloc;
+            });
+            wall.Stop();
+            process.Refresh();
+            Array.Sort(times);
+            double P(double q) => times[(int)Math.Ceiling(times.Length * q) - 1];
+            Console.WriteLine(FormattableString.Invariant(
+                $"[ROUTE-BENCH] {(jump ? "JPS" : "A*")} requests=250 found={output.Count(r => r.Status == RouteStatus.Found)} budget={output.Count(r => r.Status == RouteStatus.BudgetExceeded)} p50_ms={P(.50):F3} p95_ms={P(.95):F3} p99_ms={P(.99):F3} rps={inputs.Length / Math.Max(.001, wall.Elapsed.TotalSeconds):F1} cpu_ms={(process.TotalProcessorTime - cpuStart).TotalMilliseconds:F1} allocated_bytes={allocations.Sum()} working_set_delta={process.WorkingSet64 - ramStart}"));
+            for (int n = 0; n < inputs.Length; n++)
+                Validate(inputs[n].Start, inputs[n].Goal, inputs[n].Grid, output[n]);
+        }
+        for (int n = 0; n < inputs.Length; n++)
+        {
+            var a = results[0][n];
+            var b = results[1][n];
+            if (a.Status == RouteStatus.BudgetExceeded || b.Status == RouteStatus.BudgetExceeded) continue;
+            Equal(a.Status, b.Status, "250-player reachability parity within budget");
+            var costA = Validate(inputs[n].Start, inputs[n].Goal, inputs[n].Grid, a);
+            var costB = Validate(inputs[n].Start, inputs[n].Goal, inputs[n].Grid, b);
+            Check(costA == costB || Math.Abs(costA - costB) < 1e-6, "250-player route cost parity");
+        }
+        Pass("Foundation 33 A* and strict JPS oracle and 250-player route benchmark");
     }
 
     private static void CheckMovementRace(RuntimePersistenceScope scope, WorldCharacterBootstrap seed)

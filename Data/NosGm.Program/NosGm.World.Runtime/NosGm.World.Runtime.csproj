@@ -13,6 +13,7 @@
     <Error Text="The modern World runtime requires NosGmNet11Pilot=true and legacy mode disabled." />
   </Target>
   <ItemGroup>
+    <ProjectReference Include="../../NosGm.PathFinder/NosGm.PathFinder.csproj" />
     <ProjectReference Include="../../NosGm.Core/NosGm.Core.csproj" />
     <ProjectReference Include="../../NosGm.Master.Library/Modern/NosGm.Master.Library.csproj" />
     <ProjectReference Include="../../NosGm.DAL/Modern/NosGm.DAL/NosGm.DAL.csproj" />

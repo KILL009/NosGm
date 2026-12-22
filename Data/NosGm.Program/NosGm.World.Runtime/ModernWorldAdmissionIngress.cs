@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Threading.Tasks;
 using NosGm.Core.Networking.Modern;
 using NosGm.DAL;
+using NosGm.PathFinder;
 using NosGm.Master.Library.Client;
 using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
 
@@ -256,14 +257,43 @@ namespace NosGm.World.Runtime
                     while (Live(Reserved, token))
                     {
                         byte speed = policy.MovementSpeed;
-                        bool more = await _admission.StepAsync(map, target.X, target.Y, speed != 0, token)
-                            .ConfigureAwait(false);
-                        // Preserve the legacy interval with a floor for extreme speeds.
-                        // Even a completed/blocked request pays the interval. Retargeting
-                        // replaces pending work without resetting the cooldown.
-                        await Task.Delay(Math.Max(25, 200 - 5 * speed), token).ConfigureAwait(false);
-                        if (reader.TryRead(out var latest)) target = latest;
-                        else if (!more) break;
+                        bool more = false;
+                        var route = speed == 0 ? null :
+                            await _admission.PlanRouteAsync(map, target.X, target.Y, token).ConfigureAwait(false);
+                        if (route is { Status: RouteStatus.Found } found)
+                        {
+                            // Advance along a single plan until retargeting, failure, or arrival.
+                            for (int n = 0; n < found.Steps.Count && Live(Reserved, token); n++)
+                            {
+                                speed = policy.MovementSpeed;
+                                var next = found.Steps[n];
+                                var advanced = await _admission.StepAsync(map, next.X, next.Y, speed != 0, token)
+                                    .ConfigureAwait(false);
+                                await Task.Delay(Math.Max(25, 200 - 5 * speed), token).ConfigureAwait(false);
+                                if (reader.TryRead(out var replacement))
+                                {
+                                    target = replacement;
+                                    more = true;
+                                    break;
+                                }
+                                if (!advanced) break;
+                            }
+                            // Identical destinations must still pay the cooldown.
+                            if (found.Steps.Count == 0)
+                                await Task.Delay(Math.Max(25, 200 - 5 * speed), token).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await _admission.StepAsync(map, target.X, target.Y, false, token).ConfigureAwait(false);
+                            await Task.Delay(Math.Max(25, 200 - 5 * speed), token).ConfigureAwait(false);
+                        }
+
+                        if (reader.TryRead(out var latest))
+                        {
+                            target = latest;
+                            more = true;
+                        }
+                        if (!more) break;
                     }
                     if (!Live(Reserved, token)) return;
                 }

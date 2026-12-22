@@ -80,6 +80,20 @@ namespace NosGm.World.Runtime
             finally { _gate.Release(); }
         }
 
+        internal async Task<NosGm.PathFinder.RouteResult?> PlanRouteAsync(WorldMapDefinition map,
+            short x, short y, CancellationToken token)
+        {
+            await _gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                return Alive && _characterId != 0 && !token.IsCancellationRequested
+                    ? await _presence.PlanAsync(_worldId, _characterId, _lease, map, new(x, y), token)
+                        .ConfigureAwait(false)
+                    : null;
+            }
+            finally { _gate.Release(); }
+        }
+
         internal async Task<bool> StepAsync(WorldMapDefinition map, short x, short y, bool canMove, CancellationToken token)
         {
             await _gate.WaitAsync(token).ConfigureAwait(false);

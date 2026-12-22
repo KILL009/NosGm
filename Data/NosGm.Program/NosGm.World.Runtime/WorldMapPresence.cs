@@ -4,6 +4,9 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using NosGm.DAL;
+using NosGm.PathFinder;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace NosGm.World.Runtime;
 
@@ -24,6 +27,25 @@ public sealed class WorldMapPresence
     private readonly Dictionary<(Guid World, short Map), Dictionary<long, WorldMapOccupant>> _maps = new();
     private readonly Dictionary<(Guid World, short Map), Dictionary<long, Channel<WorldMapUpdate>>> _feeds = new();
     private long _revision;
+    private readonly WorldRouteCache _routes = new();
+
+    internal async Task<RouteResult?> PlanAsync(Guid world, long id, Guid lease, WorldMapDefinition map,
+        RouteCell target, CancellationToken token)
+    {
+        RouteCell origin;
+        lock (_gate)
+        {
+            if (!_owners.TryGetValue((world, id), out var owner) || owner.Lease != lease ||
+                owner.Map != map.MapId) return null;
+            var key = (world, owner.Map);
+            if (!_feeds.TryGetValue(key, out var peers) || !peers.ContainsKey(id)) return null;
+            var current = _maps[key][id];
+            origin = new(current.X, current.Y);
+        }
+        // The immutable terrain and origin are captured under the membership lock.
+        // Search and its bounded cache never run while holding that lock.
+        return await _routes.FindAsync(world, map, origin, target, token).ConfigureAwait(false);
+    }
 
     // Enrollment and the initial view share the same lock as departures.
     // Only prepared, opted-in sessions see each other. Never run a host
@@ -105,7 +127,7 @@ public sealed class WorldMapPresence
             if (current.X == x && current.Y == y) return false;
             short nx = (short)(current.X + Math.Sign(x - current.X));
             short ny = (short)(current.Y + Math.Sign(y - current.Y));
-            if (!canMove || !map.CanEnter(x, y) || !map.CanEnter(nx, ny) ||
+            if (!canMove || Math.Abs(x - current.X) > 1 || Math.Abs(y - current.Y) > 1 || !map.CanEnter(x, y) || !map.CanEnter(nx, ny) ||
                 (nx != current.X && ny != current.Y &&
                  (!map.CanEnter(nx, current.Y) || !map.CanEnter(current.X, ny))))
             {
@@ -118,7 +140,7 @@ public sealed class WorldMapPresence
             var next = new WorldMapOccupant(id, nx, ny);
             members[id] = next;
             Notify(peers, WorldMapChange.Move, world, owner.Map, ++_revision, next);
-            return nx != x || ny != y;
+            return true;
         }
     }
 
