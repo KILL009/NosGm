@@ -21,6 +21,8 @@
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation15ServiceScenarios.cs" Link="Foundation15ServiceScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation22IdentityScenarios.cs" Link="Foundation22IdentityScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation23SessionScenarios.cs" Link="Foundation23SessionScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation24IngressScenarios.cs" Link="Foundation24IngressScenarios.cs" />
+    <Compile Include="..\NosGM.CoreRuntime.SelfTest\SyntheticWorldFrames.cs" Link="SyntheticWorldFrames.cs" />
     <None Include="..\..\Database\Migrations\20260720_GmCase.sql" Link="GmCase.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Database\Migrations\20260720_GmSanctionAction.sql" Link="GmSanctionAction.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Database\Migrations\20260720_ItemTrace.sql" Link="ItemTrace.sql" CopyToOutputDirectory="PreserveNewest" />

@@ -1,0 +1,240 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using NosGm.Core.Networking.Modern;
+using NosGm.DAL;
+using NosGm.Master.Library.Client;
+using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
+
+namespace NosGm.World.Runtime
+{
+    public enum WorldEntryAction { Reject, NeedMore, Admit }
+
+    public readonly record struct WorldEntryDecision(WorldEntryAction Action, string CanonicalAccountName = null);
+
+    /// <summary>
+    /// Trusted per-connection application policy, not a protocol parser supplied
+    /// by this pilot. Implement the complete authorized entry exchange, canonical
+    /// name/region resolution, mode, IP, configuration and packet policy here.
+    /// All callbacks must honor cancellation. No default implementation.
+    /// Character reservation is NOT gameplay authorization.
+    /// </summary>
+    public interface IModernWorldAdmissionPolicy
+    {
+        ValueTask<bool> AcceptParameterAsync(ModernTcpConnection connection, int sessionId,
+            ushort initialPacketId, CancellationToken token);
+        ValueTask<WorldEntryDecision> ReadEntryAsync(ModernTcpConnection connection, string orderedFrame,
+            CancellationToken token);
+        ValueTask AccountReadyAsync(ModernTcpConnection connection, long accountId, CancellationToken token);
+        ValueTask<byte?> ReadCharacterSlotAsync(ModernTcpConnection connection, string orderedFrame,
+            CancellationToken token);
+        ValueTask CharacterReservedAsync(ModernTcpConnection connection, long accountId, long characterId,
+            CancellationToken token);
+        ValueTask ClosedAsync(ModernTcpConnection connection, TcpCloseReason reason, Result releaseResult);
+    }
+
+    /// <summary>Explicit host operational limits, not client/gameplay values.
+    /// The configured authority TTL must be supplied by the trusted host.</summary>
+    public sealed class WorldAdmissionIngressOptions
+    {
+        public int MaximumEntryFrames { get; }
+        public TimeSpan EntryTimeout { get; }
+        public TimeSpan HeartbeatInterval { get; }
+
+        public WorldAdmissionIngressOptions(int maximumEntryFrames, TimeSpan entryTimeout,
+            TimeSpan heartbeatInterval, TimeSpan authoritySessionTtl)
+        {
+            if (maximumEntryFrames <= 0) throw new ArgumentOutOfRangeException(nameof(maximumEntryFrames));
+            if (!ValidDelay(entryTimeout)) throw new ArgumentOutOfRangeException(nameof(entryTimeout));
+            if (!ValidDelay(authoritySessionTtl)) throw new ArgumentOutOfRangeException(nameof(authoritySessionTtl));
+            if (!ValidDelay(heartbeatInterval) || heartbeatInterval.Ticks > authoritySessionTtl.Ticks / 2)
+                throw new ArgumentOutOfRangeException(nameof(heartbeatInterval));
+            MaximumEntryFrames = maximumEntryFrames;
+            EntryTimeout = entryTimeout;
+            HeartbeatInterval = heartbeatInterval;
+        }
+
+        private static bool ValidDelay(TimeSpan value) =>
+            value.TotalMilliseconds >= 1 && value.TotalMilliseconds <= int.MaxValue;
+    }
+
+    /// <summary>
+    /// Connect the real ordered World ingress to the exact-lease coordinator.
+    /// One instance and one trusted policy per connection. Only opt-in loopback
+    /// admission/selection is supported; after reservation no gameplay packet
+    /// is dispatched. Existing production listener and protocol stay unchanged.
+    /// </summary>
+    internal sealed class ModernWorldAdmissionIngress : IModernWorldIngress
+    {
+        private const int Negotiating = 0, Collecting = 1, AccountReady = 2, Reserved = 3, Closing = 4;
+        private readonly ModernTcpConnection _connection;
+        private readonly ModernWorldSessionAdmission _admission;
+        private readonly IModernWorldAdmissionPolicy _policy;
+        private readonly WorldAdmissionIngressOptions _options;
+        private readonly CancellationTokenSource _stop = new();
+        private readonly CancellationTokenSource _entryDone = new();
+        private Task _entryTimer = Task.CompletedTask;
+        private Task _heartbeat = Task.CompletedTask;
+        private int _stage, _entryFrames, _closed;
+
+        internal ModernWorldAdmissionIngress(ModernTcpConnection connection, ModernWorldSessionAdmission admission,
+            IModernWorldAdmissionPolicy policy, WorldAdmissionIngressOptions options)
+        {
+            _connection = connection ?? throw new ArgumentNullException(nameof(connection));
+            _admission = admission ?? throw new ArgumentNullException(nameof(admission));
+            _policy = policy ?? throw new ArgumentNullException(nameof(policy));
+            _options = options ?? throw new ArgumentNullException(nameof(options));
+        }
+
+        private bool Live(int stage, CancellationToken token) =>
+            Volatile.Read(ref _stage) == stage && _connection.IsConnected && !token.IsCancellationRequested;
+
+        public async ValueTask<bool> OnParameterAsync(ModernTcpConnection connection, int sessionId,
+            ushort initialPacketId, CancellationToken token)
+        {
+            if (!ReferenceEquals(connection, _connection) || sessionId <= 0 || !connection.IsConnected ||
+                token.IsCancellationRequested ||
+                Interlocked.CompareExchange(ref _stage, Collecting, Negotiating) != Negotiating)
+                return false;
+            // Unlike the initial transport handshake timeout, this bound covers
+            // the complete application entry and its asynchronous admission.
+            _entryTimer = ExpireEntryAsync();
+            return await _policy.AcceptParameterAsync(connection, sessionId, initialPacketId, token)
+                .ConfigureAwait(false) && Live(Collecting, token);
+        }
+
+        public async ValueTask OnPacketAsync(ModernTcpConnection connection, string packet, CancellationToken token)
+        {
+            if (!ReferenceEquals(connection, _connection) || connection.NegotiatedWorldSessionId <= 0 ||
+                !connection.IsConnected || token.IsCancellationRequested)
+            {
+                Disconnect();
+                return;
+            }
+
+            if (Live(Collecting, token))
+            {
+                if (++_entryFrames > _options.MaximumEntryFrames) { Disconnect(); return; }
+                var decision = await _policy.ReadEntryAsync(connection, packet, token).ConfigureAwait(false);
+                if (!Live(Collecting, token)) { Disconnect(); return; }
+                if (decision.Action == WorldEntryAction.NeedMore)
+                {
+                    if (_entryFrames == _options.MaximumEntryFrames) Disconnect();
+                    return;
+                }
+                if (decision.Action != WorldEntryAction.Admit || string.IsNullOrWhiteSpace(decision.CanonicalAccountName))
+                {
+                    Disconnect();
+                    return;
+                }
+
+                var result = await _admission.AdmitAsync(decision.CanonicalAccountName, token).ConfigureAwait(false);
+                if (result.Status != Result.Success || !Live(Collecting, token) ||
+                    Interlocked.CompareExchange(ref _stage, AccountReady, Collecting) != Collecting)
+                {
+                    Disconnect();
+                    return;
+                }
+                _entryDone.Cancel();
+                if (!Live(AccountReady, token)) { Disconnect(); return; }
+                _heartbeat = HeartbeatAsync();
+                await _policy.AccountReadyAsync(connection, result.AccountId, token).ConfigureAwait(false);
+                if (!Live(AccountReady, token)) Disconnect();
+                return;
+            }
+
+            if (Live(AccountReady, token))
+            {
+                byte? slot = await _policy.ReadCharacterSlotAsync(connection, packet, token).ConfigureAwait(false);
+                if (!slot.HasValue || !Live(AccountReady, token)) { Disconnect(); return; }
+                var result = await _admission.SelectCharacterAsync(slot.Value, token).ConfigureAwait(false);
+                if (result.Status != Result.Success || !Live(AccountReady, token) ||
+                    Interlocked.CompareExchange(ref _stage, Reserved, AccountReady) != AccountReady)
+                {
+                    Disconnect();
+                    return;
+                }
+                if (!Live(Reserved, token)) { Disconnect(); return; }
+                await _policy.CharacterReservedAsync(connection, result.AccountId, result.CharacterId, token)
+                    .ConfigureAwait(false);
+                if (!Live(Reserved, token)) Disconnect();
+                return;
+            }
+
+            // Reservation is not gameplay readiness. No packet can fall through
+            // to an unported handler or implicitly change a selected character.
+            Disconnect();
+        }
+
+        private async Task ExpireEntryAsync()
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, _entryDone.Token);
+            try
+            {
+                await Task.Delay(_options.EntryTimeout, linked.Token).ConfigureAwait(false);
+                if (Interlocked.CompareExchange(ref _stage, Closing, Collecting) == Collecting)
+                    _connection.Disconnect();
+            }
+            catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+        }
+
+        private async Task HeartbeatAsync()
+        {
+            try
+            {
+                using var timer = new PeriodicTimer(_options.HeartbeatInterval);
+                while (await timer.WaitForNextTickAsync(_stop.Token).ConfigureAwait(false))
+                {
+                    int stage = Volatile.Read(ref _stage);
+                    if ((stage != AccountReady && stage != Reserved) || !_connection.IsConnected) return;
+                    if (await _admission.PulseAsync(_stop.Token).ConfigureAwait(false) != Result.Success)
+                    {
+                        Disconnect();
+                        return;
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+            catch (Exception) { Disconnect(); } // Never report raw packet/RPC data.
+        }
+
+        private void Disconnect()
+        {
+            Interlocked.Exchange(ref _stage, Closing);
+            _connection.Disconnect();
+        }
+
+        public async ValueTask OnClosedAsync(ModernTcpConnection connection, TcpCloseReason reason)
+        {
+            if (!ReferenceEquals(connection, _connection) || Interlocked.Exchange(ref _closed, 1) != 0) return;
+            Interlocked.Exchange(ref _stage, Closing);
+            try
+            {
+                // Stop scheduling before exact release. The coordinator handles
+                // active RPCs and never reuses the canceled connection token.
+                try { _stop.Cancel(); }
+                catch (AggregateException) { /* Cleanup must still run. */ }
+                var release = await _admission.CloseAsync().ConfigureAwait(false);
+                await Task.WhenAll(_entryTimer, _heartbeat).ConfigureAwait(false);
+                await _policy.ClosedAsync(connection, reason, release).ConfigureAwait(false);
+            }
+            finally
+            {
+                _entryDone.Dispose();
+                _stop.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Factory for the existing loopback ModernTcpServer session
+    /// callback. Shared authority and persistence are owned by the host and
+    /// drained after server stop. A fresh policy is mandatory for each socket.</summary>
+    public static class ModernWorldAdmissionSessions
+    {
+        public static IModernTcpSession Create(ModernTcpConnection connection, Guid worldId,
+            RuntimePersistenceScope persistence, ModernWorldPermitAdmission authority,
+            IModernWorldAdmissionPolicy policy, WorldAdmissionIngressOptions options) =>
+            new ModernWorldIngressSession(new ModernWorldAdmissionIngress(connection,
+                new ModernWorldSessionAdmission(connection, worldId, persistence, authority), policy, options));
+    }
+}

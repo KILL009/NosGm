@@ -478,6 +478,8 @@ internal static partial class TradeSqlIntegration
         FinalState();
         RunFoundation23SessionScenarios();
         FinalState();
+        RunFoundation24IngressScenarios();
+        FinalState();
 #endif
     }
 
