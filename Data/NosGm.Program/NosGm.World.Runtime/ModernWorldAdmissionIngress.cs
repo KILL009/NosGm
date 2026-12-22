@@ -8,6 +8,16 @@ using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
 
 namespace NosGm.World.Runtime
 {
+    // Optional host extension. Return null for ordinary selection. Extract the command
+    // only after validating the ordered frame and enforcing host packet policy.
+    public interface IModernJobCreationPolicy
+    {
+        string ReadJobCommand(ModernTcpConnection connection, string orderedFrame);
+        JobStarter ResolveStarter(NosGm.Domain.ClassType target);
+        ValueTask CreationCompletedAsync(ModernTcpConnection connection, CreationStatus status,
+            byte slot, CancellationToken token);
+    }
+
     public enum WorldEntryAction { Reject, NeedMore, Admit }
 
     public readonly record struct WorldEntryDecision(WorldEntryAction Action, string CanonicalAccountName = null);
@@ -145,6 +155,18 @@ namespace NosGm.World.Runtime
 
             if (Live(AccountReady, token))
             {
+                if (_policy is IModernJobCreationPolicy jobs &&
+                    jobs.ReadJobCommand(connection, packet) is string command)
+                {
+                    if (!JobCreation.TryParse(command, out var request)) { Disconnect(); return; }
+                    var starter = jobs.ResolveStarter(request.Target);
+                    if (!Live(AccountReady, token)) { Disconnect(); return; }
+                    var status = await _admission.CreateJobAsync(request, starter, token).ConfigureAwait(false);
+                    if (!Live(AccountReady, token) || status == CreationStatus.Unavailable) { Disconnect(); return; }
+                    await jobs.CreationCompletedAsync(connection, status, request.Slot, token).ConfigureAwait(false);
+                    if (!Live(AccountReady, token)) Disconnect();
+                    return;
+                }
                 byte? slot = await _policy.ReadCharacterSlotAsync(connection, packet, token).ConfigureAwait(false);
                 if (!slot.HasValue || !Live(AccountReady, token)) { Disconnect(); return; }
                 var result = await _admission.SelectCharacterAsync(slot.Value, token).ConfigureAwait(false);

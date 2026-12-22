@@ -328,3 +328,19 @@ Acceptance checkpoint: Foundation 25.0 commit `80efed26d97b26fde62f1432cee6729bd
 ### Foundation 26.1 — EF6 fixture query translation correction
 
 Foundation 26.0 commit `54657a77a79c9b166230c91662cd51256b082429` passed 20/21 PR workflows; five of six .NET 11 pilot jobs passed. Persistence job 157332373296 (run 50963788293) compiled the modern SQL acceptance binary with zero warnings/errors. LocalDB started and the bootstrap reader successfully reached the live SQL ownership, inactive/ambiguous slot and other-account manifest assertions. The failure was a test-only `NotSupportedException`: EF6 cannot translate the custom `Id(Int32)` CLR method inside `DbSet.Single` predicates. The same predicate in the `finally` block could mask the original assertion path. Precompute the exact synthetic GUID once and use that captured parameter in both the SQL mutation and restoration queries. Keep the same fixture, detached/fresh read assertions, failure/cleanup checks, security controls and all workflows. No production persistence, authority, schema, packages, or gameplay change. CI acceptance pending. Two existing CS8632 warnings in the authentication build are unrelated to this failure. PRs #302, #299 and #292 remain unmerged.
+
+### Foundation 27 — opt-in direct character creation
+
+The modern host may implement IModernJobCreationPolicy at the admitted character screen.
+Validate ordered framing before returning the normalized Char_NEW_JOB command.
+Job codes 1/2/3/4 select martial artist/swordsman/archer/magician respectively.
+The pilot accepts observed slots 0–3. Only martial artists require an existing active
+level 81+ character and are limited to one active instance per account in this catalog.
+The four supplied samples show level 81, job 80, hero 0, reputation 10000 and gold 0.
+Starter profiles must come from verified host definitions. Never accept grants from frames.
+The host owns list refresh after commit and must reconcile uncertain results before retry.
+No default profiles, live listener, legacy handler activation or change to Char_NEW.
+Keep the feature disabled pending starter verification, list refresh and real-client acceptance.
+A transaction-owned SQL Server application lock serializes pilot creations per catalog
+to protect cross-account names and account limits. Other writers must follow the same
+protocol before coexistence. Test fixtures are synthetic and isolated.

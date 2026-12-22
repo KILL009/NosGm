@@ -484,6 +484,7 @@ internal static partial class TradeSqlIntegration
         RunFoundation23SessionScenarios();
         FinalState();
         RunFoundation24IngressScenarios();
+        RunFoundation27CreationScenarios();
         FinalState();
 #endif
     }
@@ -536,6 +537,7 @@ internal static partial class TradeSqlIntegration
         FinalState();
         Pass("Foundation 22 identity eligibility and ownership after LocalDB stop/start");
         VerifyFoundation26BootstrapScenarios();
+        VerifyFoundation27CreationScenarios();
         FinalState();
         Pass("Foundation 26 prepared character manifest recovery after LocalDB stop/start with trade conservation intact");
 #endif

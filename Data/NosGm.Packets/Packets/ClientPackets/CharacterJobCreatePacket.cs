@@ -21,6 +21,8 @@ namespace NosGm.Packets.Packets.ClientPackets
 
         [PacketIndex(4)] public HairColorType HairColor { get; set; }
 
+        [PacketIndex(5)] public byte JobClass { get; set; }
+
         public override string ToString() => $"Create Character Name: {Name} Slot: {Slot}";
 
         #endregion

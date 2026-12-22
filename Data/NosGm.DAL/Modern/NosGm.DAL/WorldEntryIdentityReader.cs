@@ -128,7 +128,7 @@ namespace NosGm.DAL
         // Conservative pilot gate: reject negative/unknown authorities rather
         // than granting entry or implicitly elevating them. Staff authorization
         // remains an independent policy even for a known positive role.
-        private static bool IsEligible(AuthorityType authority, bool banned) =>
+        internal static bool IsEligible(AuthorityType authority, bool banned) =>
             !banned && authority >= AuthorityType.User &&
             Enum.IsDefined(typeof(AuthorityType), authority);
 

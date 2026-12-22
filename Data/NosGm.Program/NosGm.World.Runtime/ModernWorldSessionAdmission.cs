@@ -36,6 +36,7 @@ namespace NosGm.World.Runtime
     /// </summary>
     public sealed class ModernWorldSessionAdmission
     {
+        private readonly WorldCharacterCreationService _creation;
         private readonly WorldEntryIdentityReader _identity;
         private readonly WorldCharacterBootstrapReader _bootstrap;
         private readonly IWorldSessionLeasePort _port;
@@ -57,6 +58,7 @@ namespace NosGm.World.Runtime
         internal ModernWorldSessionAdmission(RuntimePersistenceScope persistence, IWorldSessionLeasePort port)
         {
             ArgumentNullException.ThrowIfNull(persistence);
+            _creation = persistence.CharacterCreation;
             _identity = persistence.WorldEntryIdentity;
             _bootstrap = persistence.WorldCharacterBootstrap;
             _port = port ?? throw new ArgumentNullException(nameof(port));
@@ -146,6 +148,30 @@ namespace NosGm.World.Runtime
             catch (Exception)
             {
                 return await FailAsync(Result.Unavailable).ConfigureAwait(false);
+            }
+            finally { _gate.Release(); }
+        }
+
+        public async Task<CreationStatus> CreateJobAsync(JobCreation request, JobStarter starter, CancellationToken token)
+        {
+            await _gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (!Alive || !_admitted || _characterId != 0) return CreationStatus.Ineligible;
+                var pulse = await _port.PulseAsync(_accountId, _lease, token).ConfigureAwait(false);
+                if (pulse == Result.Success && Alive && !token.IsCancellationRequested)
+                {
+                    var status = await _creation.CreateAsync(_accountId, request, starter, token).ConfigureAwait(false);
+                    if (Alive && status != CreationStatus.Unavailable) return status;
+                }
+                await FailAsync(Result.Unavailable).ConfigureAwait(false);
+                return CreationStatus.Unavailable;
+            }
+            catch (Exception)
+            {
+                // Never expose SQL diagnostics or retry an ambiguous commit on this lease.
+                await FailAsync(Result.Unavailable).ConfigureAwait(false);
+                return CreationStatus.Unavailable;
             }
             finally { _gate.Release(); }
         }

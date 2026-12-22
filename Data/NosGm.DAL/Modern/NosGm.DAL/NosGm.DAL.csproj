@@ -18,6 +18,7 @@
     <Compile Include="RuntimePersistenceScope.cs" />
     <Compile Include="WorldEntryIdentityReader.cs" />
     <Compile Include="WorldCharacterBootstrapReader.cs" />
+    <Compile Include="WorldCharacterCreationService.cs" />
     <Compile Include="..\..\NosGm.DAL\TradeCommitService.cs" Link="TradeCommitService.cs" />
     <Compile Include="..\..\NosGm.DAL\BazaarAuditService.cs" Link="BazaarAuditService.cs" />
     <Compile Include="..\..\NosGm.DAL\BazaarPriceChangeService.cs" Link="BazaarPriceChangeService.cs" />
