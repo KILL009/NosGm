@@ -81,10 +81,18 @@ internal static partial class TradeSqlIntegration
             using (var db = CreateSecondaryDefinitionContext())
             {
                 db.ItemInstance.Single(i => i.Id == inventoryItemId).Amount = 8;
+                db.Skill.Single(s => s.SkillVNum == DefinitionKey).Cooldown = 11;
+                db.Map.Single(m => m.MapId == DefinitionKey).Name = "changed-map";
+                db.Item.Single(i => i.VNum == DefinitionKey).Name = "changed-item";
                 db.SaveChanges();
             }
             var fresh = await reader.ReadAsync(owner.AccountId, 0, character.CharacterId, token);
             Equal(WorldEntryIdentityStatus.Success, fresh.Status, "fresh manifest after isolated SQL mutation");
+            Check(fresh.Snapshot.Map.Name == "changed-map" &&
+                fresh.Snapshot.Inventory.All(i => i.Definition.Name == "changed-item") &&
+                fresh.Snapshot.Skills.Single().Definition.Cooldown == 11,
+                "new read observes current map, item and skill definitions");
+            AssertFoundation26Bootstrap(loaded.Snapshot, owner.AccountId, character.CharacterId);
             Equal(8, fresh.Snapshot.Inventory.Single(i => i.Id == inventoryItemId).Amount, "new read observes committed value");
             Equal(7, loaded.Snapshot.Inventory.Single(i => i.Id == inventoryItemId).Amount, "old detached result is unchanged");
             using (var db = CreateSecondaryDefinitionContext())
@@ -100,6 +108,9 @@ internal static partial class TradeSqlIntegration
         {
             using var db = CreateSecondaryDefinitionContext();
             db.ItemInstance.Single(i => i.Id == inventoryItemId).Amount = 7;
+            db.Skill.Single(s => s.SkillVNum == DefinitionKey).Cooldown = loaded.Snapshot.Skills.Single().Definition.Cooldown;
+            db.Map.Single(m => m.MapId == DefinitionKey).Name = loaded.Snapshot.Map.Name;
+            db.Item.Single(i => i.VNum == DefinitionKey).Name = loaded.Snapshot.Inventory.First().Definition.Name;
             db.Account.Single(a => a.AccountId == owner.AccountId).Authority = AuthorityType.User;
             db.SaveChanges();
         }
@@ -148,6 +159,7 @@ internal static partial class TradeSqlIntegration
         Equal(1, port.Releases, "exactly one cleanup on failure");
 
         VerifyFoundation26BootstrapScenarios();
+        Pass("Foundation 28 scoped map, item and skill metadata with detached refresh");
         Pass("Foundation 26 ownership-scoped read-only character bootstrap, durable item/skill/quicklist, denied and failed load");
     }
 
@@ -176,6 +188,12 @@ internal static partial class TradeSqlIntegration
             equipped.EquipmentSerialId == Id(26004) && equipped.Upgrade == 3, "stored equipment location and serial");
         var skill = snapshot.Skills.Single();
         Check(skill.Id == Id(26005) && skill.SkillVNum == DefinitionKey, "exact owned skill row");
+        Check(snapshot.Map.MapId == snapshot.MapId && snapshot.Map.GridMapId == DefinitionKey &&
+            snapshot.Map.Name == "secondary-map", "reserved map metadata from the private secondary catalog");
+        Check(item.Definition.VNum == item.ItemVNum && item.Definition.Name == "secondary-item" &&
+            ReferenceEquals(item.Definition, equipped.Definition), "shared definition without merging item instances");
+        Check(skill.Definition.SkillVNum == skill.SkillVNum && skill.Definition.Name == "secondary-skill" &&
+            skill.Definition.Cooldown == 7, "owned skill metadata from the same catalog");
         var quicklist = snapshot.Quicklist.Single();
         Check(quicklist.Id == Id(26007) && quicklist.Q1 == DefinitionKey && quicklist.Slot == 1,
             "exact owned quicklist row");

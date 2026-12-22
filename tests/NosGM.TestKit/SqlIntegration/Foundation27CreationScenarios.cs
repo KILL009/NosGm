@@ -79,6 +79,7 @@ internal static partial class TradeSqlIntegration
         Equal(CreationStatus.AlreadyMartialArtist, await Attempt(), "duplicate MA");
         var selected = await session.SelectCharacterAsync(results[0] == CreationStatus.Created ? fighter.Slot : other.Slot, token);
         Check(selected.Status == Result.Success && selected.Bootstrap.Class == (byte)ClassType.MartialArtist &&
+            selected.Bootstrap.Map.MapId == DefinitionKey && selected.Bootstrap.Map.Name == "secondary-map" &&
             selected.Bootstrap.Inventory.Count == 0 && selected.Bootstrap.Skills.Count == 0 &&
             selected.Bootstrap.Quicklist.Count == 0, "selection accepts empty inventory, skills and quicklist");
         Equal(CreationStatus.Ineligible, await Attempt(), "reserved session cannot create");

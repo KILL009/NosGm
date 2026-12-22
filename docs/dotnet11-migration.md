@@ -346,3 +346,18 @@ Keep the feature disabled pending spawn and HP/MP verification, list refresh and
 A transaction-owned SQL Server application lock serializes pilot creations per catalog
 to protect cross-account names and account limits. Other writers must follow the same
 protocol before coexistence. Test fixtures are synthetic and isolated.
+
+### Foundation 28 — World definition loading on .NET 11
+
+The reserved character snapshot includes current map metadata plus definitions
+for owned items and learned skills. Reads share the existing serializable EF6
+transaction and catalog. Each populated family adds one projected SQL query.
+Repeated item instances share one immutable definition within a read only.
+Empty inventories and skill lists skip those queries and receive no grants.
+A missing reference prevents preparation. This path loads neither map grids
+nor the entire catalog and does not authorize equipment use or skill execution.
+
+The isolated SQL fixture changes definitions, verifies a fresh read and the old
+detached result, then restores the fixture. The same assertions run after recovery
+and in both live transport scenarios. Map placement, gameplay dispatch and
+real-client validation remain pending. No default runtime switch.
