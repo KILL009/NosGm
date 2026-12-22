@@ -14,7 +14,14 @@ internal static partial class TradeSqlIntegration
     {
         private long _timestamp;
         public override long TimestampFrequency => 1000;
-        public override long GetTimestamp() => _timestamp;
+        public int NextReadAdvance { get; set; }
+        public override long GetTimestamp()
+        {
+            long current = _timestamp;
+            _timestamp += NextReadAdvance;
+            NextReadAdvance = 0;
+            return current;
+        }
         public void Advance(int milliseconds) => _timestamp += milliseconds;
     }
 
@@ -160,6 +167,20 @@ internal static partial class TradeSqlIntegration
         using var nav = new WorldMapNavigation(presence, world, seed.Map, clock);
         try
         {
+            // Simulate a 149ms expensive tick. Speed 10 requires 150ms
+            // between completed decisions, independent of tick duration.
+            var pacingClock = new NavigationClock();
+            using (var pacing = new WorldMapNavigation(presence, world, seed.Map, pacingClock))
+            {
+                Check(pacing.TryAddMonster(1, new(1, 0), 10) && pacing.TrySetMonsterTarget(1, owner.CharacterId),
+                    "paced navigation entity");
+                pacingClock.NextReadAdvance = 149;
+                Equal(1, pacing.Tick(token).Moves, "first step after simulated work");
+                pacingClock.Advance(1);
+                Equal(0, pacing.Tick(token).Moves, "slow tick cannot shorten time between steps");
+                pacingClock.Advance(149);
+                Equal(1, pacing.Tick(token).Moves, "next step only after full interval");
+            }
             Check(!nav.TryAddCompanion(WorldNavigationKind.Pet, 1, long.MaxValue, new(0, 0), 10),
                 "foreign owner rejected");
             Check(!nav.TryAddMonster(1, new(2, 0), 10), "blocked spawn rejected");

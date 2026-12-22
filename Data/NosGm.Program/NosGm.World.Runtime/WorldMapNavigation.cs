@@ -296,6 +296,9 @@ public sealed class WorldMapNavigation : IDisposable
                         else actor.State = WorldNavigationState.Waiting;
                     }
                 }
+                // Charge the interval from completion, not the tick's start:
+                // long field builds must not allow back-to-back movement.
+                actor.LastDecision = _clock.GetTimestamp();
                 if (actor.View != before) changes.Add(actor.View);
             }
             }

@@ -497,7 +497,8 @@ One immutable field per target cell is reused by the group and retained in
 a 16-entry map-local LRU. There are at most 1,024 actors, 256 decisions,
 4 field builds, and 8 individual hybrid fallback searches per tick; a
 round-robin cursor defers excess work. Movement follows the existing server
-speed interval with a 25ms floor. The host supplies the tick schedule, so
+speed interval with a 25ms floor, charged from decision completion so a
+slow field build cannot shorten the interval before the next step. The host supplies the tick schedule, so
 this adds no global timer or background task. On partial tick cancellation
 already committed deltas are returned with Interrupted=true.
 
