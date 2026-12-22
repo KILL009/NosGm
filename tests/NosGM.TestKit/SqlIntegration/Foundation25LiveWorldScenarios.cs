@@ -97,6 +97,7 @@ internal static partial class TradeSqlIntegration
         async Task ExerciseAsync(bool allowed)
         {
             var worldId = Guid.NewGuid();
+            var presence = WorldMapPresence.For(scope);
             var policy = new IngressPolicy();
             var timing = new WorldAdmissionIngressOptions(2, TimeSpan.FromSeconds(30),
                 TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(300)); // Authority default TTL.
@@ -123,6 +124,8 @@ internal static partial class TradeSqlIntegration
                     Equal((account, character.CharacterId), await policy.Character.Task.WaitAsync(token),
                         "live authority reserves SQL-owned character");
                     AssertFoundation26Bootstrap(await policy.Bootstrap.Task.WaitAsync(token), account, character.CharacterId);
+                    Equal(character.CharacterId, presence.Read(worldId, DefinitionKey).Occupants.Single().CharacterId,
+                        "live TCP selection enters the correct World map");
                     await CheckConnectedAsync(true, "independent live authority reports account bound");
                     Equal(Result.Conflict, await world.ConnectCharacterAsync(worldId, account, session,
                         character.CharacterId, token), "legacy mutation cannot bypass active modern lease");
@@ -141,6 +144,8 @@ internal static partial class TradeSqlIntegration
                     await CheckRegisteredAsync(true, "failed admission preserves unbound login registration");
                 }
 
+                Equal(0, presence.Read(worldId, DefinitionKey).Occupants.Count,
+                    "EOF or denied permit leaves map empty before close notification completes");
                 await CheckConnectedAsync(false, "closed socket leaves no connected live account");
                 await server.StopAsync().WaitAsync(token);
                 Equal(0, server.ActiveConnections, "real listener drains all sockets");

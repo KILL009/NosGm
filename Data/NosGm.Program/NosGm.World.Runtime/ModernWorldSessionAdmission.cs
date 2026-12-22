@@ -41,6 +41,8 @@ namespace NosGm.World.Runtime
         private readonly WorldCharacterBootstrapReader _bootstrap;
         private readonly IWorldSessionLeasePort _port;
         private readonly SemaphoreSlim _gate = new(1, 1);
+        private readonly WorldMapPresence _presence;
+        private readonly Guid _worldId;
         private long _accountId;
         private long _characterId;
         private Guid _lease;
@@ -51,13 +53,15 @@ namespace NosGm.World.Runtime
 
         public ModernWorldSessionAdmission(ModernTcpConnection connection, Guid worldId,
             RuntimePersistenceScope persistence, ModernWorldPermitAdmission authority)
-            : this(persistence, new TcpLeasePort(connection, worldId, authority))
+            : this(persistence, new TcpLeasePort(connection, worldId, authority), worldId)
         {
         }
 
-        internal ModernWorldSessionAdmission(RuntimePersistenceScope persistence, IWorldSessionLeasePort port)
+        internal ModernWorldSessionAdmission(RuntimePersistenceScope persistence, IWorldSessionLeasePort port, Guid? worldId = null)
         {
             ArgumentNullException.ThrowIfNull(persistence);
+            _presence = WorldMapPresence.For(persistence);
+            _worldId = worldId ?? Guid.NewGuid();
             _creation = persistence.CharacterCreation;
             _identity = persistence.WorldEntryIdentity;
             _bootstrap = persistence.WorldCharacterBootstrap;
@@ -142,7 +146,11 @@ namespace NosGm.World.Runtime
                         Result.Unauthorized : Map(loaded.Status)).ConfigureAwait(false);
                 if (!Alive || token.IsCancellationRequested)
                     return await FailAsync(Result.Unavailable).ConfigureAwait(false);
+                if (!_presence.TryEnter(_worldId, _lease, loaded.Snapshot))
+                    return await FailAsync(Result.Conflict).ConfigureAwait(false);
                 _characterId = identity.CharacterId;
+                if (!Alive || token.IsCancellationRequested)
+                    return await FailAsync(Result.Unavailable).ConfigureAwait(false);
                 return new(Result.Success, _accountId, _characterId, loaded.Snapshot);
             }
             catch (Exception)
@@ -230,6 +238,8 @@ namespace NosGm.World.Runtime
         private async Task<Result> ReleaseOnceAsync()
         {
             _admitted = false;
+            // Detach before any slow or ambiguous remote release.
+            if (_characterId != 0) _presence.Leave(_worldId, _characterId, _lease);
             _characterId = 0;
             if (_lease == Guid.Empty || _releaseAttempted) return _releaseResult;
             _releaseAttempted = true;

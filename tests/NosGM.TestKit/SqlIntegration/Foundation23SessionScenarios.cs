@@ -10,6 +10,49 @@ using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
 
 internal static partial class TradeSqlIntegration
 {
+    private static async Task CheckWorldPresenceAsync(RuntimePersistenceScope scope, long id, CancellationToken token)
+    {
+        var world = Guid.NewGuid();
+        var presence = WorldMapPresence.For(scope);
+        WorldMapSnapshot ReadMap() => presence.Read(world, DefinitionKey);
+        var before = ReadMap();
+        var ports = new[] { new SessionTestPort(), new SessionTestPort() };
+        var sessions = ports.Select(port => new ModernWorldSessionAdmission(scope, port, world)).ToArray();
+        foreach (var session in sessions)
+            Equal(Result.Success, (await session.AdmitAsync(EntryOwner, token)).Status, "synthetic competing admission");
+        Equal(0, ReadMap().Occupants.Count, "admission alone never enters map");
+        var attempts = await Task.WhenAll(sessions.Select(session => session.SelectCharacterAsync(0, token)));
+        int winner = Array.FindIndex(attempts, r => r.Status == Result.Success);
+        Check(winner >= 0 && attempts[1 - winner] == new WorldSessionAdmissionResult(Result.Conflict),
+            "only one simultaneous selection publishes the character");
+        Equal(1, ports[1 - winner].Releases, "loser immediately releases its own lease");
+        var active = ReadMap();
+        var selected = attempts[winner].Bootstrap;
+        Equal(new WorldMapOccupant(id, selected.MapX, selected.MapY), active.Occupants.Single(),
+            "map uses validated SQL coordinates");
+        Check(active.Revision > before.Revision && before.Occupants.Count == 0, "detached pre-entry view");
+        Equal(0, presence.Read(Guid.NewGuid(), DefinitionKey).Occupants.Count, "world isolation");
+        Equal(0, presence.Read(world, DefinitionExtraKey).Occupants.Count, "map isolation");
+        var oldLease = ports[winner].Lease;
+        ports[winner].PulseResult = Result.Conflict;
+        ports[winner].ThrowRelease = true;
+        Equal(Result.Conflict, await sessions[winner].PulseAsync(token), "lost heartbeat ends membership");
+        Equal(Result.Unavailable, await sessions[winner].CloseAsync(), "uncertain release stays visible");
+        Check(ReadMap().Occupants.Count == 0 && active.Occupants.Count == 1 &&
+            ReadMap().Revision > active.Revision, "local removal even on failed remote cleanup");
+
+        var fresh = new ModernWorldSessionAdmission(scope, new SessionTestPort(), world);
+        Equal(Result.Success, (await fresh.AdmitAsync(EntryOwner, token)).Status, "fresh permit");
+        Equal(Result.Success, (await fresh.SelectCharacterAsync(0, token)).Status, "fresh entry");
+        var revision = ReadMap().Revision;
+        presence.Leave(world, id, oldLease);
+        Check(ReadMap().Revision == revision && ReadMap().Occupants.Single().CharacterId == id,
+            "stale leave cannot evict replacement");
+        await Task.WhenAll(fresh.CloseAsync(), fresh.CloseAsync());
+        Check(ReadMap().Occupants.Count == 0 && ReadMap().Revision == revision + 1, "one departure");
+        Pass("Foundation 30 World map presence, competing selection, stale cleanup and reconnect");
+    }
+
     private static void RunFoundation23SessionScenarios() =>
         RunFoundation23SessionScenariosAsync().GetAwaiter().GetResult();
 
@@ -162,6 +205,7 @@ internal static partial class TradeSqlIntegration
             db.Character.Single(c => c.CharacterId == character.CharacterId).State = (byte)CharacterState.Active;
             db.SaveChanges();
         }
+        await CheckWorldPresenceAsync(scope, character.CharacterId, token);
         VerifyFoundation22IdentityScenarios();
         Pass("Foundation 23 real isolated SQL identity and deterministic admission/selection/heartbeat/close coordination");
     }

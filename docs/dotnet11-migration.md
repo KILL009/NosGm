@@ -376,3 +376,18 @@ the existing exact lease cleanup path. No automatic relocation or grants.
 The isolated SQL scenarios cover immediate cleanup, repeated close and
 fresh admission after repair. Live occupancy, client synchronization and
 gameplay remain pending.
+
+## Foundation 30 — World map presence
+
+The modern coordinator registers the validated character before the prepared
+callback. Share one RuntimePersistenceScope across the host's sockets. Each
+(world ID, map ID) identifies one base map in that scope. WorldMapPresence.For(scope)
+.Read(worldId, mapId) returns a detached, character-ID-ordered snapshot of
+positions. The revision advances across the whole scope, including departures.
+It is local to the process and resets with a new scope.
+
+Close and failed heartbeats remove only the matching lease before the release RPC.
+The authority remains responsible for cross-host exclusivity and lease expiry.
+The SQL scenarios exercise competing selections with a controlled authority.
+The loopback transport scenarios check membership and EOF with real RPCs.
+This does not yet create private instances, broadcast packets or enable movement.
