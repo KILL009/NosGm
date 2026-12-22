@@ -4,6 +4,7 @@ param(
     [switch]$SkipBuild,
     [switch]$Net11Pilot,
     [switch]$UseFileScopedRootTrust,
+    [string]$Net11SqlRunToken,
     [ValidateRange(1024, 65535)]
     [int]$Port = 7443,
     [ValidateRange(10, 120)]
@@ -86,6 +87,25 @@ if ([string]::IsNullOrWhiteSpace($CertificateManifest)) {
         "artifacts\authentication-grpc-local\manifest.json"
 }
 $manifestPath = [System.IO.Path]::GetFullPath($CertificateManifest)
+$sqlProbe = $null
+if (-not [string]::IsNullOrEmpty($Net11SqlRunToken)) {
+    $runId = [guid]::Empty
+    if (-not $Net11Pilot -or -not $UseFileScopedRootTrust -or
+        -not [guid]::TryParseExact($Net11SqlRunToken, "N", [ref]$runId) -or
+        $runId -eq [guid]::Empty -or $runId.ToString("N") -cne $Net11SqlRunToken) {
+        throw "Combined SQL acceptance requires a canonical hosted .NET 11 run token."
+    }
+    $privateWork = Join-Path $env:RUNNER_TEMP "NosGMTrade11-$Net11SqlRunToken"
+    $expectedManifest = Join-Path $privateWork "grpc-foundation25/manifest.json"
+    if ($manifestPath -ine [IO.Path]::GetFullPath($expectedManifest)) {
+        throw "Combined SQL acceptance requires the private per-run certificate bundle."
+    }
+    $sqlProbe = Join-Path $privateWork "NosGM.Persistence.Sql.SelfTest.dll"
+    $runtime = Get-Content -LiteralPath ([IO.Path]::ChangeExtension($sqlProbe, "runtimeconfig.json")) -Raw | ConvertFrom-Json
+    if ($runtime.runtimeOptions.tfm -cne "net11.0" -or -not (Test-Path -LiteralPath $sqlProbe -PathType Leaf)) {
+        throw "Expected the private .NET 11 SQL acceptance binary."
+    }
+}
 if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
     throw "The local authentication certificate manifest does not exist: $manifestPath"
 }
@@ -199,6 +219,27 @@ function Set-ProcessEnvironment {
             [string]$entry.Key,
             [string]$entry.Value,
             "Process")
+    }
+}
+
+function Invoke-Net11SqlWorldProbe {
+    if ($null -eq $sqlProbe) { return }
+    # Only the Login and World role certificates are needed by this isolated probe.
+    $unused = @("NOSGM_AUTH_GRPC_LIVE_AUTHBRIDGE_CERT_PATH", "NOSGM_AUTH_GRPC_LIVE_AUTHBRIDGE_CERT_PASSWORD",
+        "NOSGM_AUTH_GRPC_LIVE_MASTER_CERT_PATH", "NOSGM_AUTH_GRPC_LIVE_MASTER_CERT_PASSWORD")
+    $saved = @{}
+    try {
+        foreach ($name in $unused) {
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+            [Environment]::SetEnvironmentVariable($name, $null, "Process")
+        }
+        & $dotnetExecutable $sqlProbe live-world $Net11SqlRunToken
+        if ($LASTEXITCODE -ne 0) { throw "Combined .NET 11 SQL and live World ingress acceptance failed." }
+    } finally {
+        foreach ($name in $saved.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $saved[$name], "Process")
+        }
+        $saved.Clear()
     }
 }
 
@@ -401,6 +442,7 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "Windows 10 gRPC-Web authentication acceptance failed."
     }
+    Invoke-Net11SqlWorldProbe
 
     if ($supportsNetFrameworkGrpcHttp2) {
         [Environment]::SetEnvironmentVariable(
@@ -412,8 +454,10 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw "Native HTTP/2 authentication acceptance failed."
         }
+        Invoke-Net11SqlWorldProbe
     }
     else {
+        if ($null -ne $sqlProbe) { throw "Combined hosted acceptance requires native HTTP/2 as well as gRPC-Web." }
         Write-Host `
             "[SKIP] Native HTTP/2 is unavailable to the net481 callers on Windows 10; the complete stack will use GRPCWEB." `
             -ForegroundColor Yellow

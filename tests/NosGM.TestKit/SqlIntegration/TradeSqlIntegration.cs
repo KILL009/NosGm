@@ -71,6 +71,9 @@ internal static partial class TradeSqlIntegration
 #endif
             if (args[0] == "run") Run();
             else if (args[0] == "verify") VerifyRecovery();
+#if NET11_0_OR_GREATER
+            else if (args[0] == "live-world") RunFoundation25LiveWorldScenarios();
+#endif
             else throw new InvalidOperationException("Unknown test mode.");
             return 0;
         }

@@ -51,6 +51,13 @@ try {
         Invoke-LocalDb @("start",$instance)
         Invoke-Probe "verify"
         Write-Host "[PASS] .NET 11 SQL Server LocalDB integration and recovery"
+        # Keep the recovered isolated catalog alive while the actual private mTLS authority runs.
+        $certDir = Join-Path $work "grpc-foundation25"
+        Push-Location $root
+        try {
+            & ./scripts/new-local-authentication-certificates.ps1 -ManagedCertificateGenerator -KeyLength 2048 -Net11Pilot -OutputDirectory $certDir
+            & ./scripts/test-authentication-grpc-local.ps1 -Net11Pilot -UseFileScopedRootTrust -CertificateManifest (Join-Path $certDir "manifest.json") -Net11SqlRunToken $token
+        } finally { Pop-Location }
     } finally {
         try {
             if ($created) {

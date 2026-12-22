@@ -189,6 +189,10 @@ try {
         foreach ($dependency in @("EntityFramework/6.5.2", "Microsoft.EntityFramework.SqlServer/6.5.2", "Microsoft.Data.SqlClient/6.1.5", "System.Security.Cryptography.Pkcs/11.0.1")) {
             if (-not $assets.targets["net11.0"].ContainsKey($dependency)) { throw "Expected pinned dependency: $dependency" }
         }
+        # Build the existing managed certificate generator with the same strict audit policy.
+        $selfTest = "tests/NosGm.Authentication.Runtime.SelfTest/NosGm.Authentication.Runtime.SelfTest.csproj"
+        Assert-Target $selfTest $true $false "net11.0" ""
+        Invoke-DotNet (@("build", $selfTest, "-c", "Release", "-f", "net11.0", "--disable-build-servers", "--nologo") + $strict)
         & ./scripts/verify-dotnet11-trade-sql.ps1
         Write-Host "[PASS] Foundation 4.0 real modern persistence graph and SQL integration."
         Write-Host "[PASS] Foundation 15 service assembly, isolated SQL composition and recovery."
