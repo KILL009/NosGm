@@ -15,7 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="log4net" Version="3.3.2" />
+    <PackageReference Include="log4net" Version="3.6.0" />
   </ItemGroup>
 
   <!-- The .NET 11 assembly is an explicit safe subset, not a drop-in World/Logger
