@@ -220,6 +220,8 @@ internal static partial class TradeSqlIntegration
         public bool ThrowAdmission, ThrowRelease;
         public Result PulseResult = Result.Success;
         public TaskCompletionSource<bool> AdmissionBarrier;
+        public TaskCompletionSource<bool> PulseBarrier;
+        public readonly TaskCompletionSource<bool> PulseStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource<bool> AdmissionStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Action AdmissionCompleted, BindCompleted;
 
@@ -246,7 +248,15 @@ internal static partial class TradeSqlIntegration
             Check(accountId == Account && lease == Lease && lease != Guid.Empty, "exact original authority tuple");
         }
 
-        public Task<Result> PulseAsync(long accountId, Guid lease, CancellationToken token)
+        public async Task<Result> PulseAsync(long accountId, Guid lease, CancellationToken token)
+        {
+            Exact(accountId, lease);
+            PulseStarted.TrySetResult(true);
+            if (PulseBarrier != null) await PulseBarrier.Task.ConfigureAwait(false);
+            return PulseResult;
+        }
+
+        public Task<Result> ConfirmCheckpointAsync(long accountId, Guid lease, CancellationToken token)
         {
             Exact(accountId, lease);
             return Task.FromResult(PulseResult);

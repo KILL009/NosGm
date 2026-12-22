@@ -35,7 +35,7 @@ public sealed class WorldPositionCheckpointWriter
             // uncertain commits. Keep the exclusive lock through confirmation
             // and commit so a newer bootstrap cannot read across the write.
             long locked = await db.Database.SqlQuery<long>(
-                "SELECT [CharacterId] FROM [dbo].[Character] WITH (XLOCK, ROWLOCK, HOLDLOCK) " +
+                "SELECT [CharacterId] FROM [dbo].[Character] WITH (XLOCK, ROWLOCK, HOLDLOCK, INDEX(1)) " +
                 "WHERE [CharacterId]=@p0 AND [AccountId]=@p1 AND [State]=@p2 " +
                 "AND [MapId]=@p3 AND [MapX]=@p4 AND [MapY]=@p5",
                 id, account, (byte)CharacterState.Active, mapId, oldX, oldY)

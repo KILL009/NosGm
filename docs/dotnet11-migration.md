@@ -459,12 +459,14 @@ position checkpoints are covered below.
 Only opt-in movement changes the session's dirty coordinates. At most one
 checkpoint is attempted on a heartbeat after five seconds, plus a final
 dirty checkpoint during orderly close. The same private catalog is used.
-The SQL writer holds an exclusive character-row lock during the expected
+The SQL writer holds an exclusive character-row lock on the clustered index during the expected
 old-position CAS, fresh map terrain check and exact authority lease confirmation.
 A competing bootstrap waits on that lock. Only MapX/MapY are written.
 An interrupted or rejected confirmation rolls back, and ambiguous outcomes
 are not retried. Local membership is removed before final checkpoint and
-release. A closing socket cannot acquire a new lease for saving.
+release. A local socket close racing a heartbeat still attempts the bounded
+final checkpoint; explicit authority rejection does not. An already-started
+checkpoint finishes within its own five-second deadline despite socket EOF. A closing socket cannot acquire a new lease for saving.
 
 The bounded confirmation/SQL transaction deliberately includes one authority
 RPC; measure lock duration under real latency. A process crash may lose

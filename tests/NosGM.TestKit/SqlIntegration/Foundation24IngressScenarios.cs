@@ -256,6 +256,7 @@ internal static partial class TradeSqlIntegration
             "new lease resumes saved position");
         Equal(Result.Success, await reentry.CloseAsync(), "fresh session releases");
         await CheckPositionCheckpointAsync(scope, a, b, token);
+        await CheckPositionCloseRaceAsync(scope, a, token);
         await CheckRouteCacheAsync(a.Map, token);
         CheckRouteAlgorithms();
         await Check250MapMovementAsync(scope, a, token);
@@ -263,6 +264,43 @@ internal static partial class TradeSqlIntegration
         Pass("Foundation 32 TCP step synchronization, bounds, speed and corner rejection");
         CheckMapFanout(scope, a);
         Pass("Foundation 31 two loopback TCP peers, SQL identities, initial view, arrival and departure");
+    }
+
+    private static async Task CheckPositionCloseRaceAsync(RuntimePersistenceScope scope, WorldCharacterBootstrap a,
+        CancellationToken token)
+    {
+        var port = new SessionTestPort
+        {
+            PulseBarrier = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        var session = new ModernWorldSessionAdmission(scope, port);
+        try
+        {
+            Equal(Result.Success, (await session.AdmitAsync(EntryOwner, token)).Status, "close race admission");
+            Equal(Result.Success, (await session.SelectCharacterAsync(a.Slot, token)).Status, "close race selection");
+            Check(await session.SubscribeMapAsync(token) != null, "close race map subscription");
+            Check(await session.StepAsync(a.Map, 1, 0, true, token), "dirty position");
+            var pulse = session.PulseAsync(token);
+            await port.PulseStarted.Task.WaitAsync(token);
+            var close = session.CloseAsync();
+            port.PulseBarrier.TrySetResult(true);
+            Equal(Result.Unavailable, await pulse, "heartbeat sees closed socket");
+            Equal(Result.Success, await close, "close persists position before exact release");
+            Equal(1, port.Releases, "one close-race release");
+            var saved = await scope.WorldCharacterBootstrap.ReadAsync(a.AccountId, a.Slot, a.CharacterId, token);
+            Check(saved.Snapshot is { MapX: 1, MapY: 0 }, "EOF during heartbeat preserves dirty position");
+            Pass("Foundation 33 checkpoint on close racing a successful heartbeat");
+        }
+        finally
+        {
+            port.PulseBarrier.TrySetResult(true);
+            await session.CloseAsync();
+            using var db = CreateSecondaryDefinitionContext();
+            var row = db.Character.Single(c => c.CharacterId == a.CharacterId);
+            row.MapX = a.MapX;
+            row.MapY = a.MapY;
+            db.SaveChanges();
+        }
     }
 
     private static async Task CheckPositionCheckpointAsync(RuntimePersistenceScope scope, WorldCharacterBootstrap a,

@@ -245,21 +245,23 @@ namespace NosGm.World.Runtime
             try
             {
                 if (!Alive || token.IsCancellationRequested)
-                    return (await FailAsync(Result.Unavailable).ConfigureAwait(false)).Status;
+                    return (await FailAsync(Result.Unavailable, skipFinalCheckpoint: Alive && !token.IsCancellationRequested).ConfigureAwait(false)).Status;
                 if (!_admitted) return Result.Conflict;
                 var result = await _port.PulseAsync(_accountId, _lease, token).ConfigureAwait(false);
                 if (result != Result.Success)
-                    return (await FailAsync(result).ConfigureAwait(false)).Status;
+                    return (await FailAsync(result,
+                        skipFinalCheckpoint: result == Result.Conflict || Alive && !token.IsCancellationRequested)
+                        .ConfigureAwait(false)).Status;
                 if (!Alive || token.IsCancellationRequested)
-                    return (await FailAsync(Result.Unavailable).ConfigureAwait(false)).Status;
+                    return (await FailAsync(Result.Unavailable, skipFinalCheckpoint: Alive && !token.IsCancellationRequested).ConfigureAwait(false)).Status;
                 if (PositionDirty && System.Diagnostics.Stopwatch.GetElapsedTime(_lastCheckpoint) >= TimeSpan.FromSeconds(5)
-                    && !await SavePositionAsync(token).ConfigureAwait(false))
-                    return (await FailAsync(Result.Unavailable).ConfigureAwait(false)).Status;
+                    && !await SavePositionAsync(CancellationToken.None).ConfigureAwait(false))
+                    return (await FailAsync(Result.Unavailable, skipFinalCheckpoint: Alive && !token.IsCancellationRequested).ConfigureAwait(false)).Status;
                 return Result.Success;
             }
             catch (Exception)
             {
-                return (await FailAsync(Result.Unavailable).ConfigureAwait(false)).Status;
+                return (await FailAsync(Result.Unavailable, skipFinalCheckpoint: Alive && !token.IsCancellationRequested).ConfigureAwait(false)).Status;
             }
             finally { _gate.Release(); }
         }
@@ -282,9 +284,9 @@ namespace NosGm.World.Runtime
             if (Interlocked.Exchange(ref _closing, 1) == 0) _port.Disconnect();
         }
 
-        private async Task<WorldSessionAdmissionResult> FailAsync(Result status)
+        private async Task<WorldSessionAdmissionResult> FailAsync(Result status, bool skipFinalCheckpoint = true)
         {
-            _skipFinalCheckpoint = true;
+            _skipFinalCheckpoint |= skipFinalCheckpoint;
             Stop();
             await ReleaseOnceAsync().ConfigureAwait(false);
             return new(status == Result.Success || status == Result.Unspecified ? Result.Unavailable : status);
