@@ -106,6 +106,7 @@ internal static partial class TradeSqlIntegration
             Equal(0, policy.SelectionFrames, "failed heartbeat never dispatches character selection");
         });
 
+        await ExerciseMapSyncAsync(scope, normal, token);
         VerifyFoundation22IdentityScenarios();
         Pass("Foundation 24 real loopback TCP and SQL session ingress, bounded entry, heartbeat and exact cleanup (controlled authority)");
     }
@@ -132,7 +133,111 @@ internal static partial class TradeSqlIntegration
         Equal(1, policy.CloseCount, "close policy invoked once");
     }
 
-    private sealed class IngressPolicy : IModernWorldAdmissionPolicy
+    // Synthetic output is confined to this loopback fixture. The host owns
+    // the real wire codec and must explicitly opt in.
+    private sealed class MapTestPolicy : IngressPolicy, IModernWorldMapEncoder
+    {
+        private long _revision;
+        public ReadOnlyMemory<byte> EncodeMapUpdate(WorldMapUpdate update)
+        {
+            var map = update.Map;
+            Check(map.Revision > _revision && map.MapId == DefinitionKey, "ordered scoped map stream");
+            _revision = map.Revision;
+            var ids = string.Join(",", map.Occupants.Select(x => x.CharacterId));
+            return System.Text.Encoding.ASCII.GetBytes($"{update.Change}|{ids}\n");
+        }
+    }
+
+    private static async Task ExerciseMapSyncAsync(RuntimePersistenceScope scope,
+        WorldAdmissionIngressOptions options, CancellationToken token)
+    {
+        var world = Guid.NewGuid();
+        var policies = new[] { new MapTestPolicy(), new MapTestPolicy { Other = true } };
+        int accepted = 0;
+        await using var server = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0), true,
+            2, 8, 8192, TimeSpan.FromSeconds(10), connection =>
+            {
+                var policy = policies[Interlocked.Increment(ref accepted) - 1];
+                var port = new SocketLeaseProbe(connection, Result.Success);
+                return new ModernWorldIngressSession(new ModernWorldAdmissionIngress(connection,
+                    new ModernWorldSessionAdmission(scope, port, world), policy, options));
+            });
+
+        async Task SelectAsync(TcpClient client)
+        {
+            await client.ConnectAsync(server.LocalEndPoint.Address, server.LocalEndPoint.Port, token);
+            await client.GetStream().WriteAsync(ParameterFrame("65535 1")
+                .Concat(PacketFrame("0 fixture-entry-one", 1))
+                .Concat(PacketFrame("1 fixture-entry-two", 1))
+                .Concat(PacketFrame("2 fixture-select", 1)).ToArray(), token);
+        }
+
+        using var first = new TcpClient(AddressFamily.InterNetwork);
+        await SelectAsync(first);
+        using var firstReader = new System.IO.StreamReader(first.GetStream());
+        Equal("Initial|", await firstReader.ReadLineAsync(token), "first peer receives empty map without self");
+        var a = await policies[0].Bootstrap.Task.WaitAsync(token);
+        using var second = new TcpClient(AddressFamily.InterNetwork);
+        await SelectAsync(second);
+        using var secondReader = new System.IO.StreamReader(second.GetStream());
+        var b = await policies[1].Bootstrap.Task.WaitAsync(token);
+        Check(a.CharacterId != b.CharacterId && a.AccountId != b.AccountId, "two independent SQL owners");
+        Equal($"Initial|{a.CharacterId}", await secondReader.ReadLineAsync(token), "new peer sees existing peer");
+        Equal($"Enter|{b.CharacterId}", await firstReader.ReadLineAsync(token), "existing peer sees arrival");
+        Equal(2, WorldMapPresence.For(scope).Read(world, DefinitionKey).Occupants.Count, "two concurrent TCP peers");
+        second.Close();
+        Equal($"Leave|{b.CharacterId}", await firstReader.ReadLineAsync(token), "EOF publishes departure");
+        Equal(Result.Success, await policies[1].Closed.Task.WaitAsync(token), "second socket released");
+        first.Close();
+        Equal(Result.Success, await policies[0].Closed.Task.WaitAsync(token), "first socket released");
+        await server.StopAsync().WaitAsync(token);
+        Equal(0, WorldMapPresence.For(scope).Read(world, DefinitionKey).Occupants.Count, "empty after drain");
+        CheckMapFanout(scope, a);
+        Pass("Foundation 31 two loopback TCP peers, SQL identities, initial view, arrival and departure");
+    }
+
+    private static void CheckMapFanout(RuntimePersistenceScope scope, WorldCharacterBootstrap seed)
+    {
+        var world = Guid.NewGuid();
+        var presence = WorldMapPresence.For(scope);
+        var leases = Enumerable.Range(0, 250).Select(_ => Guid.NewGuid()).ToArray();
+        var readers = new System.Threading.Channels.ChannelReader<WorldMapUpdate>[leases.Length];
+        for (int i = 0; i < leases.Length; i++)
+        {
+            long id = i + 1;
+            Check(presence.TryEnter(world, leases[i], seed with { CharacterId = id }), "synthetic map member");
+            Check(presence.Subscribe(world, id, Guid.NewGuid()) == null, "foreign lease cannot subscribe");
+            readers[i] = presence.Subscribe(world, id, leases[i]);
+            Check(readers[i].TryRead(out var initial) && initial.Change == WorldMapChange.Initial &&
+                initial.Map.Occupants.Select(x => x.CharacterId).SequenceEqual(Enumerable.Range(1, i).Select(x => (long)x)),
+                "initial view contains exactly earlier peers");
+        }
+        // Leave reader zero stalled. All other peers consume every arrival.
+        for (int i = 1; i < readers.Length; i++)
+        {
+            for (int j = i + 1; j < readers.Length; j++)
+                Check(readers[i].TryRead(out var next) && next.Change == WorldMapChange.Enter &&
+                    next.Map.Occupants.Single().CharacterId == j + 1, "ordered peer arrival");
+            Check(!readers[i].TryRead(out _), "no duplicate arrival");
+        }
+        for (int i = leases.Length - 1; i >= 2; i--)
+        {
+            presence.Leave(world, i + 1, leases[i]);
+            Check(readers[1].TryRead(out var next) && next.Change == WorldMapChange.Leave &&
+                next.Map.Occupants.Single().CharacterId == i + 1, "healthy reader continues through overflow");
+        }
+        int buffered = 0;
+        while (readers[0].TryRead(out _)) buffered++;
+        Equal(256, buffered, "stalled feed bounded");
+        Check(readers[0].Completion.Exception?.GetBaseException() is InvalidOperationException,
+            "overflow invalidates only stalled feed");
+        presence.Leave(world, 1, leases[0]);
+        presence.Leave(world, 2, leases[1]);
+        Equal(0, presence.Read(world, DefinitionKey).Occupants.Count, "synthetic map drained");
+        Pass("Foundation 31 fanout across 250 synthetic map memberships with bounded slow reader");
+    }
+
+    private class IngressPolicy : IModernWorldAdmissionPolicy
     {
         public readonly TaskCompletionSource<bool> Parameter = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource<bool> FirstEntry = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -140,6 +245,7 @@ internal static partial class TradeSqlIntegration
         public readonly TaskCompletionSource<(long, long)> Character = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource<WorldCharacterBootstrap> Bootstrap = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource<Result> Closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool Other { get; init; }
         public int EntryFrames, SelectionFrames, CloseCount;
 
         public ValueTask<bool> AcceptParameterAsync(ModernTcpConnection connection, int sessionId, ushort initialPacketId, CancellationToken token)
@@ -160,7 +266,7 @@ internal static partial class TradeSqlIntegration
                 return ValueTask.FromResult(new WorldEntryDecision(WorldEntryAction.NeedMore));
             }
             return ValueTask.FromResult(EntryFrames == 2 && orderedFrame == "1 fixture-entry-two"
-                ? new WorldEntryDecision(WorldEntryAction.Admit, EntryOwner)
+                ? new WorldEntryDecision(WorldEntryAction.Admit, Other ? EntryOther : EntryOwner)
                 : new WorldEntryDecision(WorldEntryAction.Reject));
         }
 
@@ -173,7 +279,7 @@ internal static partial class TradeSqlIntegration
         public ValueTask<byte?> ReadCharacterSlotAsync(ModernTcpConnection connection, string orderedFrame, CancellationToken token)
         {
             SelectionFrames++;
-            return ValueTask.FromResult<byte?>(orderedFrame == "2 fixture-select" ? (byte)0 : null);
+            return ValueTask.FromResult<byte?>(orderedFrame == "2 fixture-select" ? (byte)(Other ? 1 : 0) : null);
         }
 
         public ValueTask CharacterPreparedAsync(ModernTcpConnection connection, WorldCharacterBootstrap bootstrap, CancellationToken token)

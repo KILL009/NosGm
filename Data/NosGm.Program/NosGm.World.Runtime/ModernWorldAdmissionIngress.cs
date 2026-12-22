@@ -8,6 +8,14 @@ using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
 
 namespace NosGm.World.Runtime
 {
+    // Opt in only for maps with mutual visibility. A per-connection host
+    // encoder returns one complete wire batch, including protocol framing.
+    // Initial lists peers only. Enter/Leave contain exactly one peer.
+    public interface IModernWorldMapEncoder
+    {
+        ReadOnlyMemory<byte> EncodeMapUpdate(WorldMapUpdate update);
+    }
+
     // Optional host extension. Return null for ordinary selection. Extract the command
     // only after validating the ordered frame and enforcing host packet policy.
     public interface IModernJobCreationPolicy
@@ -84,6 +92,7 @@ namespace NosGm.World.Runtime
         private readonly CancellationTokenSource _stop = new();
         private readonly CancellationTokenSource _entryDone = new();
         private Task _entryTimer = Task.CompletedTask;
+        private Task _mapWriter = Task.CompletedTask;
         private Task _heartbeat = Task.CompletedTask;
         private int _stage, _entryFrames, _closed;
 
@@ -179,13 +188,37 @@ namespace NosGm.World.Runtime
                 if (!Live(Reserved, token)) { Disconnect(); return; }
                 await _policy.CharacterPreparedAsync(connection, result.Bootstrap, token)
                     .ConfigureAwait(false);
-                if (!Live(Reserved, token)) Disconnect();
+                if (!Live(Reserved, token)) { Disconnect(); return; }
+                if (_policy is IModernWorldMapEncoder encoder)
+                {
+                    var reader = await _admission.SubscribeMapAsync(token).ConfigureAwait(false);
+                    if (reader == null || !Live(Reserved, token)) { Disconnect(); return; }
+                    _mapWriter = PumpMapAsync(reader, encoder, _stop.Token);
+                }
                 return;
             }
 
             // Reservation is not gameplay readiness. No packet can fall through
             // to an unported handler or implicitly change a selected character.
             Disconnect();
+        }
+
+        private async Task PumpMapAsync(System.Threading.Channels.ChannelReader<WorldMapUpdate> reader,
+            IModernWorldMapEncoder encoder, CancellationToken token)
+        {
+            try
+            {
+                await foreach (var update in reader.ReadAllAsync(token).ConfigureAwait(false))
+                {
+                    if (!Live(Reserved, token)) return;
+                    var bytes = encoder.EncodeMapUpdate(update);
+                    if (!Live(Reserved, token)) return;
+                    if (bytes.IsEmpty || _connection.TryQueue(bytes) != TcpQueueResult.Queued) break;
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+            catch (Exception) { /* Fail closed on encoder or feed failure. */ }
+            if (!token.IsCancellationRequested) Disconnect();
         }
 
         private async Task ExpireEntryAsync()
@@ -237,7 +270,7 @@ namespace NosGm.World.Runtime
                 try { _stop.Cancel(); }
                 catch (AggregateException) { /* Cleanup must still run. */ }
                 var release = await _admission.CloseAsync().ConfigureAwait(false);
-                await Task.WhenAll(_entryTimer, _heartbeat).ConfigureAwait(false);
+                await Task.WhenAll(_entryTimer, _heartbeat, _mapWriter).ConfigureAwait(false);
                 await _policy.ClosedAsync(connection, reason, release).ConfigureAwait(false);
             }
             finally

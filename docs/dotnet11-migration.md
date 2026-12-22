@@ -391,3 +391,20 @@ The authority remains responsible for cross-host exclusivity and lease expiry.
 The SQL scenarios exercise competing selections with a controlled authority.
 The loopback transport scenarios check membership and EOF with real RPCs.
 This does not yet create private instances, broadcast packets or enable movement.
+
+## Foundation 31 — Initial peer view and ordered membership changes
+
+For mutually visible base maps the host may implement IModernWorldMapEncoder
+on its per-socket policy. After CharacterPreparedAsync, enrollment captures
+other enrolled peers and enables ordered enter/leave updates under the same
+lock. Initial excludes self. Membership revisions can skip values because
+the scope serves more than one map. Socket writes and encoding run outside
+the registry lock. A feed holds at most 256 pending updates. Overflow ends
+the stream and forces reconnect instead of continuing with missing deltas.
+
+The encoder supplies a nonempty, fully framed wire batch per update.
+Policies without an encoder stay outside peer broadcasts. The loopback test
+uses synthetic frames and two SQL identities, plus a separate 250-member
+in-memory fanout test. This is not a 250-client network benchmark.
+Real-client encoding, invisibility rules, private instances and movement
+still require host integration and acceptance testing.

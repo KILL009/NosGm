@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading.Channels;
 using NosGm.DAL;
 
 namespace NosGm.World.Runtime;
@@ -12,13 +13,58 @@ public readonly record struct WorldMapOccupant(long CharacterId, short X, short 
 public sealed record WorldMapSnapshot(Guid WorldId, short MapId, long Revision,
     IReadOnlyList<WorldMapOccupant> Occupants);
 
+public enum WorldMapChange { Initial, Enter, Leave }
+public sealed record WorldMapUpdate(WorldMapChange Change, WorldMapSnapshot Map);
+
 public sealed class WorldMapPresence
 {
     private static readonly ConditionalWeakTable<RuntimePersistenceScope, WorldMapPresence> Scopes = new();
     private readonly object _gate = new();
     private readonly Dictionary<(Guid World, long Character), (Guid Lease, short Map)> _owners = new();
     private readonly Dictionary<(Guid World, short Map), Dictionary<long, WorldMapOccupant>> _maps = new();
+    private readonly Dictionary<(Guid World, short Map), Dictionary<long, Channel<WorldMapUpdate>>> _feeds = new();
     private long _revision;
+
+    // Enrollment and the initial view share the same lock as departures.
+    // Only prepared, opted-in sessions see each other. Never run a host
+    // callback or wait for a socket while holding this lock.
+    internal ChannelReader<WorldMapUpdate> Subscribe(Guid world, long id, Guid lease)
+    {
+        lock (_gate)
+        {
+            if (!_owners.TryGetValue((world, id), out var owner) || owner.Lease != lease) return null;
+            var key = (world, owner.Map);
+            if (!_feeds.TryGetValue(key, out var peers))
+                _feeds.Add(key, peers = new());
+            if (peers.ContainsKey(id)) return null;
+
+            var channel = Channel.CreateBounded<WorldMapUpdate>(new BoundedChannelOptions(256)
+            {
+                SingleReader = true, AllowSynchronousContinuations = false,
+                FullMode = BoundedChannelFullMode.Wait
+            });
+            var members = _maps[key];
+            var others = peers.Keys.OrderBy(x => x).Select(x => members[x]).ToArray();
+            long revision = ++_revision;
+            channel.Writer.TryWrite(new(WorldMapChange.Initial,
+                new(world, owner.Map, revision, Array.AsReadOnly(others))));
+            Notify(peers, WorldMapChange.Enter, world, owner.Map, revision, members[id]);
+            peers.Add(id, channel);
+            return channel.Reader;
+        }
+    }
+
+    private static void Notify(Dictionary<long, Channel<WorldMapUpdate>> peers, WorldMapChange change,
+        Guid world, short map, long revision, WorldMapOccupant occupant)
+    {
+        if (peers.Count == 0) return;
+        var update = new WorldMapUpdate(change, new(world, map, revision, Array.AsReadOnly(new[] { occupant })));
+        foreach (var peer in peers.Values)
+        {
+            // A missed delta invalidates this view. Terminate only that feed.
+            if (!peer.Writer.TryWrite(update)) peer.Writer.TryComplete(new InvalidOperationException("Map feed full"));
+        }
+    }
 
     private WorldMapPresence() { }
 
@@ -52,6 +98,12 @@ public sealed class WorldMapPresence
             if (!_owners.TryGetValue(owner, out var entry) || entry.Lease != lease) return;
             var key = (world, entry.Map);
             var members = _maps[key];
+            if (_feeds.TryGetValue(key, out var peers) && peers.Remove(characterId, out var channel))
+            {
+                channel.Writer.TryComplete();
+                Notify(peers, WorldMapChange.Leave, world, entry.Map, _revision + 1, members[characterId]);
+                if (peers.Count == 0) _feeds.Remove(key);
+            }
             members.Remove(characterId);
             if (members.Count == 0) _maps.Remove(key);
             _owners.Remove(owner);

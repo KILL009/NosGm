@@ -68,6 +68,18 @@ namespace NosGm.World.Runtime
             _port = port ?? throw new ArgumentNullException(nameof(port));
         }
 
+        internal async Task<System.Threading.Channels.ChannelReader<WorldMapUpdate>> SubscribeMapAsync(
+            CancellationToken token)
+        {
+            await _gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                return Alive && _characterId != 0 && !token.IsCancellationRequested
+                    ? _presence.Subscribe(_worldId, _characterId, _lease) : null;
+            }
+            finally { _gate.Release(); }
+        }
+
         private bool Alive => Volatile.Read(ref _closing) == 0 && _port.IsReady;
 
         public async Task<WorldSessionAdmissionResult> AdmitAsync(string canonicalAccountName, CancellationToken token)
