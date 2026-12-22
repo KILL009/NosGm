@@ -510,3 +510,44 @@ changes, stale leases, terrain revisions, fallback fairness and LRU capacity.
 The benchmark is CPU navigation work, not a full live server benchmark.
 Classic gameplay, real monster hydration, map instancing, combat and
 client encoding remain separate acceptance work.
+
+
+## Foundation 35 — Fixed-catalog entity lifecycle and map synchronization
+
+An opted-in host opens a WorldMapEntityRuntime with its existing
+RuntimePersistenceScope, world ID and base map ID, then resolves that
+runtime via IModernWorldEntityPolicy after exact character reservation.
+The runtime loads one read-only map manifest and at most 1,024 enabled SQL
+spawns with their definition speeds and hostility; unknown/blocked terrain
+or capacity violations reject activation. The serial 25ms timer delegates
+to Foundation 34's bounded scheduler. Dynamic monster removal and
+reappearance are explicit host calls and never rewrite the SQL spawn.
+Only the host assigns eligible attack targets or effective speeds.
+
+The selected account/slot/character is checked again in the fixed SQL
+catalog when loading its currently active living companion roster (at
+most one pet and one partner). No client-supplied mate IDs, ownership
+grants, stored private-area coordinates, equipment grants or writes are
+accepted. Companions appear at the live owner's cell and retain its exact
+lease internally. Failed publication rolls back the new registrations.
+Departure removes owned entities from the view before authority release;
+reconnect prunes stale actors and cannot resurrect their old lease.
+
+A single per-map projection generation shares the membership lock with
+the existing ordered bounded feed. Entity-enabled peers receive the
+ordinary map initial view followed by an entity initial batch, then
+upsert/despawn deltas. Each tick's successful changes are sent as one
+batch; stale companion changes are filtered without suppressing other
+movement. The feed never exposes leases or account IDs. Slow or closed
+peers fail closed rather than missing a delta. Existing policies do not
+receive entity batches. Dispose the runtime and await its timer before
+disposing the persistence scope; a stopped projection completes its
+entity feeds. No global scheduler, schema migration or classic listener
+change is needed.
+
+Tests use invented private SQL entity fixtures and the actual modern
+loopback transport, with controlled authority and an explicitly synthetic
+encoder. Existing real mTLS tests remain separate. Production host
+wiring and the authorized wire codec, combat, runtime companion roster
+refresh, private instances, map transfers and live capacity acceptance
+remain separate work. No automatic aggro or combat activation.

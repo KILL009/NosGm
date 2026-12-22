@@ -16,8 +16,15 @@ public readonly record struct WorldMapOccupant(long CharacterId, short X, short 
 public sealed record WorldMapSnapshot(Guid WorldId, short MapId, long Revision,
     IReadOnlyList<WorldMapOccupant> Occupants);
 
-public enum WorldMapChange { Initial, Enter, Leave, Move, Correction }
-public sealed record WorldMapUpdate(WorldMapChange Change, WorldMapSnapshot Map);
+public enum WorldMapChange { Initial, Enter, Leave, Move, Correction, Entities }
+public enum WorldEntityChange { Initial, Upsert, Despawn }
+public readonly record struct WorldEntityView(WorldNavigationEntity Navigation, short DefinitionId, long OwnerId, byte EffectiveSpeed);
+public sealed record WorldEntityBatch(WorldEntityChange Change, IReadOnlyList<WorldEntityView> Entities);
+internal readonly record struct WorldTrackedEntity(WorldEntityView View, Guid OwnerLease);
+public sealed record WorldMapUpdate(WorldMapChange Change, WorldMapSnapshot Map)
+{
+    public WorldEntityBatch Entities { get; init; }
+}
 
 public sealed class WorldMapPresence
 {
@@ -26,6 +33,14 @@ public sealed class WorldMapPresence
     private readonly Dictionary<(Guid World, long Character), (Guid Lease, short Map, string Terrain)> _owners = new();
     private readonly Dictionary<(Guid World, short Map), Dictionary<long, WorldMapOccupant>> _maps = new();
     private readonly Dictionary<(Guid World, short Map), Dictionary<long, Channel<WorldMapUpdate>>> _feeds = new();
+    private sealed class EntityProjection
+    {
+        internal Guid RuntimeId;
+        internal string Terrain;
+        internal readonly Dictionary<WorldNavigationKey, WorldTrackedEntity> Entities = new();
+        internal readonly HashSet<long> Subscribers = new();
+    }
+    private readonly Dictionary<(Guid World, short Map), EntityProjection> _entities = new();
     private long _revision;
     private readonly WorldRouteCache _routes = new();
 
@@ -36,7 +51,7 @@ public sealed class WorldMapPresence
         lock (_gate)
         {
             if (!_owners.TryGetValue((world, id), out var owner) || owner.Lease != lease ||
-                owner.Map != map.MapId) return null;
+                owner.Map != map.MapId || owner.Terrain != map.TerrainVersion) return null;
             var key = (world, owner.Map);
             if (!_feeds.TryGetValue(key, out var peers) || !peers.ContainsKey(id)) return null;
             var current = _maps[key][id];
@@ -87,12 +102,15 @@ public sealed class WorldMapPresence
     // Enrollment and the initial view share the same lock as departures.
     // Only prepared, opted-in sessions see each other. Never run a host
     // callback or wait for a socket while holding this lock.
-    internal ChannelReader<WorldMapUpdate> Subscribe(Guid world, long id, Guid lease)
+    internal ChannelReader<WorldMapUpdate> Subscribe(Guid world, long id, Guid lease, Guid? entityRuntime = null)
     {
         lock (_gate)
         {
             if (!_owners.TryGetValue((world, id), out var owner) || owner.Lease != lease) return null;
             var key = (world, owner.Map);
+            EntityProjection projection = null;
+            if (entityRuntime.HasValue && (!_entities.TryGetValue(key, out projection) ||
+                projection.RuntimeId != entityRuntime.Value || projection.Terrain != owner.Terrain)) return null;
             if (!_feeds.TryGetValue(key, out var peers))
                 _feeds.Add(key, peers = new());
             if (peers.ContainsKey(id)) return null;
@@ -109,7 +127,144 @@ public sealed class WorldMapPresence
                 new(world, owner.Map, revision, Array.AsReadOnly(others))));
             Notify(peers, WorldMapChange.Enter, world, owner.Map, revision, members[id]);
             peers.Add(id, channel);
+            if (projection != null)
+            {
+                projection.Subscribers.Add(id);
+                channel.Writer.TryWrite(EntityUpdate(world, owner.Map, ++_revision, WorldEntityChange.Initial,
+                    projection.Entities.Values.Select(e => e.View).ToArray()));
+            }
             return channel.Reader;
+        }
+    }
+
+    // Install exactly one generation per base map. Entity consumers opt in;
+    // old map encoders never receive these batches. All projection and feed
+    // changes share the membership lock, never a socket or navigation callback.
+    internal bool InstallEntities(Guid world, WorldMapDefinition map, Guid runtimeId, WorldTrackedEntity[] initial)
+    {
+        lock (_gate)
+        {
+            var key = (world, map.MapId);
+            if (_entities.ContainsKey(key) || initial.Length > WorldMapNavigation.MaxActors) return false;
+            var projection = new EntityProjection { RuntimeId = runtimeId, Terrain = map.TerrainVersion };
+            foreach (var entity in initial)
+            {
+                if (entity.View.OwnerId != 0 || !projection.Entities.TryAdd(entity.View.Navigation.Key, entity))
+                    return false;
+            }
+            _entities.Add(key, projection);
+            return true;
+        }
+    }
+
+    private static WorldMapUpdate EntityUpdate(Guid world, short map, long revision,
+        WorldEntityChange change, WorldEntityView[] views) =>
+        new(WorldMapChange.Entities, new(world, map, revision, Array.Empty<WorldMapOccupant>()))
+        { Entities = new(change, Array.AsReadOnly(views)) };
+
+    private void NotifyEntities((Guid World, short Map) key, EntityProjection projection,
+        WorldEntityChange change, WorldEntityView[] views)
+    {
+        if (views.Length == 0 || !_feeds.TryGetValue(key, out var peers)) return;
+        var update = EntityUpdate(key.World, key.Map, ++_revision, change, views);
+        foreach (var id in projection.Subscribers)
+            if (peers.TryGetValue(id, out var peer) && !peer.Writer.TryWrite(update))
+                peer.Writer.TryComplete(new InvalidOperationException("Map feed full"));
+    }
+
+    internal bool PublishEntities(Guid world, short map, Guid runtimeId, WorldTrackedEntity[] upserts)
+    {
+        lock (_gate)
+        {
+            var key = (world, map);
+            if (!_entities.TryGetValue(key, out var projection) || projection.RuntimeId != runtimeId) return false;
+            // Validate the whole batch before changing a projection. Exact owner
+            // lease and opted-in membership prevent stale reconnect publication.
+            foreach (var e in upserts)
+            {
+                if (e.View.OwnerId != 0 &&
+                    (!_owners.TryGetValue((world, e.View.OwnerId), out var owner) ||
+                     owner.Lease != e.OwnerLease || owner.Map != map || owner.Terrain != projection.Terrain ||
+                     !projection.Subscribers.Contains(e.View.OwnerId))) return false;
+                if (projection.Entities.TryGetValue(e.View.Navigation.Key, out var previous) &&
+                    (previous.OwnerLease != e.OwnerLease || previous.View.OwnerId != e.View.OwnerId)) return false;
+            }
+            if (projection.Entities.Count + upserts.Count(e => !projection.Entities.ContainsKey(e.View.Navigation.Key)) >
+                WorldMapNavigation.MaxActors) return false;
+            var changed = new List<WorldEntityView>();
+            foreach (var e in upserts)
+            {
+                if (projection.Entities.TryGetValue(e.View.Navigation.Key, out var old) && old == e) continue;
+                projection.Entities[e.View.Navigation.Key] = e;
+                changed.Add(e.View);
+            }
+            NotifyEntities(key, projection, WorldEntityChange.Upsert, changed.ToArray());
+            return true;
+        }
+    }
+
+    // One tick produces one ordered batch for all successful actors. A stale
+    // owner is rejected individually, and a tick can never recreate a removed
+    // projection. This avoids per-actor fan-out and stale resurrection.
+    internal WorldNavigationKey[] PublishEntityTick(Guid world, short map, Guid runtimeId, WorldTrackedEntity[] upserts)
+    {
+        lock (_gate)
+        {
+            var key = (world, map);
+            if (!_entities.TryGetValue(key, out var projection) || projection.RuntimeId != runtimeId) return null;
+            var rejected = new List<WorldNavigationKey>();
+            var changed = new List<WorldEntityView>();
+            foreach (var e in upserts)
+            {
+                var entity = e.View.Navigation.Key;
+                if (!projection.Entities.TryGetValue(entity, out var old) || old.OwnerLease != e.OwnerLease ||
+                    old.View.OwnerId != e.View.OwnerId ||
+                    (e.View.OwnerId != 0 && (!_owners.TryGetValue((world, e.View.OwnerId), out var owner) ||
+                      owner.Lease != e.OwnerLease || owner.Map != map || owner.Terrain != projection.Terrain ||
+                      !projection.Subscribers.Contains(e.View.OwnerId))))
+                {
+                    rejected.Add(entity);
+                    continue;
+                }
+                if (old == e) continue;
+                projection.Entities[entity] = e;
+                changed.Add(e.View);
+            }
+            NotifyEntities(key, projection, WorldEntityChange.Upsert, changed.ToArray());
+            return rejected.ToArray();
+        }
+    }
+
+    internal bool IsEntitySubscriber(Guid world, short map, Guid runtimeId, long characterId)
+    {
+        lock (_gate)
+            return _entities.TryGetValue((world, map), out var projection) &&
+                projection.RuntimeId == runtimeId && projection.Subscribers.Contains(characterId);
+    }
+
+    internal void RemoveEntity(Guid world, short map, Guid runtimeId, WorldNavigationKey entity, Guid ownerLease)
+    {
+        lock (_gate)
+        {
+            var key = (world, map);
+            if (!_entities.TryGetValue(key, out var projection) || projection.RuntimeId != runtimeId ||
+                !projection.Entities.TryGetValue(entity, out var row) || row.OwnerLease != ownerLease) return;
+            projection.Entities.Remove(entity);
+            NotifyEntities(key, projection, WorldEntityChange.Despawn, new[] { row.View });
+        }
+    }
+
+    internal void UninstallEntities(Guid world, short map, Guid runtimeId)
+    {
+        lock (_gate)
+        {
+            var key = (world, map);
+            if (!_entities.TryGetValue(key, out var projection) || projection.RuntimeId != runtimeId) return;
+            _entities.Remove(key);
+            if (_feeds.TryGetValue(key, out var peers))
+                foreach (var id in projection.Subscribers)
+                    if (peers.TryGetValue(id, out var peer))
+                        peer.Writer.TryComplete(new InvalidOperationException("Entity runtime stopped"));
         }
     }
 
@@ -156,7 +311,7 @@ public sealed class WorldMapPresence
         lock (_gate)
         {
             if (!_owners.TryGetValue((world, id), out var owner) || owner.Lease != lease ||
-                owner.Map != map.MapId) return false;
+                owner.Map != map.MapId || owner.Terrain != map.TerrainVersion) return false;
             var key = (world, owner.Map);
             if (!_feeds.TryGetValue(key, out var peers) || !peers.TryGetValue(id, out var self)) return false;
             var members = _maps[key];
@@ -189,6 +344,13 @@ public sealed class WorldMapPresence
             if (!_owners.TryGetValue(owner, out var entry) || entry.Lease != lease) return;
             var key = (world, entry.Map);
             var members = _maps[key];
+            if (_entities.TryGetValue(key, out var projection))
+            {
+                projection.Subscribers.Remove(characterId);
+                var departed = projection.Entities.Values.Where(e => e.View.OwnerId == characterId && e.OwnerLease == lease).ToArray();
+                foreach (var entity in departed) projection.Entities.Remove(entity.View.Navigation.Key);
+                NotifyEntities(key, projection, WorldEntityChange.Despawn, departed.Select(e => e.View).ToArray());
+            }
             if (_feeds.TryGetValue(key, out var peers) && peers.Remove(characterId, out var channel))
             {
                 channel.Writer.TryComplete();

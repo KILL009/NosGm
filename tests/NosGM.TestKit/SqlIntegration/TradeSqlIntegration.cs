@@ -484,6 +484,7 @@ internal static partial class TradeSqlIntegration
         RunFoundation23SessionScenarios();
         FinalState();
         RunFoundation24IngressScenarios();
+        RunFoundation35EntityScenarios();
         RunFoundation27CreationScenarios();
         FinalState();
 #endif

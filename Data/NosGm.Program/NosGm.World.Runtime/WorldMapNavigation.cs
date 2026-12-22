@@ -72,12 +72,17 @@ public sealed class WorldMapNavigation : IDisposable
     // Only the trusted host may register a mate it already authorized.
     // Owner handles are scoped to the current exact player lease.
     public bool TryAddCompanion(WorldNavigationKind kind, long mateId, long ownerId,
-        RouteCell spawn, byte effectiveSpeed)
+        RouteCell spawn, byte effectiveSpeed) =>
+        TryAddCompanion(kind, mateId, ownerId, spawn, effectiveSpeed, null);
+
+    internal bool TryAddCompanion(WorldNavigationKind kind, long mateId, long ownerId,
+        RouteCell spawn, byte effectiveSpeed, Guid? expectedLease)
     {
         if (kind != WorldNavigationKind.Pet && kind != WorldNavigationKind.Partner) return false;
         lock (_gate)
         {
-            if (_disposed || !_presence.TryCaptureNavigationTarget(_world, _map, ownerId, out var owner)) return false;
+            if (_disposed || !_presence.TryCaptureNavigationTarget(_world, _map, ownerId, out var owner) ||
+                (expectedLease.HasValue && owner.Lease != expectedLease.Value)) return false;
             return TryAdd(new(kind, mateId), spawn, effectiveSpeed, owner);
         }
     }

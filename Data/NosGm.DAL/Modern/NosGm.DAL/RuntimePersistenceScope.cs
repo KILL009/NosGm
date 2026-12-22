@@ -23,6 +23,7 @@ namespace NosGm.DAL
         public WorldCharacterBootstrapReader WorldCharacterBootstrap { get; }
         public WorldCharacterCreationService CharacterCreation { get; }
         public WorldPositionCheckpointWriter WorldPositionCheckpoint { get; }
+        public WorldEntityReader WorldEntities { get; }
         public AccountDAO Accounts { get; }
         public CharacterDAO Characters { get; }
         public ItemInstanceDAO Inventory { get; }
@@ -50,6 +51,7 @@ namespace NosGm.DAL
             WorldCharacterBootstrap = new WorldCharacterBootstrapReader(CreateContext);
             CharacterCreation = new WorldCharacterCreationService(CreateContext);
             WorldPositionCheckpoint = new WorldPositionCheckpointWriter(CreateContext);
+            WorldEntities = new WorldEntityReader(CreateContext);
             Accounts = new AccountDAO(CreateContext);
             Characters = new CharacterDAO(CreateContext);
             Inventory = new ItemInstanceDAO(CreateContext);

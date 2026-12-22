@@ -19,6 +19,13 @@ namespace NosGm.World.Runtime
         ReadOnlyMemory<byte> EncodeMapUpdate(WorldMapUpdate update);
     }
 
+    // Explicit opt-in for server-owned navigation entity batches on the same
+    // ordered map feed. The trusted host owns one runtime per base map.
+    public interface IModernWorldEntityPolicy : IModernWorldMapEncoder
+    {
+        WorldMapEntityRuntime ResolveEntityRuntime(WorldMapDefinition map);
+    }
+
     // Evaluated on the movement worker for every step. The host must
     // supply a thread-safe, authoritative speed and return zero when frozen.
     public interface IModernWorldMovementPolicy : IModernWorldMapEncoder
@@ -222,7 +229,9 @@ namespace NosGm.World.Runtime
                 if (!Live(Reserved, token)) { Disconnect(); return; }
                 if (_policy is IModernWorldMapEncoder encoder)
                 {
-                    var reader = await _admission.SubscribeMapAsync(token).ConfigureAwait(false);
+                    var entities = (encoder as IModernWorldEntityPolicy)?.ResolveEntityRuntime(result.Bootstrap.Map);
+                    if (encoder is IModernWorldEntityPolicy && entities == null) { Disconnect(); return; }
+                    var reader = await _admission.SubscribeMapAsync(token, entities, result.Bootstrap).ConfigureAwait(false);
                     if (reader == null || !Live(Reserved, token)) { Disconnect(); return; }
                     _mapWriter = PumpMapAsync(reader, encoder, _stop.Token);
                     if (encoder is IModernWorldMovementPolicy movement)

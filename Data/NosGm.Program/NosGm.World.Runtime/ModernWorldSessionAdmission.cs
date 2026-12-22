@@ -78,13 +78,18 @@ namespace NosGm.World.Runtime
         }
 
         internal async Task<System.Threading.Channels.ChannelReader<WorldMapUpdate>> SubscribeMapAsync(
-            CancellationToken token)
+            CancellationToken token, WorldMapEntityRuntime entities = null, WorldCharacterBootstrap bootstrap = null)
         {
             await _gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                return Alive && _characterId != 0 && !token.IsCancellationRequested
-                    ? _presence.Subscribe(_worldId, _characterId, _lease) : null;
+                if (!Alive || _characterId == 0 || token.IsCancellationRequested) return null;
+                if (entities == null) return _presence.Subscribe(_worldId, _characterId, _lease);
+                if (bootstrap == null || bootstrap.AccountId != _accountId ||
+                    bootstrap.CharacterId != _characterId || bootstrap.MapId != _mapId) return null;
+                var reader = await entities.SubscribeAsync(_presence, _worldId, _lease, bootstrap, token)
+                    .ConfigureAwait(false);
+                return Alive && !token.IsCancellationRequested ? reader : null;
             }
             finally { _gate.Release(); }
         }
