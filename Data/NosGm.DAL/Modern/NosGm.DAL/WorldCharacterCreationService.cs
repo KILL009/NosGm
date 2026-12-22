@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Immutable;
 using System.Data;
 using System.Data.Entity;
 using System.Linq;
@@ -57,19 +56,9 @@ public readonly record struct JobCreation(string Name, byte Slot, byte Gender, b
 }
 
 // Supplied exclusively by the trusted host. Never deserialize from a player frame.
-public readonly record struct StarterItem(short VNum, InventoryType Type, short Slot,
-    int Amount, bool Equipment, short Rare, byte Upgrade, short Design);
-public readonly record struct StarterShortcut(short Morph, short Pos, short Q1, short Q2, short Slot, short Type);
-public sealed record JobStarter(ClassType Class, short MapId, short X, short Y, int Hp, int Mp,
-    ImmutableArray<StarterItem> Items, ImmutableArray<short> Skills, ImmutableArray<StarterShortcut> Shortcuts)
+public sealed record JobStarter(ClassType Class, short MapId, short X, short Y, int Hp, int Mp)
 {
-    internal bool Valid => MapId > 0 && X >= 0 && Y >= 0 && Hp > 0 && Mp > 0 &&
-        !Items.IsDefaultOrEmpty && !Skills.IsDefaultOrEmpty && !Shortcuts.IsDefault &&
-        Items.All(i => i.VNum > 0 && i.Amount > 0 && i.Slot >= 0 && Enum.IsDefined(i.Type) &&
-            (!i.Equipment || i.Amount == 1) && (i.Type != InventoryType.Wear || i.Equipment)) &&
-        Items.DistinctBy(i => (i.Type, i.Slot)).Count() == Items.Length &&
-        Skills.All(s => s > 0) && Skills.Distinct().Count() == Skills.Length &&
-        Shortcuts.DistinctBy(s => (s.Morph, s.Pos, s.Slot)).Count() == Shortcuts.Length;
+    internal bool Valid => MapId > 0 && X >= 0 && Y >= 0 && Hp > 0 && Mp > 0;
 }
 
 public sealed class WorldCharacterCreationService
@@ -117,7 +106,7 @@ public sealed class WorldCharacterCreationService
         if (await active.AnyAsync(c => c.Name == name, token).ConfigureAwait(false))
             return CreationStatus.NameTaken;
 
-        var row = db.Character.Add(new Character
+        db.Character.Add(new Character
         {
             AccountId = accountId, Name = name, Slot = request.Slot, Class = (byte)request.Target,
             State = (byte)CharacterState.Active, Gender = (GenderType)request.Gender,
@@ -125,24 +114,6 @@ public sealed class WorldCharacterCreationService
             Level = 81, JobLevel = 80, HeroLevel = 0, Reputation = 10000, Gold = 0,
             MapId = starter.MapId, MapX = starter.X, MapY = starter.Y, Hp = starter.Hp, Mp = starter.Mp
         });
-        await db.SaveChangesAsync(token).ConfigureAwait(false);
-        foreach (var item in starter.Items)
-            db.ItemInstance.Add(new ItemInstance
-            {
-                Id = Guid.NewGuid(), CharacterId = row.CharacterId, ItemVNum = item.VNum,
-                Slot = item.Slot, Type = item.Type, Amount = item.Amount, Rare = item.Rare,
-                Upgrade = item.Upgrade, Design = item.Design,
-                EquipmentSerialId = item.Equipment ? Guid.NewGuid() : null
-            });
-        foreach (var skill in starter.Skills)
-            db.CharacterSkill.Add(new CharacterSkill
-                { Id = Guid.NewGuid(), CharacterId = row.CharacterId, SkillVNum = skill });
-        foreach (var q in starter.Shortcuts)
-            db.QuicklistEntry.Add(new QuicklistEntry
-            {
-                Id = Guid.NewGuid(), CharacterId = row.CharacterId, Morph = q.Morph, Pos = q.Pos,
-                Q1 = q.Q1, Q2 = q.Q2, Slot = q.Slot, Type = q.Type
-            });
         await db.SaveChangesAsync(token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         tx.Commit();

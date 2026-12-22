@@ -22,10 +22,8 @@ internal static partial class TradeSqlIntegration
             "Char_NEW_JOB Test 0 2 0 3 2", "Char_NEW_JOB Test 0 0 0 3 1\n" })
             Check(!JobCreation.TryParse(invalid, out _), "reject malformed job request");
 
-        // All starter data here is synthetic and restricted to the secondary fixture catalog.
-        static JobStarter Profile(ClassType target) => new(target, DefinitionKey, 1, 1, 100, 100,
-            [new StarterItem(DefinitionKey, InventoryType.Main, 0, 1, false, 0, 0, 0)],
-            [DefinitionKey], [new StarterShortcut(0, 0, DefinitionKey, 0, 1, 0)]);
+        // Synthetic spawn and vitals only. Direct creation grants nothing.
+        static JobStarter Profile(ClassType target) => new(target, DefinitionKey, 1, 1, 100, 100);
         long id;
         using (var db = CreateSecondaryDefinitionContext())
         {
@@ -81,8 +79,8 @@ internal static partial class TradeSqlIntegration
         Equal(CreationStatus.AlreadyMartialArtist, await Attempt(), "duplicate MA");
         var selected = await session.SelectCharacterAsync(results[0] == CreationStatus.Created ? fighter.Slot : other.Slot, token);
         Check(selected.Status == Result.Success && selected.Bootstrap.Class == (byte)ClassType.MartialArtist &&
-            selected.Bootstrap.Inventory.Count == 1 && selected.Bootstrap.Skills.Count == 1 &&
-            selected.Bootstrap.Quicklist.Count == 1, "created character can be prepared with starter data");
+            selected.Bootstrap.Inventory.Count == 0 && selected.Bootstrap.Skills.Count == 0 &&
+            selected.Bootstrap.Quicklist.Count == 0, "selection accepts empty inventory, skills and quicklist");
         Equal(CreationStatus.Ineligible, await Attempt(), "reserved session cannot create");
         await session.CloseAsync();
         VerifyFoundation27CreationScenarios();
@@ -96,6 +94,10 @@ internal static partial class TradeSqlIntegration
         var roster = db.Character.Where(c => c.AccountId == owner).ToArray();
         Check(roster.Length == 4 && roster.Count(c => c.Class == (byte)ClassType.MartialArtist) == 1,
             "one durable MA without extra rows");
+        var ids = roster.Select(c => c.CharacterId).ToArray();
+        Check(!db.ItemInstance.Any(i => ids.Contains(i.CharacterId)), "no initial equipment or inventory");
+        Check(!db.CharacterSkill.Any(s => ids.Contains(s.CharacterId)), "no initial skills");
+        Check(!db.QuicklistEntry.Any(q => ids.Contains(q.CharacterId)), "no initial shortcuts");
     }
 }
 #endif

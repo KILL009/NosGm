@@ -337,10 +337,12 @@ Job codes 1/2/3/4 select martial artist/swordsman/archer/magician respectively.
 The pilot accepts observed slots 0–3. Only martial artists require an existing active
 level 81+ character and are limited to one active instance per account in this catalog.
 The four supplied samples show level 81, job 80, hero 0, reputation 10000 and gold 0.
-Starter profiles must come from verified host definitions. Never accept grants from frames.
+The trusted host provides only class, spawn coordinates, map and HP/MP.
+Direct creation inserts just the character. Players obtain items and learn skills
+in NosVille. No equipment, inventory, skills or shortcuts are granted on creation.
 The host owns list refresh after commit and must reconcile uncertain results before retry.
 No default profiles, live listener, legacy handler activation or change to Char_NEW.
-Keep the feature disabled pending starter verification, list refresh and real-client acceptance.
+Keep the feature disabled pending spawn and HP/MP verification, list refresh and real-client acceptance.
 A transaction-owned SQL Server application lock serializes pilot creations per catalog
 to protect cross-account names and account limits. Other writers must follow the same
 protocol before coexistence. Test fixtures are synthetic and isolated.
