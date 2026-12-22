@@ -10,7 +10,8 @@ using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
 namespace NosGm.World.Runtime
 {
     public readonly record struct WorldSessionAdmissionResult(
-        CommunicationTransportResultCode Status, long AccountId = 0, long CharacterId = 0);
+        CommunicationTransportResultCode Status, long AccountId = 0, long CharacterId = 0,
+        WorldCharacterBootstrap Bootstrap = null);
 
     // Only the production TCP/gRPC adapter is publicly constructible through
     // this assembly. The internal port exists for deterministic lifecycle tests.
@@ -28,7 +29,7 @@ namespace NosGm.World.Runtime
     /// One coordinator per modern TCP connection. The trusted World host must
     /// complete multipart entry, canonical name resolution, independent account
     /// mode, IP and configuration policy before calling AdmitAsync. This object
-    /// does not expose a listener, gameplay dispatcher, character load, callback
+    /// does not expose a listener, gameplay dispatcher, full character hydration, callback
     /// routes, automatic heartbeat scheduler, or SCS fallback.
     /// The supplied persistence scope and permit bridge belong to the host; drain
     /// coordinators with CloseAsync before disposing either dependency.
@@ -36,6 +37,7 @@ namespace NosGm.World.Runtime
     public sealed class ModernWorldSessionAdmission
     {
         private readonly WorldEntryIdentityReader _identity;
+        private readonly WorldCharacterBootstrapReader _bootstrap;
         private readonly IWorldSessionLeasePort _port;
         private readonly SemaphoreSlim _gate = new(1, 1);
         private long _accountId;
@@ -48,14 +50,15 @@ namespace NosGm.World.Runtime
 
         public ModernWorldSessionAdmission(ModernTcpConnection connection, Guid worldId,
             RuntimePersistenceScope persistence, ModernWorldPermitAdmission authority)
-            : this((persistence ?? throw new ArgumentNullException(nameof(persistence))).WorldEntryIdentity,
-                new TcpLeasePort(connection, worldId, authority))
+            : this(persistence, new TcpLeasePort(connection, worldId, authority))
         {
         }
 
-        internal ModernWorldSessionAdmission(WorldEntryIdentityReader identity, IWorldSessionLeasePort port)
+        internal ModernWorldSessionAdmission(RuntimePersistenceScope persistence, IWorldSessionLeasePort port)
         {
-            _identity = identity ?? throw new ArgumentNullException(nameof(identity));
+            ArgumentNullException.ThrowIfNull(persistence);
+            _identity = persistence.WorldEntryIdentity;
+            _bootstrap = persistence.WorldCharacterBootstrap;
             _port = port ?? throw new ArgumentNullException(nameof(port));
         }
 
@@ -126,17 +129,19 @@ namespace NosGm.World.Runtime
                 if (!Alive || token.IsCancellationRequested)
                     return await FailAsync(Result.Unavailable).ConfigureAwait(false);
 
-                // Recheck the same owned slot after the asynchronous authority
-                // boundary; a changed or disabled character cannot proceed.
-                var rechecked = _identity.ResolveCharacterBySlot(_accountId, slot);
-                if (rechecked.Status != WorldEntryIdentityStatus.Success || rechecked.AccountId != _accountId ||
-                    rechecked.CharacterId != identity.CharacterId)
-                    return await FailAsync(rechecked.Status == WorldEntryIdentityStatus.Success ?
-                        Result.Unauthorized : Map(rechecked.Status)).ConfigureAwait(false);
+                // Recheck the exact reserved slot inside the same read transaction
+                // that loads the initialization manifest. No partial publication.
+                var loaded = await _bootstrap.ReadAsync(_accountId, slot, identity.CharacterId, token)
+                    .ConfigureAwait(false);
+                if (loaded.Status != WorldEntryIdentityStatus.Success || loaded.Snapshot == null ||
+                    loaded.Snapshot.AccountId != _accountId || loaded.Snapshot.CharacterId != identity.CharacterId ||
+                    loaded.Snapshot.Slot != slot)
+                    return await FailAsync(loaded.Status == WorldEntryIdentityStatus.Success ?
+                        Result.Unauthorized : Map(loaded.Status)).ConfigureAwait(false);
                 if (!Alive || token.IsCancellationRequested)
                     return await FailAsync(Result.Unavailable).ConfigureAwait(false);
                 _characterId = identity.CharacterId;
-                return new(Result.Success, _accountId, _characterId);
+                return new(Result.Success, _accountId, _characterId, loaded.Snapshot);
             }
             catch (Exception)
             {

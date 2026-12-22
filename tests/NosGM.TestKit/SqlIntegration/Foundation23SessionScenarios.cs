@@ -29,14 +29,14 @@ internal static partial class TradeSqlIntegration
         // No stub database. Only the socket/authority port is controlled to
         // deterministically exercise ambiguous completion and close races.
         var deniedPort = new SessionTestPort();
-        var denied = new ModernWorldSessionAdmission(identity, deniedPort);
+        var denied = new ModernWorldSessionAdmission(scope, deniedPort);
         Equal(Result.Unauthorized, (await denied.AdmitAsync(EntryBanned, token)).Status,
             "persisted denied account never invokes admission");
         Equal(0, deniedPort.Admissions, "no permit attempt for banned account");
         Equal(0, deniedPort.Releases, "no release without attempted lease");
 
         var successfulPort = new SessionTestPort();
-        var session = new ModernWorldSessionAdmission(identity, successfulPort);
+        var session = new ModernWorldSessionAdmission(scope, successfulPort);
         Equal(Result.Conflict, (await session.SelectCharacterAsync(0, token)).Status,
             "character selection cannot precede account admission");
         Equal(new WorldSessionAdmissionResult(Result.Success, owner.AccountId),
@@ -46,8 +46,11 @@ internal static partial class TradeSqlIntegration
         Equal(Result.Conflict, (await session.AdmitAsync(EntryOther, token)).Status,
             "second admission cannot replace first account");
         Equal(1, successfulPort.Admissions, "duplicate entry never consumes a second permit");
-        Equal(new WorldSessionAdmissionResult(Result.Success, owner.AccountId, character.CharacterId),
-            await session.SelectCharacterAsync(0, token), "select via persisted owned slot");
+        var selected = await session.SelectCharacterAsync(0, token);
+        Equal(Result.Success, selected.Status, "select via persisted owned slot");
+        Equal((owner.AccountId, character.CharacterId), (selected.AccountId, selected.CharacterId),
+            "selection returns exact resolved identity");
+        AssertFoundation26Bootstrap(selected.Bootstrap, owner.AccountId, character.CharacterId);
         Equal(character.CharacterId, successfulPort.Character, "authority receives resolved character rather than supplied ID");
         Equal(Result.Conflict, (await session.SelectCharacterAsync(1, token)).Status,
             "same admission never replaces character");
@@ -60,7 +63,7 @@ internal static partial class TradeSqlIntegration
         Equal(Result.Unavailable, (await session.AdmitAsync(EntryOwner, token)).Status, "closed session does not reopen");
 
         var badSlotPort = new SessionTestPort();
-        var badSlot = new ModernWorldSessionAdmission(identity, badSlotPort);
+        var badSlot = new ModernWorldSessionAdmission(scope, badSlotPort);
         Equal(Result.Success, (await badSlot.AdmitAsync(EntryOwner, token)).Status, "account admitted for slot denial");
         Equal(Result.NotFound, (await badSlot.SelectCharacterAsync(1, token)).Status,
             "inactive own slot cannot select other account's active character");
@@ -68,7 +71,7 @@ internal static partial class TradeSqlIntegration
         Equal(1, badSlotPort.Releases, "invalid selection releases account lease");
 
         var duplicatePort = new SessionTestPort();
-        var duplicate = new ModernWorldSessionAdmission(identity, duplicatePort);
+        var duplicate = new ModernWorldSessionAdmission(scope, duplicatePort);
         Equal(Result.Success, (await duplicate.AdmitAsync(EntryOwner, token)).Status, "account admitted for duplicate denial");
         Equal(Result.Conflict, (await duplicate.SelectCharacterAsync(2, token)).Status,
             "ambiguous persisted active slot cannot bind");
@@ -76,7 +79,7 @@ internal static partial class TradeSqlIntegration
         Equal(1, duplicatePort.Releases, "duplicate slot releases account lease");
 
         var ambiguousPort = new SessionTestPort { ThrowAdmission = true, ThrowRelease = true };
-        var ambiguous = new ModernWorldSessionAdmission(identity, ambiguousPort);
+        var ambiguous = new ModernWorldSessionAdmission(scope, ambiguousPort);
         Equal(Result.Unavailable, (await ambiguous.AdmitAsync(EntryOwner, token)).Status,
             "uncertain admission cannot publish identity");
         Equal(1, ambiguousPort.Releases, "exact attempted lease cleaned up after uncertain admission");
@@ -84,7 +87,7 @@ internal static partial class TradeSqlIntegration
         Equal(1, ambiguousPort.Releases, "no blind retry or unrelated cleanup");
 
         var pulsePort = new SessionTestPort { PulseResult = Result.Conflict };
-        var pulse = new ModernWorldSessionAdmission(identity, pulsePort);
+        var pulse = new ModernWorldSessionAdmission(scope, pulsePort);
         Equal(Result.Success, (await pulse.AdmitAsync(EntryOwner, token)).Status, "account admitted for stale heartbeat");
         Equal(Result.Conflict, await pulse.PulseAsync(token), "authority heartbeat rejection closes session");
         Equal(1, pulsePort.Releases, "heartbeat rejection releases attempted lease");
@@ -92,7 +95,7 @@ internal static partial class TradeSqlIntegration
             "failed heartbeat never enables character selection");
 
         var racePort = new SessionTestPort { AdmissionBarrier = new(TaskCreationOptions.RunContinuationsAsynchronously) };
-        var race = new ModernWorldSessionAdmission(identity, racePort);
+        var race = new ModernWorldSessionAdmission(scope, racePort);
         var pending = race.AdmitAsync(EntryOwner, token);
         await racePort.AdmissionStarted.Task.WaitAsync(token);
         var closing = race.CloseAsync();
@@ -102,7 +105,7 @@ internal static partial class TradeSqlIntegration
         Equal(1, racePort.Releases, "admission/close race has one release");
 
         var cancelPort = new SessionTestPort { AdmissionBarrier = new(TaskCreationOptions.RunContinuationsAsynchronously) };
-        var canceled = new ModernWorldSessionAdmission(identity, cancelPort);
+        var canceled = new ModernWorldSessionAdmission(scope, cancelPort);
         using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(token))
         {
             var inFlight = canceled.AdmitAsync(EntryOwner, cancel.Token);
@@ -124,7 +127,7 @@ internal static partial class TradeSqlIntegration
         };
         try
         {
-            var changed = new ModernWorldSessionAdmission(identity, changedPort);
+            var changed = new ModernWorldSessionAdmission(scope, changedPort);
             Equal(Result.Unauthorized, (await changed.AdmitAsync(EntryOwner, token)).Status,
                 "account eligibility changed during RPC and is rechecked");
             Equal(1, changedPort.Releases, "changed account releases attempted lease");
@@ -147,7 +150,7 @@ internal static partial class TradeSqlIntegration
         };
         try
         {
-            var changedSlot = new ModernWorldSessionAdmission(identity, changedSlotPort);
+            var changedSlot = new ModernWorldSessionAdmission(scope, changedSlotPort);
             Equal(Result.Success, (await changedSlot.AdmitAsync(EntryOwner, token)).Status, "account admitted for slot recheck");
             Equal(Result.NotFound, (await changedSlot.SelectCharacterAsync(0, token)).Status,
                 "character deactivated during reservation is rechecked");

@@ -20,6 +20,7 @@ namespace NosGm.DAL
         private int _disposed;
 
         public WorldEntryIdentityReader WorldEntryIdentity { get; }
+        public WorldCharacterBootstrapReader WorldCharacterBootstrap { get; }
         public AccountDAO Accounts { get; }
         public CharacterDAO Characters { get; }
         public ItemInstanceDAO Inventory { get; }
@@ -44,6 +45,7 @@ namespace NosGm.DAL
         {
             _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
             WorldEntryIdentity = new WorldEntryIdentityReader(CreateContext);
+            WorldCharacterBootstrap = new WorldCharacterBootstrapReader(CreateContext);
             Accounts = new AccountDAO(CreateContext);
             Characters = new CharacterDAO(CreateContext);
             Inventory = new ItemInstanceDAO(CreateContext);

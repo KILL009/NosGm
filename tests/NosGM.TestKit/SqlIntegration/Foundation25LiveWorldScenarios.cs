@@ -24,6 +24,7 @@ internal static partial class TradeSqlIntegration
         FinalState();
         RunFoundation25LiveWorldScenariosAsync().GetAwaiter().GetResult();
         VerifyFoundation22IdentityScenarios();
+        VerifyFoundation26BootstrapScenarios();
         FinalState();
         Pass("Foundation 25 combined real loopback TCP, recovered SQL and mTLS World authority (" +
             Environment.GetEnvironmentVariable(AuthenticationGrpcClientOptions.WireModeVariable) + ")");
@@ -121,6 +122,7 @@ internal static partial class TradeSqlIntegration
                     Equal(account, await policy.Account.Task.WaitAsync(token), "live authority admits SQL identity");
                     Equal((account, character.CharacterId), await policy.Character.Task.WaitAsync(token),
                         "live authority reserves SQL-owned character");
+                    AssertFoundation26Bootstrap(await policy.Bootstrap.Task.WaitAsync(token), account, character.CharacterId);
                     await CheckConnectedAsync(true, "independent live authority reports account bound");
                     Equal(Result.Conflict, await world.ConnectCharacterAsync(worldId, account, session,
                         character.CharacterId, token), "legacy mutation cannot bypass active modern lease");
@@ -133,7 +135,7 @@ internal static partial class TradeSqlIntegration
                 {
                     Equal(Result.Conflict, await policy.Closed.Task.WaitAsync(token),
                         "live authority rejects release of never-acquired lease");
-                    Check(!policy.Account.Task.IsCompleted && !policy.Character.Task.IsCompleted,
+                    Check(!policy.Account.Task.IsCompleted && !policy.Character.Task.IsCompleted && !policy.Bootstrap.Task.IsCompleted,
                         "missing or spent permit never publishes account or character");
                     Equal(0, policy.SelectionFrames, "denied socket never dispatches selection");
                     await CheckRegisteredAsync(true, "failed admission preserves unbound login registration");

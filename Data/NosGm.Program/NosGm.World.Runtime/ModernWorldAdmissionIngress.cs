@@ -28,7 +28,7 @@ namespace NosGm.World.Runtime
         ValueTask AccountReadyAsync(ModernTcpConnection connection, long accountId, CancellationToken token);
         ValueTask<byte?> ReadCharacterSlotAsync(ModernTcpConnection connection, string orderedFrame,
             CancellationToken token);
-        ValueTask CharacterReservedAsync(ModernTcpConnection connection, long accountId, long characterId,
+        ValueTask CharacterPreparedAsync(ModernTcpConnection connection, WorldCharacterBootstrap bootstrap,
             CancellationToken token);
         ValueTask ClosedAsync(ModernTcpConnection connection, TcpCloseReason reason, Result releaseResult);
     }
@@ -148,14 +148,14 @@ namespace NosGm.World.Runtime
                 byte? slot = await _policy.ReadCharacterSlotAsync(connection, packet, token).ConfigureAwait(false);
                 if (!slot.HasValue || !Live(AccountReady, token)) { Disconnect(); return; }
                 var result = await _admission.SelectCharacterAsync(slot.Value, token).ConfigureAwait(false);
-                if (result.Status != Result.Success || !Live(AccountReady, token) ||
+                if (result.Status != Result.Success || result.Bootstrap == null || !Live(AccountReady, token) ||
                     Interlocked.CompareExchange(ref _stage, Reserved, AccountReady) != AccountReady)
                 {
                     Disconnect();
                     return;
                 }
                 if (!Live(Reserved, token)) { Disconnect(); return; }
-                await _policy.CharacterReservedAsync(connection, result.AccountId, result.CharacterId, token)
+                await _policy.CharacterPreparedAsync(connection, result.Bootstrap, token)
                     .ConfigureAwait(false);
                 if (!Live(Reserved, token)) Disconnect();
                 return;

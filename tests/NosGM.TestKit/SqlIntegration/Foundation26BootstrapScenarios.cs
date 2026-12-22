@@ -1,0 +1,182 @@
+#if NET11_0_OR_GREATER
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using NosGm.DAL;
+using NosGm.DAL.EF;
+using NosGm.Domain;
+using NosGm.World.Runtime;
+using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
+
+internal static partial class TradeSqlIntegration
+{
+    // All IDs, amounts, slots and quicklist values are synthetic isolated fixtures.
+    private static void RunFoundation26BootstrapScenarios() =>
+        RunFoundation26BootstrapScenariosAsync().GetAwaiter().GetResult();
+
+    private static async Task RunFoundation26BootstrapScenariosAsync()
+    {
+        using var scope = new RuntimePersistenceScope(CreateSecondaryDefinitionContext);
+        var owner = scope.WorldEntryIdentity.ResolveAccountByName(EntryOwner);
+        var other = scope.WorldEntryIdentity.ResolveAccountByName(EntryOther);
+        var character = scope.WorldEntryIdentity.ResolveCharacterBySlot(owner.AccountId, 0);
+        var otherCharacter = scope.WorldEntryIdentity.ResolveCharacterBySlot(other.AccountId, 1);
+        Check(character.Status == WorldEntryIdentityStatus.Success &&
+            otherCharacter.Status == WorldEntryIdentityStatus.Success, "bootstrap fixture identities");
+        using (var db = CreateSecondaryDefinitionContext())
+        {
+            db.ItemInstance.AddRange(new[]
+            {
+                new ItemInstance { Id = Id(26001), CharacterId = character.CharacterId, ItemVNum = DefinitionKey,
+                    Slot = 3, Amount = 7, Type = InventoryType.Main },
+                new ItemInstance { Id = Id(26002), CharacterId = character.CharacterId, ItemVNum = DefinitionKey,
+                    Slot = 2, Amount = 1, Type = InventoryType.Wear, EquipmentSerialId = Id(26004), Upgrade = 3 },
+                new ItemInstance { Id = Id(26003), CharacterId = otherCharacter.CharacterId, ItemVNum = DefinitionKey,
+                    Slot = 3, Amount = 11, Type = InventoryType.Main }
+            });
+            db.CharacterSkill.AddRange(new[]
+            {
+                new CharacterSkill { Id = Id(26005), CharacterId = character.CharacterId, SkillVNum = DefinitionKey },
+                new CharacterSkill { Id = Id(26006), CharacterId = otherCharacter.CharacterId, SkillVNum = DefinitionKey }
+            });
+            db.QuicklistEntry.AddRange(new[]
+            {
+                new QuicklistEntry { Id = Id(26007), CharacterId = character.CharacterId, Slot = 1, Q1 = DefinitionKey },
+                new QuicklistEntry { Id = Id(26008), CharacterId = otherCharacter.CharacterId, Slot = 1, Q1 = DefinitionKey }
+            });
+            db.SaveChanges();
+        }
+
+        var reader = scope.WorldCharacterBootstrap;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        var token = timeout.Token;
+        var loaded = await reader.ReadAsync(owner.AccountId, 0, character.CharacterId, token);
+        Equal(WorldEntryIdentityStatus.Success, loaded.Status, "actual SQL bootstrap succeeds");
+        AssertFoundation26Bootstrap(loaded.Snapshot, owner.AccountId, character.CharacterId);
+        Check(loaded.Snapshot.Inventory is IList<WorldBootstrapItem> inventory && inventory.IsReadOnly,
+            "detached read-only inventory");
+        Check(loaded.Snapshot.Skills is IList<WorldBootstrapSkill> skills && skills.IsReadOnly &&
+            loaded.Snapshot.Quicklist is IList<WorldBootstrapQuicklist> quicklist && quicklist.IsReadOnly,
+            "detached read-only skill and quicklist rows");
+
+        var wrong = await reader.ReadAsync(owner.AccountId, 0, otherCharacter.CharacterId, token);
+        Equal(new WorldCharacterBootstrapResult(WorldEntryIdentityStatus.Ineligible), wrong,
+            "different reserved character cannot hydrate");
+        Equal(new WorldCharacterBootstrapResult(WorldEntryIdentityStatus.NotFound),
+            await reader.ReadAsync(owner.AccountId, 1, character.CharacterId, token), "inactive slot cannot hydrate");
+        Equal(new WorldCharacterBootstrapResult(WorldEntryIdentityStatus.Ambiguous),
+            await reader.ReadAsync(owner.AccountId, 2, character.CharacterId, token), "ambiguous slot cannot hydrate");
+        var otherLoaded = await reader.ReadAsync(other.AccountId, 1, otherCharacter.CharacterId, token);
+        Equal(WorldEntryIdentityStatus.Success, otherLoaded.Status, "other account receives only its own data");
+        Equal(Id(26003), otherLoaded.Snapshot.Inventory.Single().Id, "other account exact item");
+        Equal(Id(26006), otherLoaded.Snapshot.Skills.Single().Id, "other account exact skill");
+        Equal(Id(26008), otherLoaded.Snapshot.Quicklist.Single().Id, "other account exact quicklist");
+
+        try
+        {
+            using (var db = CreateSecondaryDefinitionContext())
+            {
+                db.ItemInstance.Single(i => i.Id == Id(26001)).Amount = 8;
+                db.SaveChanges();
+            }
+            var fresh = await reader.ReadAsync(owner.AccountId, 0, character.CharacterId, token);
+            Equal(WorldEntryIdentityStatus.Success, fresh.Status, "fresh manifest after isolated SQL mutation");
+            Equal(8, fresh.Snapshot.Inventory.Single(i => i.Id == Id(26001)).Amount, "new read observes committed value");
+            Equal(7, loaded.Snapshot.Inventory.Single(i => i.Id == Id(26001)).Amount, "old detached result is unchanged");
+            using (var db = CreateSecondaryDefinitionContext())
+            {
+                db.Account.Single(a => a.AccountId == owner.AccountId).Authority = AuthorityType.Closed;
+                db.SaveChanges();
+            }
+            Equal(new WorldCharacterBootstrapResult(WorldEntryIdentityStatus.Ineligible),
+                await reader.ReadAsync(owner.AccountId, 0, character.CharacterId, token),
+                "fresh account eligibility gate before taking snapshot");
+        }
+        finally
+        {
+            using var db = CreateSecondaryDefinitionContext();
+            db.ItemInstance.Single(i => i.Id == Id(26001)).Amount = 7;
+            db.Account.Single(a => a.AccountId == owner.AccountId).Authority = AuthorityType.User;
+            db.SaveChanges();
+        }
+
+        int calls = 0;
+        using var unavailable = new RuntimePersistenceScope(() =>
+        {
+            calls++;
+            throw new InvalidOperationException("synthetic bootstrap context unavailable");
+        });
+        var retained = unavailable.WorldCharacterBootstrap;
+        Equal(new WorldCharacterBootstrapResult(WorldEntryIdentityStatus.InvalidRequest),
+            await retained.ReadAsync(0, 0, character.CharacterId, token), "invalid identity no data lookup");
+        using (var canceled = new CancellationTokenSource())
+        {
+            canceled.Cancel();
+            Equal(new WorldCharacterBootstrapResult(WorldEntryIdentityStatus.Unavailable),
+                await retained.ReadAsync(owner.AccountId, 0, character.CharacterId, canceled.Token),
+                "canceled bootstrap returns no data");
+        }
+        Equal(0, calls, "invalid and pre-canceled request never opens context");
+        Equal(new WorldCharacterBootstrapResult(WorldEntryIdentityStatus.Unavailable),
+            await retained.ReadAsync(owner.AccountId, 0, character.CharacterId, token), "database failure returns no partial payload");
+        Equal(1, calls, "one fixed-catalog attempt, no fallback");
+        unavailable.Dispose();
+        Equal(new WorldCharacterBootstrapResult(WorldEntryIdentityStatus.Unavailable),
+            await retained.ReadAsync(owner.AccountId, 0, character.CharacterId, token), "disposed scope denies load");
+        Equal(1, calls, "disposed scope never opens context");
+
+        // Reserve successfully through deterministic port, then make the actual SQL
+        // context fail. The exact lease must close with no prepared character.
+        bool failAfterBind = false;
+        using var failingScope = new RuntimePersistenceScope(() =>
+        {
+            if (failAfterBind) throw new InvalidOperationException("synthetic post-reservation database failure");
+            return CreateSecondaryDefinitionContext();
+        });
+        var port = new SessionTestPort { BindCompleted = () => failAfterBind = true };
+        var coordinator = new ModernWorldSessionAdmission(failingScope, port);
+        Equal(Result.Success, (await coordinator.AdmitAsync(EntryOwner, token)).Status, "account admitted before load failure");
+        var failed = await coordinator.SelectCharacterAsync(0, token);
+        Equal(new WorldSessionAdmissionResult(Result.Unavailable), failed,
+            "bootstrap failure after reservation cannot publish identity or data");
+        Equal(1, port.Binds, "one reservation before load failure");
+        Equal(Result.Success, await coordinator.CloseAsync(), "load failure releases original lease");
+        Equal(1, port.Releases, "exactly one cleanup on failure");
+
+        VerifyFoundation26BootstrapScenarios();
+        Pass("Foundation 26 ownership-scoped read-only character bootstrap, durable item/skill/quicklist, denied and failed load");
+    }
+
+    private static void VerifyFoundation26BootstrapScenarios()
+    {
+        using var scope = new RuntimePersistenceScope(CreateSecondaryDefinitionContext);
+        var owner = scope.WorldEntryIdentity.ResolveAccountByName(EntryOwner);
+        var character = scope.WorldEntryIdentity.ResolveCharacterBySlot(owner.AccountId, 0);
+        var result = scope.WorldCharacterBootstrap.ReadAsync(owner.AccountId, 0, character.CharacterId,
+            CancellationToken.None).GetAwaiter().GetResult();
+        Equal(WorldEntryIdentityStatus.Success, result.Status, "bootstrap read after recovery");
+        AssertFoundation26Bootstrap(result.Snapshot, owner.AccountId, character.CharacterId);
+    }
+
+    private static void AssertFoundation26Bootstrap(WorldCharacterBootstrap snapshot, long accountId, long characterId)
+    {
+        Check(snapshot != null && snapshot.AccountId == accountId && snapshot.CharacterId == characterId &&
+            snapshot.Slot == 0 && snapshot.Level == 1 && snapshot.Hp == 100 && snapshot.Mp == 100 &&
+            snapshot.MapId == DefinitionKey, "prepared manifest has stored owned character fields");
+        Equal(2, snapshot.Inventory.Count, "only owner inventory/equipment rows");
+        var item = snapshot.Inventory.Single(i => i.Id == Id(26001));
+        Check(item.Type == InventoryType.Main && item.Amount == 7 && item.Slot == 3 &&
+            item.ItemVNum == DefinitionKey, "exact inventory location and amount");
+        var equipped = snapshot.Inventory.Single(i => i.Id == Id(26002));
+        Check(equipped.Type == InventoryType.Wear && equipped.Amount == 1 && equipped.Slot == 2 &&
+            equipped.EquipmentSerialId == Id(26004) && equipped.Upgrade == 3, "stored equipment location and serial");
+        var skill = snapshot.Skills.Single();
+        Check(skill.Id == Id(26005) && skill.SkillVNum == DefinitionKey, "exact owned skill row");
+        var quicklist = snapshot.Quicklist.Single();
+        Check(quicklist.Id == Id(26007) && quicklist.Q1 == DefinitionKey && quicklist.Slot == 1,
+            "exact owned quicklist row");
+    }
+}
+#endif

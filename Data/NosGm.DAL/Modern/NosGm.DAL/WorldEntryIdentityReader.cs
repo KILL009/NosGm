@@ -92,30 +92,37 @@ namespace NosGm.DAL
             try
             {
                 using var context = _createContext();
-                DateTime now = DateTime.Now;
-                var rows = (from c in context.Character.AsNoTracking()
-                            join a in context.Account.AsNoTracking() on c.AccountId equals a.AccountId
-                            where a.AccountId == admittedAccountId && c.Slot == slot &&
-                                  c.State == (byte)CharacterState.Active
-                            select new
-                            {
-                                a.AccountId,
-                                a.Authority,
-                                c.CharacterId,
-                                Banned = context.PenaltyLog.Any(p => p.AccountId == a.AccountId &&
-                                    p.Penalty == PenaltyType.Banned && p.DateEnd > now)
-                            }).Take(2).ToArray();
-                if (rows.Length == 0) return new(WorldEntryIdentityStatus.NotFound);
-                if (rows.Length != 1) return new(WorldEntryIdentityStatus.Ambiguous);
-                var row = rows[0];
-                return IsEligible(row.Authority, row.Banned) && row.CharacterId > 0
-                    ? new(WorldEntryIdentityStatus.Success, row.AccountId, row.CharacterId)
-                    : new(WorldEntryIdentityStatus.Ineligible);
+                return ResolveCharacterBySlot(context, admittedAccountId, slot);
             }
             catch (Exception ex) when (IsDataUnavailable(ex))
             {
                 return new(WorldEntryIdentityStatus.Unavailable);
             }
+        }
+
+        // Shared by the bootstrap reader inside its own consistent read transaction.
+        internal static WorldEntryIdentityResult ResolveCharacterBySlot(
+            NosGmContext context, long admittedAccountId, byte slot)
+        {
+            DateTime now = DateTime.Now;
+            var rows = (from c in context.Character.AsNoTracking()
+                        join a in context.Account.AsNoTracking() on c.AccountId equals a.AccountId
+                        where a.AccountId == admittedAccountId && c.Slot == slot &&
+                              c.State == (byte)CharacterState.Active
+                        select new
+                        {
+                            a.AccountId,
+                            a.Authority,
+                            c.CharacterId,
+                            Banned = context.PenaltyLog.Any(p => p.AccountId == a.AccountId &&
+                                p.Penalty == PenaltyType.Banned && p.DateEnd > now)
+                        }).Take(2).ToArray();
+            if (rows.Length == 0) return new(WorldEntryIdentityStatus.NotFound);
+            if (rows.Length != 1) return new(WorldEntryIdentityStatus.Ambiguous);
+            var row = rows[0];
+            return IsEligible(row.Authority, row.Banned) && row.CharacterId > 0
+                ? new(WorldEntryIdentityStatus.Success, row.AccountId, row.CharacterId)
+                : new(WorldEntryIdentityStatus.Ineligible);
         }
 
         // Conservative pilot gate: reject negative/unknown authorities rather

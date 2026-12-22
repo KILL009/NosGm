@@ -51,6 +51,7 @@ internal static partial class TradeSqlIntegration
             Equal(owner.AccountId, await policy.Account.Task.WaitAsync(token), "socket entry uses actual persisted account");
             Equal((owner.AccountId, character.CharacterId), await policy.Character.Task.WaitAsync(token),
                 "coalesced selection uses actual owned slot");
+            AssertFoundation26Bootstrap(await policy.Bootstrap.Task.WaitAsync(token), owner.AccountId, character.CharacterId);
             await port.FirstHeartbeat.Task.WaitAsync(token);
             Equal(1, port.Admissions, "one socket admission");
             Equal(1, port.Binds, "one socket character reservation");
@@ -120,7 +121,7 @@ internal static partial class TradeSqlIntegration
                 var port = new SocketLeaseProbe(connection, heartbeatResult);
                 portReady.SetResult(port);
                 return new ModernWorldIngressSession(new ModernWorldAdmissionIngress(connection,
-                    new ModernWorldSessionAdmission(scope.WorldEntryIdentity, port), policy, options));
+                    new ModernWorldSessionAdmission(scope, port), policy, options));
             });
         using var client = new TcpClient(AddressFamily.InterNetwork);
         await client.ConnectAsync(server.LocalEndPoint.Address, server.LocalEndPoint.Port, token);
@@ -137,6 +138,7 @@ internal static partial class TradeSqlIntegration
         public readonly TaskCompletionSource<bool> FirstEntry = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource<long> Account = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource<(long, long)> Character = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource<WorldCharacterBootstrap> Bootstrap = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource<Result> Closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int EntryFrames, SelectionFrames, CloseCount;
 
@@ -174,9 +176,10 @@ internal static partial class TradeSqlIntegration
             return ValueTask.FromResult<byte?>(orderedFrame == "2 fixture-select" ? (byte)0 : null);
         }
 
-        public ValueTask CharacterReservedAsync(ModernTcpConnection connection, long accountId, long characterId, CancellationToken token)
+        public ValueTask CharacterPreparedAsync(ModernTcpConnection connection, WorldCharacterBootstrap bootstrap, CancellationToken token)
         {
-            Character.TrySetResult((accountId, characterId));
+            Bootstrap.TrySetResult(bootstrap);
+            Character.TrySetResult((bootstrap.AccountId, bootstrap.CharacterId));
             return ValueTask.CompletedTask;
         }
 
