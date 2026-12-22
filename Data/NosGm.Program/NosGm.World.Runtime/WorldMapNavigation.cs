@@ -21,6 +21,8 @@ internal sealed class WorldNavigationActor
     internal RouteCell Spawn;
     internal RouteCell Position;
     internal WorldNavigationTarget? Target;
+    internal WorldNavigationKey? EntityTarget;
+    internal int AttackRange;
     internal WorldNavigationState State;
     internal byte Speed;
     internal long? LastDecision;
@@ -97,14 +99,19 @@ public sealed class WorldMapNavigation : IDisposable
         });
     }
 
-    public bool TrySetMonsterTarget(long monsterId, long targetId)
+    public bool TrySetMonsterTarget(long monsterId, long targetId) =>
+        TrySetMonsterTarget(monsterId, targetId, null, 0);
+
+    internal bool TrySetMonsterTarget(long monsterId, long targetId, Guid? expectedLease, int range)
     {
         lock (_gate)
         {
             if (_disposed || !_actors.TryGetValue(new(WorldNavigationKind.Monster, monsterId), out var actor) ||
                 !_presence.TryCaptureNavigationTarget(_world, _map, targetId, out var target) ||
-                !WithinLeash(actor.Spawn, target.Position)) return false;
+                !WithinLeash(actor.Spawn, target.Position) || (expectedLease.HasValue && target.Lease != expectedLease.Value)) return false;
             actor.Target = target;
+            actor.EntityTarget = null;
+            actor.AttackRange = range;
             return true;
         }
     }
@@ -115,8 +122,35 @@ public sealed class WorldMapNavigation : IDisposable
         {
             if (_disposed || !_actors.TryGetValue(new(WorldNavigationKind.Monster, monsterId), out var actor)) return false;
             actor.Target = null;
+            actor.EntityTarget = null;
+            actor.AttackRange = 0;
             return true;
         }
+    }
+
+    internal bool TrySetCreatureTarget(WorldNavigationKey source, WorldNavigationKey target, int range)
+    {
+        lock (_gate)
+        {
+            if (_disposed || source == target || range < 1 || range > WorldCombatProfile.MaxRange ||
+                !_actors.TryGetValue(source, out var actor) || !_actors.TryGetValue(target, out var creature) ||
+                (source.Kind == WorldNavigationKind.Monster && !WithinLeash(actor.Spawn, creature.Position))) return false;
+            if (source.Kind == WorldNavigationKind.Monster) actor.Target = null;
+            actor.EntityTarget = target;
+            actor.AttackRange = range;
+            return true;
+        }
+    }
+
+    internal void ClearCombatTarget(WorldNavigationKey key)
+    {
+        lock (_gate)
+            if (_actors.TryGetValue(key, out var actor))
+            {
+                if (key.Kind == WorldNavigationKind.Monster) actor.Target = null;
+                actor.EntityTarget = null;
+                actor.AttackRange = 0;
+            }
     }
 
     public bool TrySetSpeed(WorldNavigationKey key, byte effectiveSpeed)
@@ -131,7 +165,13 @@ public sealed class WorldMapNavigation : IDisposable
 
     public bool Remove(WorldNavigationKey key)
     {
-        lock (_gate) return !_disposed && _actors.Remove(key);
+        lock (_gate)
+        {
+            if (_disposed || !_actors.Remove(key)) return false;
+            foreach (var actor in _actors.Values)
+                if (actor.EntityTarget == key) { actor.EntityTarget = null; actor.AttackRange = 0; }
+            return true;
+        }
     }
 
     internal int CachedFieldCount { get { lock (_gate) return _fields.Count; } }
@@ -220,7 +260,27 @@ public sealed class WorldMapNavigation : IDisposable
                     decisions++;
                     continue;
                 }
-                else actor.Target = null;
+                else
+                {
+                    actor.Target = null;
+                    if (!actor.EntityTarget.HasValue) actor.AttackRange = 0;
+                }
+
+                WorldNavigationActor creature = null;
+                WorldNavigationTarget? creatureOwner = null;
+                if (actor.EntityTarget is { } entityKey)
+                {
+                    if (_actors.TryGetValue(entityKey, out var liveCreature) &&
+                        (!monster || WithinLeash(actor.Spawn, liveCreature.Position)))
+                    {
+                        if (entityKey.Kind == WorldNavigationKind.Monster) creature = liveCreature;
+                        else if (liveCreature.Target is { } previousOwner &&
+                            _presence.TryCaptureNavigationTarget(_world, _map, previousOwner.CharacterId, out var liveOwner) &&
+                            liveOwner.Lease == previousOwner.Lease)
+                        { creature = liveCreature; creatureOwner = liveOwner; }
+                    }
+                    if (creature == null) { actor.EntityTarget = null; actor.AttackRange = 0; }
+                }
 
                 int interval = Math.Max(25, 200 - 5 * actor.Speed);
                 if (actor.LastDecision.HasValue && _clock.GetElapsedTime(actor.LastDecision.Value, now) <
@@ -234,13 +294,16 @@ public sealed class WorldMapNavigation : IDisposable
                 }
                 else
                 {
-                    RouteCell goal = target?.Position ?? actor.Spawn;
+                    RouteCell goal = creature?.Position ?? target?.Position ?? actor.Spawn;
+                    bool engaging = actor.AttackRange > 0 && (creature != null || monster && target.HasValue);
                     double stop = target.HasValue ? monster ? 1 : 2 : 0;
-                    var movingState = target.HasValue
-                        ? monster ? WorldNavigationState.Pursuing : WorldNavigationState.Following
+                    var movingState = creature != null || target.HasValue
+                        ? engaging || monster ? WorldNavigationState.Pursuing : WorldNavigationState.Following
                         : WorldNavigationState.Returning;
-                    if (actor.Position == goal)
-                        actor.State = target.HasValue ? WorldNavigationState.InRange : WorldNavigationState.Idle;
+                    if (engaging && WorldCombatGeometry.CanHit(actor.Position, goal, actor.AttackRange, _map.CanEnter))
+                        actor.State = WorldNavigationState.InRange;
+                    else if (actor.Position == goal)
+                        actor.State = creature != null || target.HasValue ? WorldNavigationState.InRange : WorldNavigationState.Idle;
                     else
                     {
                         var field = GetField(goal, ref builds, ref hits, token);
@@ -277,13 +340,16 @@ public sealed class WorldMapNavigation : IDisposable
                                 found = true;
                             }
                         }
-                        if (found && distance <= stop + 1e-9)
+                        if (!engaging && found && distance <= stop + 1e-9)
                             actor.State = WorldNavigationState.InRange;
                         else if (found && (!monster || WithinLeash(actor.Spawn, next)) &&
                             BoundedFlowField.CanStep(actor.Position, next, _map.CanEnter))
                         {
                             bool committed;
-                            if (target.HasValue)
+                            if (creature != null)
+                                committed = _presence.TryCommitCreatureStep(_world, _map, actor, next,
+                                    monster ? null : target, creatureOwner);
+                            else if (target.HasValue)
                                 committed = _presence.TryCommitNavigationStep(_world, _map, target.Value, actor, next);
                             else
                             {
@@ -293,9 +359,11 @@ public sealed class WorldMapNavigation : IDisposable
                             actor.State = committed ? movingState : WorldNavigationState.Waiting;
                             if (committed) moves++;
                         }
-                        else if (found && monster && target.HasValue && !WithinLeash(actor.Spawn, next))
+                        else if (found && monster && (target.HasValue || creature != null) && !WithinLeash(actor.Spawn, next))
                         {
                             actor.Target = null;
+                            actor.EntityTarget = null;
+                            actor.AttackRange = 0;
                             actor.State = WorldNavigationState.Returning;
                         }
                         else actor.State = WorldNavigationState.Waiting;

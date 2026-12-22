@@ -16,7 +16,7 @@ public readonly record struct WorldMapOccupant(long CharacterId, short X, short 
 public sealed record WorldMapSnapshot(Guid WorldId, short MapId, long Revision,
     IReadOnlyList<WorldMapOccupant> Occupants);
 
-public enum WorldMapChange { Initial, Enter, Leave, Move, Correction, Entities }
+public enum WorldMapChange { Initial, Enter, Leave, Move, Correction, Entities, Combat }
 public enum WorldEntityChange { Initial, Upsert, Despawn }
 public readonly record struct WorldEntityView(WorldNavigationEntity Navigation, short DefinitionId, long OwnerId, byte EffectiveSpeed);
 public sealed record WorldEntityBatch(WorldEntityChange Change, IReadOnlyList<WorldEntityView> Entities);
@@ -24,6 +24,7 @@ internal readonly record struct WorldTrackedEntity(WorldEntityView View, Guid Ow
 public sealed record WorldMapUpdate(WorldMapChange Change, WorldMapSnapshot Map)
 {
     public WorldEntityBatch Entities { get; init; }
+    public WorldCombatBatch Combat { get; init; }
 }
 
 public sealed class WorldMapPresence
@@ -39,6 +40,10 @@ public sealed class WorldMapPresence
         internal string Terrain;
         internal readonly Dictionary<WorldNavigationKey, WorldTrackedEntity> Entities = new();
         internal readonly HashSet<long> Subscribers = new();
+        internal bool CombatEnabled;
+        internal readonly HashSet<long> CombatSubscribers = new();
+        internal readonly HashSet<long> CombatEligible = new();
+        internal readonly Dictionary<WorldCombatKey, WorldCombatant> Combatants = new();
     }
     private readonly Dictionary<(Guid World, short Map), EntityProjection> _entities = new();
     private long _revision;
@@ -99,10 +104,29 @@ public sealed class WorldMapPresence
         }
     }
 
+    // A creature-to-creature movement step is committed while navigation has
+    // both actor positions locked. Recheck the source and target companion
+    // owner leases against movement/logout under the presence lock.
+    internal bool TryCommitCreatureStep(Guid world, WorldMapDefinition map, WorldNavigationActor actor, RouteCell next,
+        WorldNavigationTarget? sourceOwner, WorldNavigationTarget? targetOwner)
+    {
+        lock (_gate)
+        {
+            bool Live(WorldNavigationTarget expected) =>
+                _owners.TryGetValue((world, expected.CharacterId), out var owner) &&
+                owner.Lease == expected.Lease && owner.Map == map.MapId && owner.Terrain == map.TerrainVersion &&
+                _feeds.TryGetValue((world, map.MapId), out var peers) && peers.ContainsKey(expected.CharacterId);
+            if ((sourceOwner.HasValue && !Live(sourceOwner.Value)) ||
+                (targetOwner.HasValue && !Live(targetOwner.Value))) return false;
+            actor.Position = next;
+            return true;
+        }
+    }
+
     // Enrollment and the initial view share the same lock as departures.
     // Only prepared, opted-in sessions see each other. Never run a host
     // callback or wait for a socket while holding this lock.
-    internal ChannelReader<WorldMapUpdate> Subscribe(Guid world, long id, Guid lease, Guid? entityRuntime = null)
+    internal ChannelReader<WorldMapUpdate> Subscribe(Guid world, long id, Guid lease, Guid? entityRuntime = null, bool combat = false, bool combatEligible = false)
     {
         lock (_gate)
         {
@@ -111,6 +135,7 @@ public sealed class WorldMapPresence
             EntityProjection projection = null;
             if (entityRuntime.HasValue && (!_entities.TryGetValue(key, out projection) ||
                 projection.RuntimeId != entityRuntime.Value || projection.Terrain != owner.Terrain)) return null;
+            if (combat && (projection == null || !projection.CombatEnabled)) return null;
             if (!_feeds.TryGetValue(key, out var peers))
                 _feeds.Add(key, peers = new());
             if (peers.ContainsKey(id)) return null;
@@ -132,6 +157,13 @@ public sealed class WorldMapPresence
                 projection.Subscribers.Add(id);
                 channel.Writer.TryWrite(EntityUpdate(world, owner.Map, ++_revision, WorldEntityChange.Initial,
                     projection.Entities.Values.Select(e => e.View).ToArray()));
+                if (combat)
+                {
+                    projection.CombatSubscribers.Add(id);
+                    if (combatEligible) projection.CombatEligible.Add(id);
+                    channel.Writer.TryWrite(CombatUpdate(world, owner.Map, ++_revision, WorldCombatChange.Initial,
+                        projection.Combatants.Values.Select(c => c.View).ToArray(), Array.Empty<WorldCombatHit>()));
+                }
             }
             return channel.Reader;
         }
@@ -140,13 +172,13 @@ public sealed class WorldMapPresence
     // Install exactly one generation per base map. Entity consumers opt in;
     // old map encoders never receive these batches. All projection and feed
     // changes share the membership lock, never a socket or navigation callback.
-    internal bool InstallEntities(Guid world, WorldMapDefinition map, Guid runtimeId, WorldTrackedEntity[] initial)
+    internal bool InstallEntities(Guid world, WorldMapDefinition map, Guid runtimeId, WorldTrackedEntity[] initial, bool combatEnabled = false)
     {
         lock (_gate)
         {
             var key = (world, map.MapId);
             if (_entities.ContainsKey(key) || initial.Length > WorldMapNavigation.MaxActors) return false;
-            var projection = new EntityProjection { RuntimeId = runtimeId, Terrain = map.TerrainVersion };
+            var projection = new EntityProjection { RuntimeId = runtimeId, Terrain = map.TerrainVersion, CombatEnabled = combatEnabled };
             foreach (var entity in initial)
             {
                 if (entity.View.OwnerId != 0 || !projection.Entities.TryAdd(entity.View.Navigation.Key, entity))
@@ -235,6 +267,129 @@ public sealed class WorldMapPresence
         }
     }
 
+    private static WorldMapUpdate CombatUpdate(Guid world, short map, long revision, WorldCombatChange change,
+        WorldCombatView[] combatants, WorldCombatHit[] hits) =>
+        new(WorldMapChange.Combat, new(world, map, revision, Array.Empty<WorldMapOccupant>()))
+        { Combat = new(change, Array.AsReadOnly(combatants), Array.AsReadOnly(hits)) };
+
+    private void NotifyCombat((Guid World, short Map) key, EntityProjection projection, WorldCombatChange change,
+        WorldCombatView[] combatants, WorldCombatHit[] hits)
+    {
+        if (!_feeds.TryGetValue(key, out var peers) || projection.CombatSubscribers.Count == 0) return;
+        var update = CombatUpdate(key.World, key.Map, ++_revision, change, combatants, hits);
+        foreach (var id in projection.CombatSubscribers)
+            if (peers.TryGetValue(id, out var peer) && !peer.Writer.TryWrite(update))
+                peer.Writer.TryComplete(new InvalidOperationException("Map feed full"));
+    }
+
+    // All current positions and owner leases are read under the same gate as
+    // movement and disconnect. No external callback or SQL is run here.
+    private bool TryCombatPosition((Guid World, short Map) key, EntityProjection projection,
+        WorldCombatant state, out RouteCell position)
+    {
+        position = default;
+        if (state.OwnerId != 0 &&
+            (!_owners.TryGetValue((key.World, state.OwnerId), out var owner) ||
+             owner.Lease != state.OwnerLease || owner.Map != key.Map || owner.Terrain != projection.Terrain ||
+             !projection.CombatSubscribers.Contains(state.OwnerId) || !projection.CombatEligible.Contains(state.OwnerId))) return false;
+        if (state.Handle.Key.Kind == WorldCombatKind.Player)
+        {
+            if (state.OwnerId != state.Handle.Key.Id || !_maps.TryGetValue(key, out var members) ||
+                !members.TryGetValue(state.OwnerId, out var member)) return false;
+            position = new(member.X, member.Y);
+            return true;
+        }
+        if (state.OwnerId != 0 && (!projection.Combatants.TryGetValue(new(WorldCombatKind.Player, state.OwnerId), out var leader) ||
+            leader.Health <= 0 || leader.OwnerLease != state.OwnerLease)) return false;
+        var navigationKey = WorldCombatGeometry.NavigationKey(state.Handle.Key);
+        if (!navigationKey.HasValue || !projection.Entities.TryGetValue(navigationKey.Value, out var entity) ||
+            entity.OwnerLease != state.OwnerLease || entity.View.OwnerId != state.OwnerId) return false;
+        position = entity.View.Navigation.Position;
+        return true;
+    }
+
+    internal bool RegisterCombatant(Guid world, short map, Guid runtimeId, WorldCombatant state)
+    {
+        lock (_gate)
+        {
+            var key = (world, map);
+            if (!_entities.TryGetValue(key, out var projection) || projection.RuntimeId != runtimeId ||
+                !projection.CombatEnabled || !TryCombatPosition(key, projection, state, out _) ||
+                !projection.Combatants.TryAdd(state.Handle.Key, state)) return false;
+            NotifyCombat(key, projection, WorldCombatChange.Upsert, new[] { state.View }, Array.Empty<WorldCombatHit>());
+            return true;
+        }
+    }
+
+    internal HashSet<WorldCombatHandle> CurrentCombatants(Guid world, short map, Guid runtimeId)
+    {
+        lock (_gate)
+        {
+            var key = (world, map);
+            if (!_entities.TryGetValue(key, out var projection) || projection.RuntimeId != runtimeId)
+                return new();
+            return projection.Combatants.Values.Select(c => c.Handle).ToHashSet();
+        }
+    }
+
+    internal bool CombatPairCurrent(Guid world, short map, Guid runtimeId, WorldCombatant attacker, WorldCombatant target)
+    {
+        lock (_gate)
+        {
+            var key = (world, map);
+            return _entities.TryGetValue(key, out var projection) && projection.RuntimeId == runtimeId &&
+                IsCurrentCombatant(key, projection, attacker, out _) &&
+                IsCurrentCombatant(key, projection, target, out var to) && WorldCombatGeometry.WithinLeash(attacker, to);
+        }
+    }
+
+    private bool IsCurrentCombatant((Guid World, short Map) key, EntityProjection projection, WorldCombatant state,
+        out RouteCell position)
+    {
+        position = default;
+        return state.Health > 0 && projection.Combatants.TryGetValue(state.Handle.Key, out var current) &&
+            ReferenceEquals(state, current) && TryCombatPosition(key, projection, state, out position);
+    }
+
+    // The runtime has already applied monotonic cooldown and a bounded round
+    // robin budget. Commit live damage and publish one ordered hit batch
+    // atomically with move/leave. Each subsequent hit sees earlier deaths.
+    internal WorldCombatHit[] CommitCombatTick(Guid world, WorldMapDefinition map, Guid runtimeId,
+        (WorldCombatant Attacker, WorldCombatant Target)[] attempts)
+    {
+        lock (_gate)
+        {
+            var key = (world, map.MapId);
+            if (!_entities.TryGetValue(key, out var projection) || projection.RuntimeId != runtimeId ||
+                projection.Terrain != map.TerrainVersion || !projection.CombatEnabled) return Array.Empty<WorldCombatHit>();
+            var hits = new List<WorldCombatHit>();
+            var changed = new Dictionary<WorldCombatKey, WorldCombatView>();
+            foreach (var (attacker, target) in attempts)
+            {
+                if (attacker.Target != target.Handle || !WorldCombatGeometry.Opposed(attacker.Handle.Key, target.Handle.Key) ||
+                    !IsCurrentCombatant(key, projection, attacker, out var from) ||
+                    !IsCurrentCombatant(key, projection, target, out var to) ||
+                    !WorldCombatGeometry.WithinLeash(attacker, to) ||
+                    !WorldCombatGeometry.CanHit(from, to, attacker.Profile.Range, map.CanEnter)) continue;
+                int damage = Math.Min(target.Health, attacker.Profile.Damage);
+                target.Health -= damage;
+                hits.Add(new(attacker.Handle, target.Handle, damage, target.Health));
+                changed[target.Handle.Key] = target.View;
+            }
+            if (hits.Count != 0)
+                NotifyCombat(key, projection, WorldCombatChange.Hits, changed.Values.ToArray(), hits.ToArray());
+            return hits.ToArray();
+        }
+    }
+
+    private void RemoveCombatants((Guid World, short Map) key, EntityProjection projection, WorldCombatant[] states)
+    {
+        foreach (var state in states) projection.Combatants.Remove(state.Handle.Key);
+        if (states.Length != 0)
+            NotifyCombat(key, projection, WorldCombatChange.Remove, states.Select(c => c.View).ToArray(),
+                Array.Empty<WorldCombatHit>());
+    }
+
     internal bool IsEntitySubscriber(Guid world, short map, Guid runtimeId, long characterId)
     {
         lock (_gate)
@@ -250,6 +405,8 @@ public sealed class WorldMapPresence
             if (!_entities.TryGetValue(key, out var projection) || projection.RuntimeId != runtimeId ||
                 !projection.Entities.TryGetValue(entity, out var row) || row.OwnerLease != ownerLease) return;
             projection.Entities.Remove(entity);
+            if (projection.Combatants.TryGetValue(WorldCombatGeometry.CombatKey(entity), out var combatant))
+                RemoveCombatants(key, projection, new[] { combatant });
             NotifyEntities(key, projection, WorldEntityChange.Despawn, new[] { row.View });
         }
     }
@@ -347,6 +504,10 @@ public sealed class WorldMapPresence
             if (_entities.TryGetValue(key, out var projection))
             {
                 projection.Subscribers.Remove(characterId);
+                projection.CombatSubscribers.Remove(characterId);
+                projection.CombatEligible.Remove(characterId);
+                var combatDeparted = projection.Combatants.Values.Where(c => c.OwnerId == characterId && c.OwnerLease == lease).ToArray();
+                RemoveCombatants(key, projection, combatDeparted);
                 var departed = projection.Entities.Values.Where(e => e.View.OwnerId == characterId && e.OwnerLease == lease).ToArray();
                 foreach (var entity in departed) projection.Entities.Remove(entity.View.Navigation.Key);
                 NotifyEntities(key, projection, WorldEntityChange.Despawn, departed.Select(e => e.View).ToArray());

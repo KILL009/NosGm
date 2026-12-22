@@ -551,3 +551,53 @@ encoder. Existing real mTLS tests remain separate. Production host
 wiring and the authorized wire codec, combat, runtime companion roster
 refresh, private instances, map transfers and live capacity acceptance
 remain separate work. No automatic aggro or combat activation.
+
+
+## Foundation 36 — Opt-in generic PvE combat and navigation integration
+
+The modern host may explicitly open a base map with OpenCombatAsync and
+use IModernWorldCombatPolicy to opt a prepared session into the ordered
+combat stream. Ordinary OpenAsync, entity-only encoders and classic
+listeners are unchanged. The host enrolls currently present combatants
+with immutable effective health, damage, range and cooldown profiles.
+The generic transient ledger is not the production skill/BCard/damage
+engine. No packet accepts attack commands; the host alone selects and
+clears targets. There is no automatic aggression or PvP. A monster may
+initiate only if its stored definition is hostile. A companion requires a
+living, opted-in, enrolled owner.
+
+Per-life handles include a unique non-authority generation. Exact
+world/map/terrain and owner lease, active projection membership, living
+participants and opposing sides are checked on selection and again at
+damage commit. The combat gate serializes position/lease checks with
+player movement/leave; no host callback, socket I/O or SQL executes
+under that gate. Euclidean reach is bounded to 1–16 cells; symmetric
+supercover line of sight checks traversed tiles and both diagonal corner
+cells. Ranged creatures stop at legal reach rather than walking to melee.
+Companions can pursue a registered monster, then return to owner-follow
+on target loss. Monsters can pursue a registered player or companion
+within their existing spawn leash. Player movement remains independent.
+
+The existing 25ms scheduler owns both navigation and combat. At most
+1,280 combatants and 128 attack attempts per combat tick; round robin
+defers excess work. Cooldowns are charged from completion of committed
+hits using a monotonic clock, never cleared on target change. Hit damage
+is clamped to current health. An earlier defeat prevents later hits in
+the same batch. A batched ordered hit view precedes despawn of defeated
+creatures; a defeated player remains at zero health and cannot attack
+or be selected. Player death also invalidates companion combat.
+Reappearance requires explicit host lifecycle authorization, a fresh
+registration and a new generation. Detach removes the exact lease's
+combat projections before release; the scheduler prunes stale handles.
+The old generation cannot retarget after a reconnect. Entity-only
+consumers never receive combat batches.
+
+Tests reuse the private SQL fixtures and real loopback transport with
+a controlled authority and synthetic encoder. A 261-creature scenario
+checks the 128-attempt bound, round-robin fairness, no duplicated damage
+and cooldown conservation. Range, walls, corner rules, creature movement,
+target changes, death, respawn, exact lease cleanup and forged socket
+command rejection are covered. All profiles are original synthetic
+fixtures, not production balance settings. No HP writes, rewards, drops,
+revival, effects, production stat sourcing, production host/codec wiring,
+player movement lockout on death or live server capacity are implied.

@@ -26,6 +26,10 @@ namespace NosGm.World.Runtime
         WorldMapEntityRuntime ResolveEntityRuntime(WorldMapDefinition map);
     }
 
+    // Combat is an additional, explicit wire opt-in. This marker only
+    // enables the ordered combat projection, never client attack commands.
+    public interface IModernWorldCombatPolicy : IModernWorldEntityPolicy { }
+
     // Evaluated on the movement worker for every step. The host must
     // supply a thread-safe, authoritative speed and return zero when frozen.
     public interface IModernWorldMovementPolicy : IModernWorldMapEncoder
@@ -231,7 +235,7 @@ namespace NosGm.World.Runtime
                 {
                     var entities = (encoder as IModernWorldEntityPolicy)?.ResolveEntityRuntime(result.Bootstrap.Map);
                     if (encoder is IModernWorldEntityPolicy && entities == null) { Disconnect(); return; }
-                    var reader = await _admission.SubscribeMapAsync(token, entities, result.Bootstrap).ConfigureAwait(false);
+                    var reader = await _admission.SubscribeMapAsync(token, entities, result.Bootstrap, encoder is IModernWorldCombatPolicy).ConfigureAwait(false);
                     if (reader == null || !Live(Reserved, token)) { Disconnect(); return; }
                     _mapWriter = PumpMapAsync(reader, encoder, _stop.Token);
                     if (encoder is IModernWorldMovementPolicy movement)

@@ -13,10 +13,11 @@ namespace NosGm.World.Runtime;
 /// <summary>
 /// Explicitly opened by the trusted modern host for one base map and catalog.
 /// Owns a single paced scheduler and published entity projection. The host
-/// chooses attackable targets and effective speeds; there is no combat,
-/// automatic aggression, client command dispatch or SQL mutation here.
+/// chooses attackable targets and effective speeds. The optional generic
+/// combat ledger is transient; no automatic aggression, client command
+/// dispatch or SQL mutation is performed.
 /// </summary>
-public sealed class WorldMapEntityRuntime : IAsyncDisposable
+public sealed partial class WorldMapEntityRuntime : IAsyncDisposable
 {
     private readonly object _gate = new();
     private readonly RuntimePersistenceScope _scope;
@@ -32,7 +33,7 @@ public sealed class WorldMapEntityRuntime : IAsyncDisposable
     private Task _dispose;
     private bool _closed;
 
-    private WorldMapEntityRuntime(RuntimePersistenceScope scope, Guid world, WorldEntityMapManifest manifest, TimeProvider clock)
+    private WorldMapEntityRuntime(RuntimePersistenceScope scope, Guid world, WorldEntityMapManifest manifest, TimeProvider clock, bool combatEnabled)
     {
         _scope = scope;
         _presence = WorldMapPresence.For(scope);
@@ -40,19 +41,24 @@ public sealed class WorldMapEntityRuntime : IAsyncDisposable
         _map = manifest.Map;
         _spawns = manifest.Spawns.ToDictionary(s => (long)s.Id);
         _navigation = new(_presence, world, _map, clock);
+        _combatClock = clock;
+        _combatEnabled = combatEnabled;
     }
 
     public static Task<WorldMapEntityRuntime> OpenAsync(RuntimePersistenceScope scope, Guid world,
         short mapId, CancellationToken token) => OpenCoreAsync(scope, world, mapId, TimeProvider.System, true, token);
 
+    public static Task<WorldMapEntityRuntime> OpenCombatAsync(RuntimePersistenceScope scope, Guid world,
+        short mapId, CancellationToken token) => OpenCoreAsync(scope, world, mapId, TimeProvider.System, true, token, true);
+
     internal static async Task<WorldMapEntityRuntime> OpenCoreAsync(RuntimePersistenceScope scope, Guid world,
-        short mapId, TimeProvider clock, bool startWorker, CancellationToken token)
+        short mapId, TimeProvider clock, bool startWorker, CancellationToken token, bool combatEnabled = false)
     {
         ArgumentNullException.ThrowIfNull(scope);
         if (world == Guid.Empty || token.IsCancellationRequested) return null;
         var manifest = await scope.WorldEntities.ReadMapAsync(mapId, token).ConfigureAwait(false);
         if (manifest == null || token.IsCancellationRequested) return null;
-        var runtime = new WorldMapEntityRuntime(scope, world, manifest, clock);
+        var runtime = new WorldMapEntityRuntime(scope, world, manifest, clock, combatEnabled);
         foreach (var spawn in manifest.Spawns)
             if (!runtime.AddMonster(spawn))
             {
@@ -60,7 +66,7 @@ public sealed class WorldMapEntityRuntime : IAsyncDisposable
                 return null;
             }
         if (token.IsCancellationRequested || !runtime._presence.InstallEntities(world, manifest.Map, runtime._runtimeId,
-            runtime._active.Values.ToArray()))
+            runtime._active.Values.ToArray(), combatEnabled))
         {
             await runtime.DisposeAsync().ConfigureAwait(false);
             return null;
@@ -104,7 +110,7 @@ public sealed class WorldMapEntityRuntime : IAsyncDisposable
     public bool TrySetMonsterTarget(long id, long characterId)
     {
         lock (_gate)
-            return !_closed && _spawns.TryGetValue(id, out var spawn) && spawn.Hostile &&
+            return !_closed && !_combatEnabled && _spawns.TryGetValue(id, out var spawn) && spawn.Hostile &&
                 _presence.IsEntitySubscriber(_world, MapId, _runtimeId, characterId) &&
                 _navigation.TrySetMonsterTarget(id, characterId);
     }
@@ -112,7 +118,7 @@ public sealed class WorldMapEntityRuntime : IAsyncDisposable
     public bool ClearMonsterTarget(long id)
     {
         lock (_gate)
-            return !_closed && _navigation.ClearMonsterTarget(id);
+            return !_closed && !_combatEnabled && _navigation.ClearMonsterTarget(id);
     }
 
     public bool TrySetSpeed(WorldNavigationKey key, byte effectiveSpeed)
@@ -133,6 +139,7 @@ public sealed class WorldMapEntityRuntime : IAsyncDisposable
     private bool Remove(WorldNavigationKey key)
     {
         if (!_active.Remove(key, out var row)) return false;
+        RemoveLocalCombatant(WorldCombatGeometry.CombatKey(key));
         _navigation.Remove(key);
         _presence.RemoveEntity(_world, MapId, _runtimeId, key, row.OwnerLease);
         return true;
@@ -148,9 +155,9 @@ public sealed class WorldMapEntityRuntime : IAsyncDisposable
     // Called under the exact session gate after authorized character selection.
     // The subscription and initial view are atomic; SQL read precedes activation.
     internal async Task<ChannelReader<WorldMapUpdate>> SubscribeAsync(WorldMapPresence presence,
-        Guid world, Guid lease, WorldCharacterBootstrap character, CancellationToken token)
+        Guid world, Guid lease, WorldCharacterBootstrap character, CancellationToken token, bool combat = false)
     {
-        if (!ReferenceEquals(presence, _presence) || world != _world || character.MapId != MapId ||
+        if ((combat && !_combatEnabled) || !ReferenceEquals(presence, _presence) || world != _world || character.MapId != MapId ||
             character.Map?.TerrainVersion != _map.TerrainVersion || token.IsCancellationRequested) return null;
         var companions = await _scope.WorldEntities.ReadCompanionsAsync(character.AccountId,
             character.Slot, character.CharacterId, MapId, token).ConfigureAwait(false);
@@ -160,7 +167,7 @@ public sealed class WorldMapEntityRuntime : IAsyncDisposable
             if (_closed || token.IsCancellationRequested) return null;
             PruneDeparted();
             if (_active.Count + companions.Count > WorldMapNavigation.MaxActors) return null;
-            var reader = _presence.Subscribe(_world, character.CharacterId, lease, _runtimeId);
+            var reader = _presence.Subscribe(_world, character.CharacterId, lease, _runtimeId, combat, character.Hp > 0);
             if (reader == null || !_presence.TryCaptureNavigationTarget(_world, _map, character.CharacterId,
                 out var owner) || owner.Lease != lease) return null;
 
@@ -202,6 +209,7 @@ public sealed class WorldMapEntityRuntime : IAsyncDisposable
         {
             if (_closed) return new(Array.Empty<WorldNavigationEntity>(), 0, 0, 0, 0, 0);
             PruneDeparted();
+            if (_combatEnabled) ReconcileCombat();
             var tick = _navigation.Tick(token);
             var updates = new List<WorldTrackedEntity>();
             foreach (var change in tick.Changes)
@@ -217,6 +225,7 @@ public sealed class WorldMapEntityRuntime : IAsyncDisposable
             var rejected = _presence.PublishEntityTick(_world, MapId, _runtimeId, updates.ToArray());
             if (rejected == null) throw new InvalidOperationException("Entity projection unavailable");
             foreach (var key in rejected) Remove(key);
+            if (_combatEnabled && !token.IsCancellationRequested && !tick.Interrupted) TickCombat();
             return tick;
         }
     }
@@ -241,6 +250,7 @@ public sealed class WorldMapEntityRuntime : IAsyncDisposable
         _presence.UninstallEntities(_world, MapId, _runtimeId);
         _navigation.Dispose();
         _active.Clear();
+        _combatants.Clear();
     }
 
     private async Task DrainAsync()

@@ -161,6 +161,7 @@ internal static partial class TradeSqlIntegration
             Pass("Foundation 35 ordered entity projection, SQL-backed pursuit, despawn/respawn and exact reconnect cleanup");
 
             await CheckFoundation35SocketAsync(scope, id, token);
+            await CheckFoundation36CombatAsync(scope, owner, other, petId, token);
             using (var db = CreateSecondaryDefinitionContext())
             {
                 Check(db.Mate.Count(m => m.NpcMonsterVNum == EntityDefinition) == 5 &&

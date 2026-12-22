@@ -78,7 +78,7 @@ namespace NosGm.World.Runtime
         }
 
         internal async Task<System.Threading.Channels.ChannelReader<WorldMapUpdate>> SubscribeMapAsync(
-            CancellationToken token, WorldMapEntityRuntime entities = null, WorldCharacterBootstrap bootstrap = null)
+            CancellationToken token, WorldMapEntityRuntime entities = null, WorldCharacterBootstrap bootstrap = null, bool combat = false)
         {
             await _gate.WaitAsync(token).ConfigureAwait(false);
             try
@@ -87,7 +87,7 @@ namespace NosGm.World.Runtime
                 if (entities == null) return _presence.Subscribe(_worldId, _characterId, _lease);
                 if (bootstrap == null || bootstrap.AccountId != _accountId ||
                     bootstrap.CharacterId != _characterId || bootstrap.MapId != _mapId) return null;
-                var reader = await entities.SubscribeAsync(_presence, _worldId, _lease, bootstrap, token)
+                var reader = await entities.SubscribeAsync(_presence, _worldId, _lease, bootstrap, token, combat)
                     .ConfigureAwait(false);
                 return Alive && !token.IsCancellationRequested ? reader : null;
             }
