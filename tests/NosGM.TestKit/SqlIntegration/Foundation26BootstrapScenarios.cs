@@ -25,11 +25,13 @@ internal static partial class TradeSqlIntegration
         var otherCharacter = scope.WorldEntryIdentity.ResolveCharacterBySlot(other.AccountId, 1);
         Check(character.Status == WorldEntryIdentityStatus.Success &&
             otherCharacter.Status == WorldEntryIdentityStatus.Success, "bootstrap fixture identities");
+        // Compute fixture keys in managed code before EF6 builds a SQL expression.
+        Guid inventoryItemId = Id(26001);
         using (var db = CreateSecondaryDefinitionContext())
         {
             db.ItemInstance.AddRange(new[]
             {
-                new ItemInstance { Id = Id(26001), CharacterId = character.CharacterId, ItemVNum = DefinitionKey,
+                new ItemInstance { Id = inventoryItemId, CharacterId = character.CharacterId, ItemVNum = DefinitionKey,
                     Slot = 3, Amount = 7, Type = InventoryType.Main },
                 new ItemInstance { Id = Id(26002), CharacterId = character.CharacterId, ItemVNum = DefinitionKey,
                     Slot = 2, Amount = 1, Type = InventoryType.Wear, EquipmentSerialId = Id(26004), Upgrade = 3 },
@@ -78,13 +80,13 @@ internal static partial class TradeSqlIntegration
         {
             using (var db = CreateSecondaryDefinitionContext())
             {
-                db.ItemInstance.Single(i => i.Id == Id(26001)).Amount = 8;
+                db.ItemInstance.Single(i => i.Id == inventoryItemId).Amount = 8;
                 db.SaveChanges();
             }
             var fresh = await reader.ReadAsync(owner.AccountId, 0, character.CharacterId, token);
             Equal(WorldEntryIdentityStatus.Success, fresh.Status, "fresh manifest after isolated SQL mutation");
-            Equal(8, fresh.Snapshot.Inventory.Single(i => i.Id == Id(26001)).Amount, "new read observes committed value");
-            Equal(7, loaded.Snapshot.Inventory.Single(i => i.Id == Id(26001)).Amount, "old detached result is unchanged");
+            Equal(8, fresh.Snapshot.Inventory.Single(i => i.Id == inventoryItemId).Amount, "new read observes committed value");
+            Equal(7, loaded.Snapshot.Inventory.Single(i => i.Id == inventoryItemId).Amount, "old detached result is unchanged");
             using (var db = CreateSecondaryDefinitionContext())
             {
                 db.Account.Single(a => a.AccountId == owner.AccountId).Authority = AuthorityType.Closed;
@@ -97,7 +99,7 @@ internal static partial class TradeSqlIntegration
         finally
         {
             using var db = CreateSecondaryDefinitionContext();
-            db.ItemInstance.Single(i => i.Id == Id(26001)).Amount = 7;
+            db.ItemInstance.Single(i => i.Id == inventoryItemId).Amount = 7;
             db.Account.Single(a => a.AccountId == owner.AccountId).Authority = AuthorityType.User;
             db.SaveChanges();
         }
