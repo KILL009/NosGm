@@ -98,7 +98,7 @@ internal static partial class TradeSqlIntegration
         {
             var worldId = Guid.NewGuid();
             var presence = WorldMapPresence.For(scope);
-            var policy = new IngressPolicy();
+            IngressPolicy policy = allowed ? new MapTestPolicy() : new IngressPolicy();
             var timing = new WorldAdmissionIngressOptions(2, TimeSpan.FromSeconds(30),
                 TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(300)); // Authority default TTL.
             await using var server = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0), true,
@@ -129,10 +129,27 @@ internal static partial class TradeSqlIntegration
                     await CheckConnectedAsync(true, "independent live authority reports account bound");
                     Equal(Result.Conflict, await world.ConnectCharacterAsync(worldId, account, session,
                         character.CharacterId, token), "legacy mutation cannot bypass active modern lease");
+                    using var reader = new System.IO.StreamReader(client.GetStream());
+                    Equal("Initial|", await reader.ReadLineAsync(token), "live map subscription");
+                    var original = await policy.Bootstrap.Task.WaitAsync(token);
+                    short destination = original.MapX == 0 ? (short)1 : (short)0;
+                    await client.GetStream().WriteAsync(PacketFrame($"3 walk {destination} {original.MapY} 0 32767", 1), token);
+                    Equal($"Move|{character.CharacterId}|{destination}|{original.MapY}", await reader.ReadLineAsync(token),
+                        "live authority movement queued");
                     client.Close();
                     Equal(Result.Success, await policy.Closed.Task.WaitAsync(token),
                         "actual TCP EOF releases exact live lease");
                     await CheckRegisteredAsync(false, "exact live release deletes login registration");
+                    var saved = await scope.WorldCharacterBootstrap.ReadAsync(account, original.Slot, character.CharacterId, token);
+                    Check(saved.Status == WorldEntryIdentityStatus.Success && saved.Snapshot.MapX == destination &&
+                        saved.Snapshot.MapY == original.MapY, "live exact authority confirms EOF checkpoint");
+                    using (var db = CreateSecondaryDefinitionContext())
+                    {
+                        var row = db.Character.Single(c => c.CharacterId == character.CharacterId);
+                        row.MapX = original.MapX;
+                        row.MapY = original.MapY;
+                        db.SaveChanges();
+                    }
                 }
                 else
                 {

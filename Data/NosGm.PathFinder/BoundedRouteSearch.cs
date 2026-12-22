@@ -22,6 +22,20 @@ public static class BoundedRouteSearch
     private static readonly (int X, int Y)[] Directions =
         { (-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1) };
 
+    // Local movement favors cheap A*. Longer requests try jump search first.
+    // Any unsuccessful jump search falls back to the bounded A* baseline.
+    // Both have independent limits, so total terrain work is at most 2*MaxWork.
+    public static RouteResult FindAdaptive(RouteCell start, RouteCell goal, Func<short, short, bool> terrain,
+        CancellationToken token = default)
+    {
+        if (Math.Max(Math.Abs(start.X - goal.X), Math.Abs(start.Y - goal.Y)) < 16)
+            return Find(start, goal, terrain, false, token);
+        var jump = Find(start, goal, terrain, true, token);
+        if (jump.Status == RouteStatus.Found) return jump;
+        var fallback = Find(start, goal, terrain, false, token);
+        return fallback with { Work = jump.Work + fallback.Work };
+    }
+
     public static RouteResult Find(RouteCell start, RouteCell goal, Func<short, short, bool> terrain,
         bool jumpSearch, CancellationToken token = default)
     {

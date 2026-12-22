@@ -30,9 +30,7 @@ internal sealed class WorldRouteCache
         try
         {
             if (TryRead(key, out cached)) return cached;
-            // Conservative default: bounded A* under strict collisions.
-            // The separate benchmark runs both A* and JPS on the same grids.
-            var result = BoundedRouteSearch.Find(start, goal, map.CanEnter, false, token);
+            var result = BoundedRouteSearch.FindAdaptive(start, goal, map.CanEnter, token);
             if (result.Status == RouteStatus.Found && map.TerrainVersion != null)
             {
                 lock (_gate)

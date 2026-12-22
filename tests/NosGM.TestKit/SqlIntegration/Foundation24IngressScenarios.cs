@@ -239,12 +239,91 @@ internal static partial class TradeSqlIntegration
         Equal(Result.Success, await policies[0].Closed.Task.WaitAsync(token), "first socket released");
         await server.StopAsync().WaitAsync(token);
         Equal(0, WorldMapPresence.For(scope).Read(world, DefinitionKey).Occupants.Count, "empty after drain");
+        // Both EOF paths must commit only the live coordinates before exact release.
+        var savedA = await scope.WorldCharacterBootstrap.ReadAsync(a.AccountId, a.Slot, a.CharacterId, token);
+        var savedB = await scope.WorldCharacterBootstrap.ReadAsync(b.AccountId, b.Slot, b.CharacterId, token);
+        Check(savedA.Status == WorldEntryIdentityStatus.Success && savedB.Status == WorldEntryIdentityStatus.Success,
+            "fresh bootstrap reads committed locations");
+        Check(savedA.Snapshot.MapX == 1 && savedA.Snapshot.MapY == 1 &&
+            savedB.Snapshot.MapX == 4 && savedB.Snapshot.MapY == 1, "position survives EOF and fresh SQL bootstrap");
+        Equal(a.Gold, savedA.Snapshot.Gold, "checkpoint does not change gold");
+        Equal(a.Inventory.Count, savedA.Snapshot.Inventory.Count, "checkpoint does not change inventory");
+        Equal(a.Skills.Count, savedA.Snapshot.Skills.Count, "checkpoint does not change skills");
+        var reentry = new ModernWorldSessionAdmission(scope, new SessionTestPort(), world);
+        Equal(Result.Success, (await reentry.AdmitAsync(EntryOwner, token)).Status, "fresh session after EOF");
+        var reopened = await reentry.SelectCharacterAsync(a.Slot, token);
+        Check(reopened.Status == Result.Success && reopened.Bootstrap.MapX == 1 && reopened.Bootstrap.MapY == 1,
+            "new lease resumes saved position");
+        Equal(Result.Success, await reentry.CloseAsync(), "fresh session releases");
+        await CheckPositionCheckpointAsync(scope, a, b, token);
         await CheckRouteCacheAsync(a.Map, token);
         CheckRouteAlgorithms();
+        await Check250MapMovementAsync(scope, a, token);
         CheckMovementRace(scope, a);
         Pass("Foundation 32 TCP step synchronization, bounds, speed and corner rejection");
         CheckMapFanout(scope, a);
         Pass("Foundation 31 two loopback TCP peers, SQL identities, initial view, arrival and departure");
+    }
+
+    private static async Task CheckPositionCheckpointAsync(RuntimePersistenceScope scope, WorldCharacterBootstrap a,
+        WorldCharacterBootstrap b, CancellationToken token)
+    {
+        try
+        {
+            bool called = false;
+            Task<bool> Confirm(CancellationToken _) { called = true; return Task.FromResult(true); }
+            var writer = scope.WorldPositionCheckpoint;
+            Check(!await writer.SaveAsync(a.AccountId, a.CharacterId, a.MapId, 0, 0, 3, 1, Confirm, token) && !called,
+                "stale coordinate CAS fails before authority confirmation");
+            Check(!await writer.SaveAsync(b.AccountId, a.CharacterId, a.MapId, 1, 1, 3, 1, Confirm, token) && !called,
+                "foreign character rejected before confirmation");
+            Check(!await writer.SaveAsync(a.AccountId, a.CharacterId, a.MapId, 1, 1, 2, 0, Confirm, token) && !called,
+                "blocked destination rejected against fresh SQL map");
+            Check(!await writer.SaveAsync(a.AccountId, a.CharacterId, a.MapId, 1, 1, 3, 1,
+                _ => Task.FromResult(false), token), "expired authority rolls back");
+            var unchanged = await scope.WorldCharacterBootstrap.ReadAsync(a.AccountId, a.Slot, a.CharacterId, token);
+            Check(unchanged.Snapshot is { MapX: 1, MapY: 1 }, "denied writes preserve durable position");
+
+            // A new bootstrap cannot observe the pre-checkpoint position once
+            // the writer has acquired the SQL exclusive lock.
+            var locked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var save = writer.SaveAsync(a.AccountId, a.CharacterId, a.MapId, 1, 1, 3, 1, async ct =>
+            {
+                locked.TrySetResult(true);
+                return await release.Task.WaitAsync(ct);
+            }, token);
+            await locked.Task.WaitAsync(token);
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var read = Task.Run(async () =>
+            {
+                started.TrySetResult(true);
+                return await scope.WorldCharacterBootstrap.ReadAsync(a.AccountId, a.Slot, a.CharacterId, token);
+            }, token);
+            await started.Task.WaitAsync(token);
+            try
+            {
+                await Task.Delay(100, token);
+                Check(!read.IsCompleted, "bootstrap waits for locked position checkpoint");
+            }
+            finally { release.TrySetResult(true); }
+            Check(await save, "confirmed checkpoint commits");
+            var after = await read;
+            Check(after.Status == WorldEntryIdentityStatus.Success && after.Snapshot is { MapX: 3, MapY: 1 },
+                "waiting bootstrap sees committed position");
+            Pass("Foundation 33 scoped SQL position recovery, stale authority and concurrent bootstrap");
+        }
+        finally
+        {
+            using var db = CreateSecondaryDefinitionContext();
+            var first = db.Character.Single(c => c.CharacterId == a.CharacterId);
+            var second = db.Character.Single(c => c.CharacterId == b.CharacterId);
+            first.MapX = a.MapX;
+            first.MapY = a.MapY;
+            second.MapX = b.MapX;
+            second.MapY = b.MapY;
+            db.SaveChanges();
+        }
     }
 
     private static async Task CheckRouteCacheAsync(WorldMapDefinition map, CancellationToken token)
@@ -334,10 +413,11 @@ internal static partial class TradeSqlIntegration
         // Identical 250-player request set, independent of SQL and wire output.
         // Large graphs may exhaust either budget; never treat exhaustion as a route.
         var inputs = Enumerable.Range(0, 250).Select(n => Sample(n + 1000, 64)).ToArray();
-        var results = new RouteResult[2][];
+        var results = new RouteResult[3][];
         for (int algorithm = 0; algorithm < results.Length; algorithm++)
         {
             bool jump = algorithm == 1;
+            bool hybrid = algorithm == 2;
             var times = new double[inputs.Length];
             var allocations = new long[inputs.Length];
             var output = results[algorithm] = new RouteResult[inputs.Length];
@@ -349,7 +429,14 @@ internal static partial class TradeSqlIntegration
             {
                 long alloc = GC.GetAllocatedBytesForCurrentThread();
                 long tick = System.Diagnostics.Stopwatch.GetTimestamp();
-                output[n] = Find(inputs[n], jump);
+                if (hybrid)
+                {
+                    var input = inputs[n];
+                    output[n] = BoundedRouteSearch.FindAdaptive(input.Start, input.Goal,
+                        (x, y) => x >= 0 && y >= 0 && x < input.Grid.GetLength(0) &&
+                            y < input.Grid.GetLength(1) && input.Grid[x, y]);
+                }
+                else output[n] = Find(inputs[n], jump);
                 times[n] = System.Diagnostics.Stopwatch.GetElapsedTime(tick).TotalMilliseconds;
                 allocations[n] = GC.GetAllocatedBytesForCurrentThread() - alloc;
             });
@@ -358,7 +445,7 @@ internal static partial class TradeSqlIntegration
             Array.Sort(times);
             double P(double q) => times[(int)Math.Ceiling(times.Length * q) - 1];
             Console.WriteLine(FormattableString.Invariant(
-                $"[ROUTE-BENCH] {(jump ? "JPS" : "A*")} requests=250 found={output.Count(r => r.Status == RouteStatus.Found)} budget={output.Count(r => r.Status == RouteStatus.BudgetExceeded)} p50_ms={P(.50):F3} p95_ms={P(.95):F3} p99_ms={P(.99):F3} rps={inputs.Length / Math.Max(.001, wall.Elapsed.TotalSeconds):F1} cpu_ms={(process.TotalProcessorTime - cpuStart).TotalMilliseconds:F1} allocated_bytes={allocations.Sum()} working_set_delta={process.WorkingSet64 - ramStart}"));
+                $"[ROUTE-BENCH] {(hybrid ? "HYBRID" : jump ? "JPS" : "A*")} requests=250 found={output.Count(r => r.Status == RouteStatus.Found)} budget={output.Count(r => r.Status == RouteStatus.BudgetExceeded)} p50_ms={P(.50):F3} p95_ms={P(.95):F3} p99_ms={P(.99):F3} rps={inputs.Length / Math.Max(.001, wall.Elapsed.TotalSeconds):F1} cpu_ms={(process.TotalProcessorTime - cpuStart).TotalMilliseconds:F1} allocated_bytes={allocations.Sum()} working_set_delta={process.WorkingSet64 - ramStart}"));
             for (int n = 0; n < inputs.Length; n++)
                 Validate(inputs[n].Start, inputs[n].Goal, inputs[n].Grid, output[n]);
         }
@@ -366,6 +453,14 @@ internal static partial class TradeSqlIntegration
         {
             var a = results[0][n];
             var b = results[1][n];
+            var hybrid = results[2][n];
+            if (a.Status != RouteStatus.BudgetExceeded)
+            {
+                Equal(a.Status, hybrid.Status, "hybrid preserves baseline reachability");
+                var baseCost = Validate(inputs[n].Start, inputs[n].Goal, inputs[n].Grid, a);
+                var hybridCost = Validate(inputs[n].Start, inputs[n].Goal, inputs[n].Grid, hybrid);
+                Check(baseCost == hybridCost || Math.Abs(baseCost - hybridCost) < 1e-6, "hybrid cost parity");
+            }
             if (a.Status == RouteStatus.BudgetExceeded || b.Status == RouteStatus.BudgetExceeded) continue;
             Equal(a.Status, b.Status, "250-player reachability parity within budget");
             var costA = Validate(inputs[n].Start, inputs[n].Goal, inputs[n].Grid, a);
@@ -373,6 +468,60 @@ internal static partial class TradeSqlIntegration
             Check(costA == costB || Math.Abs(costA - costB) < 1e-6, "250-player route cost parity");
         }
         Pass("Foundation 33 A* and strict JPS oracle and 250-player route benchmark");
+    }
+
+    private static async Task Check250MapMovementAsync(RuntimePersistenceScope scope,
+        WorldCharacterBootstrap seed, CancellationToken token)
+    {
+        var presence = WorldMapPresence.For(scope);
+        var world = Guid.NewGuid();
+        var leases = Enumerable.Range(0, 250).Select(_ => Guid.NewGuid()).ToArray();
+        var feeds = new System.Threading.Channels.ChannelReader<WorldMapUpdate>[leases.Length];
+        var plans = new RouteResult[leases.Length];
+        try
+        {
+            for (int i = 0; i < leases.Length; i++)
+            {
+                Check(presence.TryEnter(world, leases[i], seed with { CharacterId = i + 1 }), "250-member movement");
+                feeds[i] = presence.Subscribe(world, i + 1, leases[i]);
+            }
+            foreach (var feed in feeds)
+                while (feed.TryRead(out _)) { }
+            var tasks = leases.Select(async (lease, i) =>
+            {
+                var route = await presence.PlanAsync(world, i + 1, lease, seed.Map, new(3, 0), token);
+                Check(route is { Status: RouteStatus.Found }, "250 members get a detour");
+                plans[i] = route.Value;
+            });
+            await Task.WhenAll(tasks);
+            int length = plans[0].Steps.Count;
+            for (int step = 0; step < length; step++)
+            {
+                Parallel.For(0, leases.Length, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
+                {
+                    var next = plans[i].Steps[step];
+                    Check(presence.Step(world, i + 1, leases[i], seed.Map, next.X, next.Y, true), "concurrent step");
+                });
+                foreach (var feed in feeds)
+                {
+                    int count = 0;
+                    while (feed.TryRead(out var update))
+                    {
+                        Equal(WorldMapChange.Move, update.Change, "only movement deltas");
+                        count++;
+                    }
+                    Equal(leases.Length, count, "all 250 actors visible once per round");
+                }
+            }
+            var final = presence.Read(world, DefinitionKey).Occupants;
+            Check(final.Count == 250 && final.All(x => x.X == 3 && x.Y == 0),
+                "250 synthetic actors arrive through legal detours");
+            Pass("Foundation 33 concurrent movement and bounded fanout for 250 map members");
+        }
+        finally
+        {
+            for (int i = 0; i < leases.Length; i++) presence.Leave(world, i + 1, leases[i]);
+        }
     }
 
     private static void CheckMovementRace(RuntimePersistenceScope scope, WorldCharacterBootstrap seed)

@@ -21,6 +21,8 @@ namespace NosGm.World.Runtime
         void Disconnect();
         Task<Result> AdmitAsync(long accountId, Guid lease, CancellationToken token);
         Task<Result> PulseAsync(long accountId, Guid lease, CancellationToken token);
+        Task<Result> ConfirmCheckpointAsync(long accountId, Guid lease, CancellationToken token) =>
+            PulseAsync(accountId, lease, token);
         Task<Result> BindAsync(long accountId, Guid lease, long characterId, CancellationToken token);
         Task<Result> ReleaseAsync(long accountId, Guid lease);
     }
@@ -37,6 +39,12 @@ namespace NosGm.World.Runtime
     public sealed class ModernWorldSessionAdmission
     {
         private readonly WorldCharacterCreationService _creation;
+        private readonly WorldPositionCheckpointWriter _checkpoint;
+        private short _mapId, _savedX, _savedY, _liveX, _liveY;
+        private long _lastCheckpoint;
+        private bool _positionFailure;
+        private bool _skipFinalCheckpoint;
+        private bool PositionDirty => _characterId != 0 && (_liveX != _savedX || _liveY != _savedY);
         private readonly WorldEntryIdentityReader _identity;
         private readonly WorldCharacterBootstrapReader _bootstrap;
         private readonly IWorldSessionLeasePort _port;
@@ -63,6 +71,7 @@ namespace NosGm.World.Runtime
             _presence = WorldMapPresence.For(persistence);
             _worldId = worldId ?? Guid.NewGuid();
             _creation = persistence.CharacterCreation;
+            _checkpoint = persistence.WorldPositionCheckpoint;
             _identity = persistence.WorldEntryIdentity;
             _bootstrap = persistence.WorldCharacterBootstrap;
             _port = port ?? throw new ArgumentNullException(nameof(port));
@@ -99,8 +108,11 @@ namespace NosGm.World.Runtime
             await _gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                return Alive && !token.IsCancellationRequested && _characterId != 0 &&
-                    _presence.Step(_worldId, _characterId, _lease, map, x, y, canMove);
+                if (!Alive || token.IsCancellationRequested || _characterId == 0 ||
+                    !_presence.Step(_worldId, _characterId, _lease, map, x, y, canMove)) return false;
+                _liveX = x;
+                _liveY = y;
+                return true;
             }
             finally { _gate.Release(); }
         }
@@ -186,6 +198,10 @@ namespace NosGm.World.Runtime
                 if (!_presence.TryEnter(_worldId, _lease, loaded.Snapshot))
                     return await FailAsync(Result.Conflict).ConfigureAwait(false);
                 _characterId = identity.CharacterId;
+                _mapId = loaded.Snapshot.MapId;
+                _savedX = _liveX = loaded.Snapshot.MapX;
+                _savedY = _liveY = loaded.Snapshot.MapY;
+                _lastCheckpoint = System.Diagnostics.Stopwatch.GetTimestamp();
                 if (!Alive || token.IsCancellationRequested)
                     return await FailAsync(Result.Unavailable).ConfigureAwait(false);
                 return new(Result.Success, _accountId, _characterId, loaded.Snapshot);
@@ -236,6 +252,9 @@ namespace NosGm.World.Runtime
                     return (await FailAsync(result).ConfigureAwait(false)).Status;
                 if (!Alive || token.IsCancellationRequested)
                     return (await FailAsync(Result.Unavailable).ConfigureAwait(false)).Status;
+                if (PositionDirty && System.Diagnostics.Stopwatch.GetElapsedTime(_lastCheckpoint) >= TimeSpan.FromSeconds(5)
+                    && !await SavePositionAsync(token).ConfigureAwait(false))
+                    return (await FailAsync(Result.Unavailable).ConfigureAwait(false)).Status;
                 return Result.Success;
             }
             catch (Exception)
@@ -265,9 +284,29 @@ namespace NosGm.World.Runtime
 
         private async Task<WorldSessionAdmissionResult> FailAsync(Result status)
         {
+            _skipFinalCheckpoint = true;
             Stop();
             await ReleaseOnceAsync().ConfigureAwait(false);
             return new(status == Result.Success || status == Result.Unspecified ? Result.Unavailable : status);
+        }
+
+        private async Task<bool> SavePositionAsync(CancellationToken token)
+        {
+            if (_positionFailure) return false;
+            if (!PositionDirty) return true;
+            bool committed = await _checkpoint.SaveAsync(_accountId, _characterId, _mapId,
+                _savedX, _savedY, _liveX, _liveY, async ct =>
+                    await _port.ConfirmCheckpointAsync(_accountId, _lease, ct).ConfigureAwait(false) == Result.Success,
+                token).ConfigureAwait(false);
+            if (!committed)
+            {
+                _positionFailure = true;
+                return false;
+            }
+            _savedX = _liveX;
+            _savedY = _liveY;
+            _lastCheckpoint = System.Diagnostics.Stopwatch.GetTimestamp();
+            return true;
         }
 
         // Called with the per-session gate. No legacy disconnect or new lease
@@ -277,8 +316,10 @@ namespace NosGm.World.Runtime
             _admitted = false;
             // Detach before any slow or ambiguous remote release.
             if (_characterId != 0) _presence.Leave(_worldId, _characterId, _lease);
-            _characterId = 0;
             if (_lease == Guid.Empty || _releaseAttempted) return _releaseResult;
+            if (!_skipFinalCheckpoint && PositionDirty)
+                await SavePositionAsync(CancellationToken.None).ConfigureAwait(false);
+            _characterId = 0;
             _releaseAttempted = true;
             try
             {
@@ -286,6 +327,7 @@ namespace NosGm.World.Runtime
                 if (_releaseResult == Result.Unspecified) _releaseResult = Result.Unavailable;
             }
             catch (Exception) { _releaseResult = Result.Unavailable; }
+            if (_positionFailure && _releaseResult == Result.Success) _releaseResult = Result.Unavailable;
             return _releaseResult;
         }
 
@@ -319,6 +361,8 @@ namespace NosGm.World.Runtime
                 _authority.AdmitAsync(_connection, _worldId, accountId, lease, token);
             public Task<Result> PulseAsync(long accountId, Guid lease, CancellationToken token) =>
                 _authority.PulseAsync(_connection, _worldId, accountId, lease, token);
+            public Task<Result> ConfirmCheckpointAsync(long accountId, Guid lease, CancellationToken token) =>
+                _authority.ConfirmPositionCheckpointAsync(_connection, _worldId, accountId, lease, token);
             public Task<Result> BindAsync(long accountId, Guid lease, long characterId, CancellationToken token) =>
                 _authority.BindCharacterAsync(_connection, _worldId, accountId, lease, characterId, token);
             // The gRPC client applies its existing configured deadline; do not

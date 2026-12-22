@@ -75,6 +75,22 @@ namespace NosGm.Master.Library.Client
                 admissionId, cancellationToken);
         }
 
+        /// <summary>
+        /// Trusted position checkpoint only. A closing socket retains the
+        /// negotiated tuple. The authority still requires its exact live lease;
+        /// this cannot admit a new session or bind a different character.
+        /// </summary>
+        public Task<CommunicationTransportResultCode> ConfirmPositionCheckpointAsync(ModernTcpConnection connection,
+            Guid worldId, long resolvedAccountId, Guid admissionId, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(connection);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (connection.NegotiatedWorldSessionId <= 0)
+                return Task.FromResult(CommunicationTransportResultCode.InvalidRequest);
+            return _client.PulseAsync(worldId, resolvedAccountId, connection.NegotiatedWorldSessionId,
+                admissionId, cancellationToken);
+        }
+
         /// <summary>Use only after trusted account/character persistence checks.
         /// The host must still recheck socket liveness and enforce all entry gates.</summary>
         public Task<CommunicationTransportResultCode> BindCharacterAsync(ModernTcpConnection connection, Guid worldId,

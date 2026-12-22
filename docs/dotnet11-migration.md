@@ -435,7 +435,7 @@ exhaustion separately from unreachable destinations. Search caps are
 100,000 terrain checks, 4,096 expanded nodes and 512 output cells per request.
 The existing net481 A* and tests remain in place.
 
-The World pilot uses bounded A* by default. One planned route is followed
+The World pilot uses bounded A* for distances below 16 cells; longer requests use strict JPS with bounded A* fallback on any unsuccessful result. Worst-case terrain work is 200,000 checks. One planned route is followed
 at the existing server-controlled step interval and replanned on retarget.
 Every executed cell is revalidated against the lease and terrain. The
 per-host cache is LRU, limited to 128 entries, scoped by world, map ID,
@@ -445,11 +445,30 @@ different terrain version. No SQL queries or host callbacks occur inside
 the map membership lock.
 
 The SQL fixture compares both strategies with the classic A* on 500 seeded
-small maps, and logs p50/p95/p99, requests/sec, CPU time, allocations and
+small maps, and logs A*, JPS and hybrid p50/p95/p99, requests/sec, CPU time, allocations and
 working-set change on 250 identical seeded route requests. These are
 in-process search measurements, not a full game server load test.
-The two TCP peers exercise legal detours, blocked targets and speed pacing.
+The two TCP peers exercise legal detours, blocked targets and speed pacing. A separate 250-member map scenario exercises plans, concurrent steps and per-peer fanout.
 NosCoreIO/NosCore.PathFinder (f9ea5dac38b4ac5ad7498457946f213932b53eb3)
 was reviewed as an architectural reference; the strict-collision implementation
 does not import that library or its cache. Real-client acceptance and
-durable position checkpoints remain separate work.
+position checkpoints are covered below.
+
+### Durable position checkpoints
+
+Only opt-in movement changes the session's dirty coordinates. At most one
+checkpoint is attempted on a heartbeat after five seconds, plus a final
+dirty checkpoint during orderly close. The same private catalog is used.
+The SQL writer holds an exclusive character-row lock during the expected
+old-position CAS, fresh map terrain check and exact authority lease confirmation.
+A competing bootstrap waits on that lock. Only MapX/MapY are written.
+An interrupted or rejected confirmation rolls back, and ambiguous outcomes
+are not retried. Local membership is removed before final checkpoint and
+release. A closing socket cannot acquire a new lease for saving.
+
+The bounded confirmation/SQL transaction deliberately includes one authority
+RPC; measure lock duration under real latency. A process crash may lose
+movement after the last confirmed checkpoint. No schema changes, private
+instance positions, or map transfers are included. The fixture checks SQL
+recovery, stale coordinates, wrong ownership, blocked terrain, failed
+confirmation, concurrent bootstrap and EOF over both live RPC transports.
