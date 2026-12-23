@@ -9,6 +9,7 @@ public sealed partial class WorldMapEntityRuntime
 {
     public const int MaxCombatants = 1280;
     public const int MaxAttackAttemptsPerTick = 128;
+    public const int MaxEffectsPerCombatant = WorldCombatRules.MaxActiveEffects;
     private readonly bool _combatEnabled;
     private readonly TimeProvider _combatClock;
     private readonly Dictionary<WorldCombatKey, WorldCombatant> _combatants = new();
@@ -29,6 +30,9 @@ public sealed partial class WorldMapEntityRuntime
             ReconcileCombat();
             if (_combatants.Count >= MaxCombatants || _combatants.ContainsKey(key)) return false;
             var state = new WorldCombatant { Handle = new(key, Guid.NewGuid()), Profile = profile, Health = profile.Health };
+            state.BaseStats = profile.Stats ?? new WorldCombatStats(profile.Damage, 0, 0, 0,
+                WorldDamageKind.Physical, WorldCombatImmunity.None);
+            WorldCombatRules.Recompute(state);
             if (key.Kind == WorldCombatKind.Player)
             {
                 if (!_presence.TryCaptureNavigationTarget(_world, _map, key.Id, out var owner)) return false;
@@ -63,8 +67,33 @@ public sealed partial class WorldMapEntityRuntime
         {
             if (_closed || !_combatEnabled) return null;
             ReconcileCombat();
-            return FindCombatant(handle, out var state) ? state.View : null;
+            return FindCombatant(handle, out var state)
+                ? _presence.ReadCombatStats(_world, MapId, _runtimeId, state, _combatClock, _combatClock.GetTimestamp())
+                : null;
         }
+    }
+
+    // Trusted in-process host only. Base-stat refreshes do not reenroll,
+    // heal, reset cooldowns or remove already authorized effects.
+    public bool TryUpdateCombatStats(WorldCombatHandle handle, WorldCombatStats stats)
+    {
+        lock (_gate)
+            return !_closed && _combatEnabled && FindCombatant(handle, out var state) &&
+                _presence.UpdateCombatStats(_world, MapId, _runtimeId, state, stats, _combatClock, _combatClock.GetTimestamp());
+    }
+
+    public bool TryApplyCombatEffect(WorldCombatHandle handle, WorldCombatEffect effect)
+    {
+        lock (_gate)
+            return !_closed && _combatEnabled && FindCombatant(handle, out var state) &&
+                _presence.ApplyCombatEffect(_world, MapId, _runtimeId, state, effect, _combatClock, _combatClock.GetTimestamp());
+    }
+
+    public bool TryRemoveCombatEffect(WorldCombatHandle handle, int effectId)
+    {
+        lock (_gate)
+            return !_closed && _combatEnabled && FindCombatant(handle, out var state) &&
+                _presence.RemoveCombatEffect(_world, MapId, _runtimeId, state, effectId, _combatClock, _combatClock.GetTimestamp());
     }
 
     // Explicit host selection. No automatic aggro, player-v-player attack,
@@ -135,7 +164,8 @@ public sealed partial class WorldMapEntityRuntime
         if (_lastCombatTick.HasValue && _combatClock.GetElapsedTime(_lastCombatTick.Value, now) < TimeSpan.FromMilliseconds(25))
             return;
         _lastCombatTick = now;
-        var actors = _combatants.Values.Where(c => c.Target.HasValue && c.Health > 0)
+        _presence.ExpireCombatEffects(_world, MapId, _runtimeId, _combatClock, now);
+        var actors = _combatants.Values.Where(c => c.Target.HasValue && c.Health > 0 && !c.AttackBlocked)
             .OrderBy(c => c.Handle.Key.Kind).ThenBy(c => c.Handle.Key.Id).ToArray();
         if (actors.Length == 0) return;
         int start = _combatCursor % actors.Length;

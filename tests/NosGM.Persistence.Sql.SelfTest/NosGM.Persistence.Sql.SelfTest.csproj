@@ -25,6 +25,7 @@
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation34NavigationScenarios.cs" Link="Foundation34NavigationScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation35EntityScenarios.cs" Link="Foundation35EntityScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation36CombatScenarios.cs" Link="Foundation36CombatScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation37CombatStatsScenarios.cs" Link="Foundation37CombatStatsScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation25LiveWorldScenarios.cs" Link="Foundation25LiveWorldScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation26BootstrapScenarios.cs" Link="Foundation26BootstrapScenarios.cs" />
     <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation27CreationScenarios.cs" Link="Foundation27CreationScenarios.cs" />

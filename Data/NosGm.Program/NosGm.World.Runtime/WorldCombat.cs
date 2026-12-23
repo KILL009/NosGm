@@ -12,12 +12,24 @@ public readonly record struct WorldCombatHandle(WorldCombatKey Key, Guid Generat
 public readonly record struct WorldCombatProfile(int Health, int MaxHealth, int Damage, int Range, int CooldownMs)
 {
     public const int MaxRange = 16;
+    public WorldCombatStats? Stats { get; init; }
     public bool IsValid => Health > 0 && MaxHealth >= Health && Damage > 0 &&
-        Range >= 1 && Range <= MaxRange && CooldownMs >= 100 && CooldownMs <= 60000;
+        Range >= 1 && Range <= MaxRange && CooldownMs >= 100 && CooldownMs <= 60000 &&
+        (!Stats.HasValue || Stats.Value.IsValidBase && Stats.Value.AttackPower == Damage);
 }
-public readonly record struct WorldCombatView(WorldCombatHandle Handle, int Health, int MaxHealth);
+public readonly record struct WorldCombatView(WorldCombatHandle Handle, int Health, int MaxHealth)
+{
+    public WorldCombatStats Stats { get; init; }
+    public bool AttackBlocked { get; init; }
+    // Definition duration, not remaining time. Ordered upserts are authoritative.
+    public IReadOnlyList<WorldCombatEffect> Effects { get; init; }
+}
 public readonly record struct WorldCombatHit(WorldCombatHandle Attacker, WorldCombatHandle Target,
-    int Damage, int RemainingHealth);
+    int Damage, int RemainingHealth)
+{
+    public WorldCombatHitOutcome Outcome { get; init; }
+    public WorldDamageKind DamageKind { get; init; }
+}
 public enum WorldCombatChange { Initial, Upsert, Remove, Hits }
 public sealed record WorldCombatBatch(WorldCombatChange Change, IReadOnlyList<WorldCombatView> Combatants,
     IReadOnlyList<WorldCombatHit> Hits);
@@ -32,7 +44,13 @@ internal sealed class WorldCombatant
     internal RouteCell? MonsterSpawn;
     internal long? LastAttack;
     internal WorldCombatHandle? Target;
-    internal WorldCombatView View => new(Handle, Health, Profile.MaxHealth);
+    internal WorldCombatStats BaseStats;
+    internal WorldCombatStats EffectiveStats;
+    internal bool AttackBlocked;
+    internal readonly Dictionary<int, WorldCombatEffectInstance> ActiveEffects = new();
+    internal IReadOnlyList<WorldCombatEffect> EffectViews = Array.Empty<WorldCombatEffect>();
+    internal WorldCombatView View => new(Handle, Health, Profile.MaxHealth)
+    { Stats = EffectiveStats, AttackBlocked = AttackBlocked, Effects = EffectViews };
 }
 
 internal static class WorldCombatGeometry

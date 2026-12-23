@@ -27,7 +27,7 @@ public sealed record WorldMapUpdate(WorldMapChange Change, WorldMapSnapshot Map)
     public WorldCombatBatch Combat { get; init; }
 }
 
-public sealed class WorldMapPresence
+public sealed partial class WorldMapPresence
 {
     private static readonly ConditionalWeakTable<RuntimePersistenceScope, WorldMapPresence> Scopes = new();
     private readonly object _gate = new();
@@ -366,14 +366,22 @@ public sealed class WorldMapPresence
             var changed = new Dictionary<WorldCombatKey, WorldCombatView>();
             foreach (var (attacker, target) in attempts)
             {
-                if (attacker.Target != target.Handle || !WorldCombatGeometry.Opposed(attacker.Handle.Key, target.Handle.Key) ||
+                if (attacker.AttackBlocked || attacker.Target != target.Handle || !WorldCombatGeometry.Opposed(attacker.Handle.Key, target.Handle.Key) ||
                     !IsCurrentCombatant(key, projection, attacker, out var from) ||
                     !IsCurrentCombatant(key, projection, target, out var to) ||
                     !WorldCombatGeometry.WithinLeash(attacker, to) ||
                     !WorldCombatGeometry.CanHit(from, to, attacker.Profile.Range, map.CanEnter)) continue;
-                int damage = Math.Min(target.Health, attacker.Profile.Damage);
+                var (damage, outcome) = WorldCombatRules.ResolveDamage(attacker.EffectiveStats, target.EffectiveStats, target.Health);
                 target.Health -= damage;
-                hits.Add(new(attacker.Handle, target.Handle, damage, target.Health));
+                // Death clears temporary effects before the final health view.
+                if (target.Health == 0 && target.ActiveEffects.Count != 0)
+                {
+                    target.ActiveEffects.Clear();
+                    WorldCombatRules.Recompute(target);
+                }
+                // Even a completely mitigated or immune hit spends cooldown.
+                hits.Add(new(attacker.Handle, target.Handle, damage, target.Health)
+                { Outcome = outcome, DamageKind = attacker.EffectiveStats.DamageKind });
                 changed[target.Handle.Key] = target.View;
             }
             if (hits.Count != 0)

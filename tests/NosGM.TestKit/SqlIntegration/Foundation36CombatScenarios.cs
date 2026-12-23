@@ -159,6 +159,9 @@ internal static partial class TradeSqlIntegration
             var line = update.Combat is { } combat
                 ? $"C|{combat.Change}|{string.Join(",", combat.Hits.Select(h => $"{h.Damage}:{h.RemainingHealth}"))}"
                 : update.Entities is { } entities ? $"E|{entities.Change}" : update.Change.ToString();
+            if (update.Combat is { } status && status.Combatants.Any(c => c.Effects.Count != 0))
+                line += "|effects=" + string.Join(",", status.Combatants.SelectMany(c => c.Effects)
+                    .Select(e => $"{e.Id}:{e.Kind}:{e.Amount}"));
             return System.Text.Encoding.ASCII.GetBytes(line + "\n");
         }
     }
@@ -196,6 +199,14 @@ internal static partial class TradeSqlIntegration
             Check(update != null, "socket remains open");
         } while (!update.StartsWith("C|Hits|"));
         Equal("C|Hits|7:93", update, "real scheduled hit encoded over TCP");
+        Check(runtime.TryApplyCombatEffect(monster, new(37001, WorldCombatEffectKind.BlockAttack, 1, 1000)),
+            "trusted host applies effect to real socket map");
+        do
+        {
+            update = await reader.ReadLineAsync(token);
+            Check(update != null, "socket remains open for effect projection");
+        } while (!update.StartsWith("C|Upsert|") || !update.Contains("|effects=37001:BlockAttack:1"));
+        Pass("Foundation 37 actual TCP ordered effect projection");
         await client.GetStream().WriteAsync(PacketFrame("3 fixture-forged-attack", 1), token);
         Equal(Result.Success, await policy.Closed.Task.WaitAsync(token), "unrecognized attack command closes and exact release");
         Check(runtime.ReadCombatant(player) == null, "closed socket cannot remain combat target");

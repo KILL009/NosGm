@@ -167,6 +167,7 @@ public sealed partial class WorldMapEntityRuntime : IAsyncDisposable
             if (_closed || token.IsCancellationRequested) return null;
             PruneDeparted();
             if (_active.Count + companions.Count > WorldMapNavigation.MaxActors) return null;
+            if (combat) _presence.ExpireCombatEffects(_world, MapId, _runtimeId, _combatClock, _combatClock.GetTimestamp());
             var reader = _presence.Subscribe(_world, character.CharacterId, lease, _runtimeId, combat, character.Hp > 0);
             if (reader == null || !_presence.TryCaptureNavigationTarget(_world, _map, character.CharacterId,
                 out var owner) || owner.Lease != lease) return null;

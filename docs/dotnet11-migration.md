@@ -601,3 +601,58 @@ command rejection are covered. All profiles are original synthetic
 fixtures, not production balance settings. No HP writes, rewards, drops,
 revival, effects, production stat sourcing, production host/codec wiring,
 player movement lockout on death or live server capacity are implied.
+
+
+## Foundation 37 — Authorized generic stats and bounded temporary effects
+
+The opt-in combat runtime accepts a validated immutable generic stat
+snapshot from the trusted host. Profiles without stats remain compatible
+with Foundation 36: the original damage is physical attack power, no
+defense, resistance or immunity. Explicit profiles must agree with the
+legacy damage field at enrollment. An authorized base-stat refresh checks
+the exact current combatant generation, retains HP, cooldown and existing
+effects, and does not touch SQL. No client command or production balance
+data is accepted.
+
+Damage uses original deterministic integer rules: subtract flat defense
+from effective attack power, floor at zero, multiply by the corresponding
+physical or arcane resistance factor (basis points, -10000 to +10000),
+round down once and clamp to live target HP. Wide intermediates prevent
+overflow and underflow. Typed immunity and full mitigation produce zero
+damage with explicit outcome, and still spend cooldown. Attack-blocked
+combatants skip attacks entirely. Movement/range and existing cooldown
+remain unchanged.
+
+A maximum of 16 active effects per current combatant generation is
+enforced. Positive/negative flat power, flat defense and typed resistance
+modifiers, attack blocking, typed damage immunity, debuff immunity and
+control immunity are supported. Effects have a host-assigned positive ID
+and duration from 25ms to 600,000ms. A duplicate live ID cannot replace,
+stack or refresh; a different ID can stack within the cap. Aggregate
+modifiers in wide integers then clamp once, independent of insertion
+order. New harmful effects are rejected by debuff immunity (or control
+immunity for attack blocking). Acquiring immunity does not cleanse
+existing effects; the host may explicitly dispel them. Expiry uses a
+monotonic timestamp, at the exact duration boundary, and batches changed
+views before hit resolution. There is no periodic catch-up damage. The
+published effect definition duration is not remaining lifetime; ordered
+upserts are authoritative and late subscribers receive current effects.
+
+The map runtime serializes stat refresh, effect mutation and attack ticks;
+the presence lock rechecks projection, exact owner lease and living
+generation at commit. Concurrent duplicate applications, removals and
+expiration cannot apply a modifier twice. Death clears the target's
+effects before the final health snapshot. Despawn/logout removes the
+projection, and a new generation cannot inherit stale effects or stats.
+Effect snapshots are immutable and sent through the existing combat-only
+feed. No authority lease is published.
+
+Private SQL-backed regression scenarios cover numeric bounds, typed
+damage, stacked modifiers, expiry, immunity, cooldown, detached views,
+64-way concurrent operations, simultaneous stat update and same-timestamp
+ticks, departure races and unchanged SQL health. The existing real
+loopback fixture also checks ordered effect delivery via its synthetic
+encoder. Classic runtime, skills/BCard, actual production statistic
+sourcing, equipment formulas, timed damage/healing, movement control,
+persistent HP, production client encoding and live acceptance remain
+separate work. No new production data, migrations or dependencies.
