@@ -72,7 +72,13 @@ internal static partial class TradeSqlIntegration
             if (args[0] == "run") Run();
             else if (args[0] == "verify") VerifyRecovery();
 #if NET11_0_OR_GREATER
-            else if (args[0] == "live-world") RunFoundation25LiveWorldScenarios();
+            else if (args[0] == "live-world")
+            {
+                RunFoundation25LiveWorldScenarios();
+                CheckHost40Async(suffix).GetAwaiter().GetResult();
+                FinalState();
+            }
+            else if (args[0] == "host40") Host40Async().GetAwaiter().GetResult();
 #endif
             else throw new InvalidOperationException("Unknown test mode.");
             return 0;

@@ -136,7 +136,7 @@ internal static partial class TradeSqlIntegration
 
     // Synthetic output is confined to this loopback fixture. The host owns
     // the real wire codec and must explicitly opt in.
-    private sealed class MapTestPolicy : IngressPolicy, IModernWorldMovementPolicy
+    private class MapTestPolicy : IngressPolicy, IModernWorldMovementPolicy
     {
         public byte MovementSpeed => 10;
         private long _revision;
@@ -636,10 +636,11 @@ internal static partial class TradeSqlIntegration
         public readonly TaskCompletionSource<(long, long)> Character = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource<WorldCharacterBootstrap> Bootstrap = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource<Result> Closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public bool Other { get; init; }
+        public bool Other { get; set; }
+        protected virtual string SelectionFrame => "2 fixture-select";
         public int EntryFrames, SelectionFrames, CloseCount;
 
-        public ValueTask<bool> AcceptParameterAsync(ModernTcpConnection connection, int sessionId, ushort initialPacketId, CancellationToken token)
+        public virtual ValueTask<bool> AcceptParameterAsync(ModernTcpConnection connection, int sessionId, ushort initialPacketId, CancellationToken token)
         {
             Check(connection.NegotiatedWorldSessionId == 0 && sessionId == 1 &&
                 IPAddress.IsLoopback(connection.RemoteEndPoint.Address), "actual negotiated peer not packet supplied");
@@ -647,7 +648,7 @@ internal static partial class TradeSqlIntegration
             return ValueTask.FromResult(true);
         }
 
-        public ValueTask<WorldEntryDecision> ReadEntryAsync(ModernTcpConnection connection, string orderedFrame, CancellationToken token)
+        public virtual ValueTask<WorldEntryDecision> ReadEntryAsync(ModernTcpConnection connection, string orderedFrame, CancellationToken token)
         {
             Check(connection.NegotiatedWorldSessionId == 1, "ordered entry follows negotiation");
             EntryFrames++;
@@ -670,7 +671,7 @@ internal static partial class TradeSqlIntegration
         public ValueTask<byte?> ReadCharacterSlotAsync(ModernTcpConnection connection, string orderedFrame, CancellationToken token)
         {
             SelectionFrames++;
-            return ValueTask.FromResult<byte?>(orderedFrame == "2 fixture-select" ? (byte)(Other ? 1 : 0) : null);
+            return ValueTask.FromResult<byte?>(orderedFrame == SelectionFrame ? (byte)(Other ? 1 : 0) : null);
         }
 
         public ValueTask CharacterPreparedAsync(ModernTcpConnection connection, WorldCharacterBootstrap bootstrap, CancellationToken token)

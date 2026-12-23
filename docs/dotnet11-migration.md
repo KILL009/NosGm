@@ -773,3 +773,24 @@ for seven local ticks; this is a fixture observation, not a live
 250-player capacity claim. Real production AI mapping, client protocol,
 threat tables, PvP, group tactics and live server acceptance remain
 separate work.
+
+## Foundation 40.0 — isolated World process acceptance
+
+The hosted .NET 11 Persistence probe starts a separate instance of its
+executable in explicit host40 mode. It requires the existing per-run
+LocalDB token, hosted runner guard, redirected configuration pipes,
+private World mTLS identity and loopback authority. No production host,
+launcher or database configuration changes. No combat or entity runtime.
+
+Reuse 23–25 for live admission and TCP, 26–29 for existing character
+bootstrap and validated map data (no creation), 30–33 for presence,
+ordered updates, walks and durable close. Keep 34–39 independently tested.
+The parent retains Login and passes three random one-use fixture tickets
+through stdin. These synthetic frames exercise real World permits and
+SQL ownership, not launcher credentials or retail client compatibility.
+
+In both wire modes verify invalid input, one then two TCP clients, ordered
+moves, reset, release, replay denial with a fresh permit, reconnection,
+departure, stop with an active client, process exit and fresh SQL reads
+before restoring the isolated fixture. Failure cleanup terminates the child.
+40.1 load measurements and representative multi-channel capacity remain open.
