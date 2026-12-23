@@ -175,7 +175,9 @@ $net11OnlyProjects = @(
     "Data\NosGm.DAL\Modern\NosGm.DAL.DAO\NosGm.DAL.DAO.csproj",
     "Data\NosGm.DAL\Modern\NosGm.DAL\NosGm.DAL.csproj",
     "tests\NosGM.Persistence.Sql.SelfTest\NosGM.Persistence.Sql.SelfTest.csproj",
-    "Data\NosGm.Program\NosGm.World.Runtime\NosGm.World.Runtime.csproj"
+    "Data\NosGm.Program\NosGm.World.Runtime\NosGm.World.Runtime.csproj",
+    "Data\NosGm.Program\NosGm.World.LocalHost\NosGm.World.LocalHost.csproj",
+    "tests\NosGM.LocalWorld.Probe\NosGM.LocalWorld.Probe.csproj"
 )
 foreach ($project in $net11OnlyProjects) {
     Assert-FileContains -RelativePath $project -ExpectedText "<TargetFramework>net11.0</TargetFramework>"
