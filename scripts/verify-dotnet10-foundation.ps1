@@ -218,8 +218,8 @@ foreach ($project in $deferredModern) {
     Write-Host "[DEFERRED] $project" -ForegroundColor Yellow
 }
 
-if ($allProjects.Count -ne 65) {
-    throw "Project inventory changed: expected 65 projects but found $($allProjects.Count). Review the migration matrix."
+if ($allProjects.Count -ne 67) {
+    throw "Project inventory changed: expected 67 projects but found $($allProjects.Count). Review the migration matrix."
 }
 if ($net11OnlyCount -ne $net11OnlyProjects.Count) {
     throw "Explicit .NET 11-only inventory changed: expected $($net11OnlyProjects.Count) but found $net11OnlyCount."
