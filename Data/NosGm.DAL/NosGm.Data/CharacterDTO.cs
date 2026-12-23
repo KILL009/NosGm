@@ -46,6 +46,23 @@ namespace NosGm.Data
 
         public long GoldBank { get; set; }
 
+        // Last durable wallet snapshot, populated by the persistence mapper.
+        // Null denotes a legacy/untracked DTO; it cannot change an existing wallet.
+        // Assigned only by authenticated character selection, never by a generic load.
+        public long EconomySessionEpoch { get; set; }
+
+        public long? PersistedGold { get; set; }
+
+        public long? PersistedGoldBank { get; set; }
+
+        public long? PersistedWalletRevision { get; set; }
+
+        public void MarkWalletPersisted(long gold, long bank)
+        {
+            PersistedGold = gold;
+            PersistedGoldBank = bank;
+        }
+
         public bool GroupRequestBlocked { get; set; }
 
         public HairColorType HairColor { get; set; }

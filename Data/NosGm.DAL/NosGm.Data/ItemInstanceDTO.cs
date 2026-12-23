@@ -12,6 +12,10 @@ namespace NosGm.Data
 
         public short Amount { get; set; }
 
+        // Optimistic durable-state fingerprint, tied to the item ID. Never
+        // refresh it from SQL immediately before saving a stale live object.
+        public string PersistedVersion { get; set; }
+
         public long? BoundCharacterId { get; set; }
 
         public byte Cellon { get; set; }

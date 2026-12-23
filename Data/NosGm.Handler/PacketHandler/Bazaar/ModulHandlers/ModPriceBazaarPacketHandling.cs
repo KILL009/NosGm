@@ -60,6 +60,8 @@ namespace NosGm.Handler.Bazaar
                 BazaarItemId = listing.BazaarItemId,
                 SellerAccountId = Session.Account.AccountId,
                 SellerCharacterId = Session.Character.CharacterId,
+                SellerSessionEpoch = Session.Character.EconomySessionEpoch,
+                ExpectedItemVersion = item.PersistedVersion,
                 BazaarItemInstanceId = listing.ItemInstanceId,
                 ItemVNum = item.ItemVNum,
                 Amount = item.Amount,

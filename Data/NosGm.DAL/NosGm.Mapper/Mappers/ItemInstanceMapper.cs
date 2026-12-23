@@ -1,6 +1,10 @@
 using NosGm.DAL.EF;
 using NosGm.Data;
 using System;
+using System.Globalization;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace NosGm.Mapper.Mappers
 {
@@ -94,6 +98,50 @@ namespace NosGm.Mapper.Mappers
             return true;
         }
 
+        // A deterministic comparison token over mapped persistent fields. This
+        // detects changed state without a schema change; it is not a monotonic
+        // rowversion and cannot by itself fence disconnected sessions.
+        private static readonly System.Reflection.PropertyInfo[] VersionFields =
+            typeof(ItemInstanceDTO).GetProperties().Where(p => p.CanRead &&
+                p.GetIndexParameters().Length == 0 && p.Name != nameof(ItemInstanceDTO.PersistedVersion))
+                .OrderBy(p => p.Name, StringComparer.Ordinal).ToArray();
+
+        public static string CaptureVersion(ItemInstanceDTO value)
+        {
+            if (value == null) return null;
+            var buffer = new StringBuilder();
+            foreach (var field in VersionFields)
+            {
+                object raw = field.GetValue(value);
+                string part = raw == null ? null :
+                    raw is DateTime ? ((DateTime)raw).Ticks.ToString(CultureInfo.InvariantCulture) :
+                    Convert.ToString(raw, CultureInfo.InvariantCulture);
+                buffer.Append(field.Name).Append('=').Append(part == null ? -1 : part.Length)
+                    .Append(':').Append(part).Append(';');
+            }
+            using (var sha = SHA256.Create())
+                return value.Id.ToString("N") + ":" +
+                    Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(buffer.ToString())));
+        }
+
+        public static string CaptureVersion(ItemInstance entity)
+        {
+            var snapshot = new ItemInstanceDTO();
+            return ToItemInstanceDTO(entity, snapshot) ? snapshot.PersistedVersion : null;
+        }
+
+        public static string CaptureContentVersion(ItemInstance entity)
+        {
+            var snapshot = new ItemInstanceDTO();
+            return ToItemInstanceDTO(entity, snapshot) ? CaptureVersion(snapshot) : null;
+        }
+
+        public static bool HasBaseline(ItemInstanceDTO value)
+        {
+            return value != null && !string.IsNullOrEmpty(value.PersistedVersion) &&
+                value.PersistedVersion.StartsWith(value.Id.ToString("N") + ":", StringComparison.Ordinal);
+        }
+
         public static bool ToItemInstanceDTO(ItemInstance input, ItemInstanceDTO output)
         {
             if (input == null) return false;
@@ -177,6 +225,10 @@ namespace NosGm.Mapper.Mappers
             output.NewWings = input.NewWings;
             output.ChangedWings = input.ChangedWings;
             output.FairyLevel = input.FairyLevel;
+            // Keep the ID-bound token and append the database-generated
+            // version. Equal content after an intervening write is not ABA-safe.
+            output.PersistedVersion = CaptureVersion(output) + ":" +
+                Convert.ToBase64String(input.EconomyRowVersion ?? new byte[0]);
             return true;
         }
 

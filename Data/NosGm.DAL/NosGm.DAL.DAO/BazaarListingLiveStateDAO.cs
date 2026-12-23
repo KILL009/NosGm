@@ -15,8 +15,9 @@ namespace NosGm.DAL.DAO
 {
     /// <summary>
     /// Commits a bazaar listing from the server-side live inventory snapshot.
-    /// Online character memory is authoritative for mutable gold and item fields,
-    /// while SQL is still used to reject identity, owner and duplicate conflicts.
+    /// The live snapshot is a request, not evidence of ownership or funds.
+    /// Require durable before-state under the transaction; stale or unpersisted
+    /// changes must be reconciled by an authoritative checkpoint before listing.
     /// </summary>
     public sealed class BazaarListingLiveStateDAO
     {
@@ -58,13 +59,19 @@ namespace NosGm.DAL.DAO
                             return BazaarListingResult.AlreadyCommitted;
                         }
 
+                        if (!CharacterDAO.IsEconomySessionCurrent(context, request.SellerCharacterId, request.SellerSessionEpoch))
+                            return BazaarListingResult.StateChanged;
+
                         Character seller = context.Character
                             .FirstOrDefault(character => character.CharacterId == request.SellerCharacterId);
                         Item itemDefinition = context.Item
                             .FirstOrDefault(item => item.VNum == request.SourceBefore.ItemVNum);
 
                         if (seller == null || itemDefinition == null ||
-                            seller.AccountId != request.SellerAccountId)
+                            (request.SellerSessionEpoch > 0 && !request.SellerWalletRevisionBefore.HasValue) ||
+                            (request.SellerWalletRevisionBefore.HasValue && request.SellerWalletRevisionBefore != seller.EconomyWalletRevision) ||
+                            seller.AccountId != request.SellerAccountId ||
+                            seller.Gold != request.GoldBefore)
                         {
                             transaction.Rollback();
                             return BazaarListingResult.StateChanged;
@@ -76,10 +83,22 @@ namespace NosGm.DAL.DAO
                             return BazaarListingResult.InvalidItem;
                         }
 
-                        if (!TryLoadOrMaterializeSource(context, request, out EfItemInstance source))
+                        if (!TryLoadDurableSource(context, request, out EfItemInstance source))
                         {
                             transaction.Rollback();
                             return BazaarListingResult.StateChanged;
+                        }
+
+                        // Normalization of non-equipment stack serials is a transport
+                        // compatibility rule, not authorization to erase the durable serial.
+                        if (request.SourceBefore.Type != InventoryType.Equipment)
+                        {
+                            Guid durableSerial = source.EquipmentSerialId ?? Guid.Empty;
+                            request.SourceBefore.EquipmentSerialId = durableSerial;
+                            if (request.SourceAfter != null)
+                                request.SourceAfter.EquipmentSerialId = durableSerial;
+                            else
+                                request.BazaarItemAfter.EquipmentSerialId = durableSerial;
                         }
 
                         bool hasMedal = context.StaticBonus.Any(bonus =>
@@ -173,13 +192,22 @@ namespace NosGm.DAL.DAO
                         };
                         context.BazaarItem.Add(listingEntity);
 
-                        // The online session owns the current mutable balance. Persist its
-                        // calculated after-state instead of rejecting a harmless stale SQL row.
+                        // The durable before-balance was checked while holding the SQL row lock.
                         seller.Gold = request.GoldAfter;
                         context.SaveChanges();
 
                         request.Listing.BazaarItemId = listingEntity.BazaarItemId;
                         InsertOperation(context, request, fullTransfer);
+                        if (request.SourceAfter != null)
+                        {
+                            context.Entry(source).Reload();
+                            request.SourceAfter.PersistedVersion = ItemInstanceMapper.CaptureVersion(source);
+                        }
+                        var persistedListing = context.ItemInstance.First(item => item.Id == request.BazaarItemAfter.Id);
+                        context.Entry(persistedListing).Reload();
+                        request.BazaarItemAfter.PersistedVersion = ItemInstanceMapper.CaptureVersion(persistedListing);
+                        context.Entry(seller).Reload();
+                        request.SellerWalletRevisionAfter = seller.EconomyWalletRevision;
                         transaction.Commit();
                         return BazaarListingResult.Success;
                     }
@@ -248,7 +276,7 @@ namespace NosGm.DAL.DAO
                    source.Amount > 0;
         }
 
-        private static bool TryLoadOrMaterializeSource(
+        private static bool TryLoadDurableSource(
             NosGmContext context,
             BazaarListingDTO request,
             out EfItemInstance source)
@@ -256,38 +284,27 @@ namespace NosGm.DAL.DAO
             ItemInstanceDTO live = request.SourceBefore;
             source = context.ItemInstance.FirstOrDefault(item => item.Id == live.Id);
 
-            if (context.BazaarItem.Any(listing => listing.ItemInstanceId == live.Id))
-            {
-                return false;
-            }
-
-            if (HasSerialConflict(context, live.Id, live.EquipmentSerialId))
-            {
-                return false;
-            }
-
-            if (source == null)
-            {
-                source = new EfItemInstance();
-                ItemInstanceMapper.ToItemInstance(live, source);
-                context.ItemInstance.Add(source);
-                return true;
-            }
-
-            if (source.CharacterId != request.SellerCharacterId ||
+            if (source == null ||
+                (request.SellerSessionEpoch > 0 && !ItemInstanceMapper.HasBaseline(live)) ||
+                (ItemInstanceMapper.HasBaseline(live) &&
+                 live.PersistedVersion != ItemInstanceMapper.CaptureVersion(source)) ||
+                context.BazaarItem.Any(listing => listing.ItemInstanceId == live.Id) ||
+                source.CharacterId != request.SellerCharacterId ||
                 source.ItemVNum != live.ItemVNum ||
-                source.Type == InventoryType.Bazaar)
-            {
+                source.Type != live.Type ||
+                source.Slot != live.Slot ||
+                source.Amount != live.Amount ||
+                source.BoundCharacterId != live.BoundCharacterId ||
+                source.ItemDeleteTime != live.ItemDeleteTime)
                 return false;
-            }
 
             Guid storedSerial = source.EquipmentSerialId ?? Guid.Empty;
-            if (storedSerial != Guid.Empty &&
-                live.EquipmentSerialId != Guid.Empty &&
-                storedSerial != live.EquipmentSerialId)
-            {
+            // The service deliberately normalizes legacy stack serials. Retain
+            // that compatibility for Main/Etc; never ignore equipment identity.
+            if (live.Type == InventoryType.Equipment &&
+                (storedSerial == Guid.Empty || live.EquipmentSerialId != storedSerial ||
+                 HasSerialConflict(context, live.Id, live.EquipmentSerialId)))
                 return false;
-            }
 
             return true;
         }

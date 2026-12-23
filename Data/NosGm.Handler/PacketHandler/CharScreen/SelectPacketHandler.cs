@@ -57,6 +57,13 @@ namespace NosGm.Handler.Packets.CharScreenPackets
                     return;
                 }
 
+                characterDTO = DAOFactory.CharacterDAO.BeginEconomySession(Session.Account.AccountId, characterDTO.CharacterId);
+                if (characterDTO == null)
+                {
+                    Session.Disconnect();
+                    return;
+                }
+
                 Character character = new Character(characterDTO);
 
                 #endregion

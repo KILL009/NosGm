@@ -4,6 +4,7 @@ using NosGm.Data;
 using NosGm.Mapper.Mappers;
 using System;
 using System.Data;
+using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Linq;
 using EfItemInstance = NosGm.DAL.EF.ItemInstance;
@@ -49,37 +50,100 @@ namespace NosGm.DAL.DAO
                                 return TradeCommitResult.AlreadyCommitted;
                             }
 
+                            var participants = new[] {
+                                new { Id = request.FirstCharacterId, Epoch = request.FirstSessionEpoch },
+                                new { Id = request.SecondCharacterId, Epoch = request.SecondSessionEpoch }
+                            };
+                            // Discover accounts without holding shared character
+                            // locks while waiting for another account's update lock.
+                            var accounts = participants.ToDictionary(p => p.Id, p =>
+                                context.Database.SqlQuery<long>(
+                                    "SELECT AccountId FROM dbo.[Character] WITH (READCOMMITTEDLOCK,FORCESEEK) WHERE CharacterId=@id",
+                                    new SqlParameter("@id", p.Id)).SingleOrDefault());
+                            if (accounts.Values.Any(id => id <= 0)) return TradeCommitResult.Conflict;
+                            foreach (long account in accounts.Values.Distinct().OrderBy(id => id))
+                                if (!context.Database.SqlQuery<long>(
+                                    "SELECT AccountId FROM dbo.Account WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK) WHERE AccountId=@id",
+                                    new SqlParameter("@id", account)).Any()) return TradeCommitResult.Conflict;
+
+                            // Serialize overlapping character pairs in a deterministic order,
+                            // including saves that use the same SQL update locks.
+                            foreach (long id in new[] { request.FirstCharacterId, request.SecondCharacterId }.OrderBy(id => id))
+                            {
+                                if (!context.Database.SqlQuery<long>(
+                                    "SELECT CharacterId FROM dbo.[Character] WITH (UPDLOCK,HOLDLOCK,ROWLOCK,FORCESEEK) WHERE CharacterId=@id",
+                                    new SqlParameter("@id", id)).Any())
+                                    return TradeCommitResult.Conflict;
+                            }
+
+                            foreach (var participant in participants.OrderBy(p => p.Id))
+                                if (!CharacterDAO.IsEconomySessionCurrent(context, participant.Id, participant.Epoch))
+                                    return TradeCommitResult.Conflict;
+
                             var firstCharacter = context.Character.FirstOrDefault(c => c.CharacterId == request.FirstCharacterId);
                             var secondCharacter = context.Character.FirstOrDefault(c => c.CharacterId == request.SecondCharacterId);
-                            if (firstCharacter == null || secondCharacter == null)
+                            if (firstCharacter == null || secondCharacter == null ||
+                                firstCharacter.AccountId != accounts[request.FirstCharacterId] ||
+                                secondCharacter.AccountId != accounts[request.SecondCharacterId] ||
+                                firstCharacter.Gold != request.FirstGoldBefore ||
+                                secondCharacter.Gold != request.SecondGoldBefore ||
+                                firstCharacter.GoldBank != request.FirstGoldBankBefore ||
+                                secondCharacter.GoldBank != request.SecondGoldBankBefore ||
+                                (request.FirstSessionEpoch > 0 && !request.FirstWalletRevisionBefore.HasValue) ||
+                                (request.SecondSessionEpoch > 0 && !request.SecondWalletRevisionBefore.HasValue) ||
+                                (request.FirstWalletRevisionBefore.HasValue && request.FirstWalletRevisionBefore != firstCharacter.EconomyWalletRevision) ||
+                                (request.SecondWalletRevisionBefore.HasValue && request.SecondWalletRevisionBefore != secondCharacter.EconomyWalletRevision) ||
+                                !ValidBalances(request))
                             {
                                 return TradeCommitResult.Conflict;
                             }
 
-                            var beforeById = request.BeforeItems
-                                .Where(item => item != null && item.Id != Guid.Empty)
-                                .GroupBy(item => item.Id)
-                                .ToDictionary(group => group.Key, group => group.First());
-                            var afterById = request.AfterItems
-                                .Where(item => item != null && item.Id != Guid.Empty)
-                                .GroupBy(item => item.Id)
-                                .ToDictionary(group => group.Key, group => group.First());
+                            if (!ValidRows(request.BeforeItems, request) || !ValidRows(request.AfterItems, request))
+                                return TradeCommitResult.Conflict;
 
+                            var beforeById = request.BeforeItems.ToDictionary(item => item.Id);
+                            var afterById = request.AfterItems.ToDictionary(item => item.Id);
+
+                            // Validate the complete affected set before changing anything.
                             foreach (var before in beforeById.Values)
                             {
                                 var entity = context.ItemInstance.FirstOrDefault(item => item.Id == before.Id);
-                                if (entity == null)
-                                {
-                                    continue;
-                                }
-
-                                if (entity.ItemVNum != before.ItemVNum ||
-                                    (entity.CharacterId != request.FirstCharacterId &&
-                                     entity.CharacterId != request.SecondCharacterId))
-                                {
+                                long epoch = before.CharacterId == request.FirstCharacterId
+                                    ? request.FirstSessionEpoch : request.SecondSessionEpoch;
+                                if ((epoch > 0 && !ItemInstanceMapper.HasBaseline(before)) || !SameState(entity, before))
                                     return TradeCommitResult.Conflict;
-                                }
                             }
+                            foreach (var after in afterById.Values)
+                            {
+                                ItemInstanceDTO before;
+                                if (beforeById.TryGetValue(after.Id, out before))
+                                {
+                                    if (before.ItemVNum != after.ItemVNum ||
+                                        before.EquipmentSerialId != after.EquipmentSerialId)
+                                        return TradeCommitResult.Conflict;
+                                }
+                                else if (context.ItemInstance.Any(item => item.Id == after.Id))
+                                    return TradeCommitResult.Conflict;
+                            }
+
+                            var beforeAmounts = beforeById.Values.GroupBy(item => item.ItemVNum)
+                                .ToDictionary(group => group.Key, group => group.Sum(item => (long)item.Amount));
+                            var afterAmounts = afterById.Values.GroupBy(item => item.ItemVNum)
+                                .ToDictionary(group => group.Key, group => group.Sum(item => (long)item.Amount));
+                            if (beforeAmounts.Count != afterAmounts.Count ||
+                                beforeAmounts.Any(pair => !afterAmounts.ContainsKey(pair.Key) || afterAmounts[pair.Key] != pair.Value))
+                                return TradeCommitResult.Conflict;
+
+                            // A new destination may not overwrite an unaffected occupied slot.
+                            var affectedIds = beforeById.Keys.ToList();
+                            var occupied = new HashSet<string>(context.ItemInstance
+                                .Where(item => (item.CharacterId == request.FirstCharacterId ||
+                                    item.CharacterId == request.SecondCharacterId) && !affectedIds.Contains(item.Id))
+                                .Select(item => new { item.CharacterId, item.Type, item.Slot }).ToList()
+                                .Select(item => SlotKey(item.CharacterId, (int)item.Type, item.Slot)));
+                            foreach (var after in afterById.Values)
+                                if (!occupied.Add(SlotKey(after.CharacterId, (int)after.Type, after.Slot)))
+                                    return TradeCommitResult.Conflict;
 
                             foreach (var removedId in beforeById.Keys.Except(afterById.Keys).ToList())
                             {
@@ -120,6 +184,16 @@ namespace NosGm.DAL.DAO
 
                             context.SaveChanges();
                             InsertOperation(context, request);
+                            context.Entry(firstCharacter).Reload();
+                            context.Entry(secondCharacter).Reload();
+                            request.FirstWalletRevisionAfter = firstCharacter.EconomyWalletRevision;
+                            request.SecondWalletRevisionAfter = secondCharacter.EconomyWalletRevision;
+                            foreach (var after in afterById.Values)
+                            {
+                                var persisted = context.ItemInstance.First(item => item.Id == after.Id);
+                                context.Entry(persisted).Reload();
+                                after.PersistedVersion = ItemInstanceMapper.CaptureVersion(persisted);
+                            }
                             return TradeCommitResult.Success;
                         }, transaction.Commit, transaction.Rollback);
                     }
@@ -132,13 +206,50 @@ namespace NosGm.DAL.DAO
             }
             catch (SqlException exception) when (exception.Number == 2601 || exception.Number == 2627)
             {
-                return TradeCommitResult.AlreadyCommitted;
+                // A unique constraint on another table is not proof of a completed trade.
+                Logger.Error("Trade unique constraint conflict.", exception);
+                return TradeCommitResult.Conflict;
             }
             catch (Exception exception)
             {
                 Logger.Error($"Atomic trade commit failed for operation {request.OperationId}.", exception);
                 return TradeCommitResult.Error;
             }
+        }
+
+        private static bool ValidBalances(TradeCommitDTO request)
+        {
+            return request.FirstGoldBefore >= 0 && request.SecondGoldBefore >= 0 &&
+                request.FirstGoldBankBefore >= 0 && request.SecondGoldBankBefore >= 0 &&
+                request.FirstGoldAfter >= 0 && request.SecondGoldAfter >= 0 &&
+                request.FirstGoldBankAfter >= 0 && request.SecondGoldBankAfter >= 0 &&
+                (decimal)request.FirstGoldBefore + request.SecondGoldBefore ==
+                    (decimal)request.FirstGoldAfter + request.SecondGoldAfter &&
+                (decimal)request.FirstGoldBankBefore + request.SecondGoldBankBefore ==
+                    (decimal)request.FirstGoldBankAfter + request.SecondGoldBankAfter;
+        }
+
+        private static bool ValidRows(List<ItemInstanceDTO> rows, TradeCommitDTO request)
+        {
+            return rows != null && rows.All(item => item != null && item.Id != Guid.Empty &&
+                item.ItemVNum > 0 && item.Amount > 0 && item.Slot >= 0 &&
+                (item.CharacterId == request.FirstCharacterId || item.CharacterId == request.SecondCharacterId)) &&
+                rows.Select(item => item.Id).Distinct().Count() == rows.Count;
+        }
+
+        private static bool SameState(EfItemInstance entity, ItemInstanceDTO before)
+        {
+            return entity != null &&
+                (!ItemInstanceMapper.HasBaseline(before) || before.PersistedVersion == ItemInstanceMapper.CaptureVersion(entity)) &&
+                entity.CharacterId == before.CharacterId &&
+                entity.ItemVNum == before.ItemVNum && entity.Amount == before.Amount &&
+                entity.Type == before.Type && entity.Slot == before.Slot &&
+                (entity.EquipmentSerialId ?? Guid.Empty) == before.EquipmentSerialId;
+        }
+
+        private static string SlotKey(long owner, int type, short slot)
+        {
+            return owner + ":" + type + ":" + slot;
         }
 
         private static int AcquireOperationLock(NosGm.DAL.EF.NosGmContext context, Guid operationId)

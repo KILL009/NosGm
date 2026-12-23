@@ -2,6 +2,7 @@ using NosGm.Domain;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations.Schema;
+using System.ComponentModel.DataAnnotations;
 
 namespace NosGm.DAL.EF
 {
@@ -22,6 +23,10 @@ namespace NosGm.DAL.EF
         public byte? Ammo { get; set; }
 
         public int Amount { get; set; }
+
+        // SQL Server assigns a new value on every durable row update.
+        [Timestamp]
+        public byte[] EconomyRowVersion { get; set; }
 
         public virtual ICollection<BazaarItem> BazaarItem { get; set; }
 
