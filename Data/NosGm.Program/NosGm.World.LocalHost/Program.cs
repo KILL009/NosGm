@@ -1,0 +1,113 @@
+using System.Data.Entity.Infrastructure;
+using System.Net;
+using Microsoft.Data.SqlClient;
+using NosGm.Cluster.Contracts.V1;
+using NosGm.Communication.Client;
+using NosGm.Core.Networking.Modern;
+using NosGm.DAL;
+using NosGm.DAL.EF;
+using NosGm.Data;
+using NosGm.Domain;
+using NosGm.Master.Library.Client;
+using NosGm.World.Runtime;
+using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
+
+if (args.Length != 3 || args[0] != "--isolated" || !Guid.TryParseExact(args[1], "N", out var run) ||
+    run == Guid.Empty || !int.TryParse(args[2], out int limit) || limit is < 1 or > 250 ||
+    !Console.IsInputRedirected || !Console.IsOutputRedirected || !OperatingSystem.IsWindows())
+{
+    Console.Error.WriteLine("Explicit private Windows session and connection limit required.");
+    return 2;
+}
+
+string stage = "configuration";
+try
+{
+    var options = LocalIdentity.For(ClusterNodeRole.World);
+    using var world = new GrpcClusterCommunicationTransport(options);
+    using var authority = new ModernWorldPermitAdmission(options);
+    // The caller cannot supply a connection string, database name or attach path.
+    var builder = new SqlConnectionStringBuilder(
+        $@"Data Source=(localdb)\NosGM401_{run:N};Initial Catalog=NosGM401_{Guid.NewGuid():N};" +
+        "Integrated Security=True;Pooling=False;Connect Timeout=20;Encrypt=True;TrustServerCertificate=True");
+    NosGmContext Open() => new(new SqlConnection(builder.ConnectionString));
+    stage = "fresh schema";
+    using var schema = Open();
+    if (!builder.EquivalentTo(new SqlConnectionStringBuilder(schema.Database.Connection.ConnectionString)) ||
+        schema.Database.Exists()) throw new InvalidOperationException();
+    var model = ((IObjectContextAdapter)schema).ObjectContext;
+    model.CreateDatabase();
+    try
+    {
+        using var scope = new RuntimePersistenceScope(Open);
+        stage = "isolated fixtures";
+        var grid = new byte[4 + 32 * 32];
+        grid[0] = grid[2] = 32;
+        if (scope.Definitions.Maps.Insert(new MapDTO { MapId = 20001, GridMapId = 20001,
+            Name = "Private401", Data = grid }) == null) throw new InvalidOperationException();
+        var accounts = new Dictionary<string, long>(StringComparer.Ordinal);
+        using (var db = Open())
+        {
+            var rows = new List<Account>();
+            for (int i = 0; i < limit; i++)
+            {
+                var account = new Account { Name = $"Lab{run.ToString("N")[..8]}{i:D3}",
+                    Authority = AuthorityType.User, Language = "en" };
+                rows.Add(account);
+                db.Account.Add(account);
+                db.Character.Add(new Character { Account = account, Name = $"LabHero{i:D3}",
+                    Slot = 0, State = (byte)CharacterState.Active, MapId = 20001, Level = 1, Hp = 100, Mp = 100 });
+            }
+            db.SaveChanges();
+            foreach (var row in rows) accounts.Add(row.Name, row.AccountId);
+        }
+        var id = Guid.NewGuid();
+        var timing = new WorldAdmissionIngressOptions(2, TimeSpan.FromSeconds(30),
+            TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(300));
+        stage = "loopback registration";
+        await using var server = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0), true,
+            limit, 64, 65536, TimeSpan.FromSeconds(30), socket =>
+                ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts), timing));
+        if ((await world.RegisterWorldServerAsync(id, "127.0.0.1", server.LocalEndPoint.Port,
+            limit, "local401", CancellationToken.None)).Result != Result.Success) throw new InvalidOperationException();
+        try
+        {
+            stage = "serving";
+            foreach (var pair in accounts) Console.WriteLine($"ROW {pair.Key} {pair.Value}");
+            Console.WriteLine($"READY {server.LocalEndPoint.Port}");
+            Console.Out.Flush();
+            // EOF from the supervising process also drains all live connections.
+            var command = await Console.In.ReadLineAsync();
+            if (command != null && command != "stop") throw new InvalidOperationException();
+        }
+        finally
+        {
+            stage = "drain";
+            try
+            {
+                await server.StopAsync().WaitAsync(TimeSpan.FromSeconds(40));
+                if (server.ActiveConnections != 0 || WorldMapPresence.For(scope).Read(id, 20001).Occupants.Count != 0)
+                    throw new InvalidOperationException();
+                using var db = Open();
+                foreach (var row in db.Character.ToList())
+                    Console.WriteLine($"SAVED {row.AccountId} {row.MapX} {row.MapY}");
+            }
+            finally
+            {
+                if (await world.UnregisterWorldServerAsync(id, CancellationToken.None) != Result.Success)
+                    throw new InvalidOperationException();
+            }
+        }
+    }
+    finally
+    {
+        // Only reached after this process successfully created the random catalog.
+        model.DeleteDatabase();
+    }
+    return 0;
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine($"Local World failed during {stage} ({ex.GetType().Name}).");
+    return 1;
+}

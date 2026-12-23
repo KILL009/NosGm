@@ -1,0 +1,132 @@
+#requires -Version 7.2
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidateRange(2,250)][int]$Connections,
+    [Parameter(Mandatory)][ValidateSet("check","hold")][string]$Mode,
+    [ValidateSet("GRPCWEB","HTTP2")][string]$Wire = "GRPCWEB"
+)
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
+if (-not $IsWindows) { throw "Windows and SQL Server LocalDB are required." }
+$root = Split-Path $PSScriptRoot -Parent
+$run = [guid]::NewGuid().ToString("N")
+$instance = "NosGM401_$run"
+$work = Join-Path ([IO.Path]::GetTempPath()) $instance
+$created = $false
+$auth = $null
+$probe = $null
+$local = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
+if ($local) { $localdb = $local.Source }
+else {
+    $localdb = (Get-ChildItem -Path (Join-Path $env:ProgramFiles "Microsoft SQL Server/*/Tools/Binn/SqlLocalDB.exe") |
+        Sort-Object FullName -Descending | Select-Object -First 1).FullName
+}
+function Invoke-PrivateLocalDb([string[]]$Arguments) {
+    & $localdb @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "Private LocalDB operation failed: $($Arguments[0])" }
+}
+function New-PrivateStart([string]$Executable) {
+    $info = [Diagnostics.ProcessStartInfo]::new($Executable)
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = Split-Path $Executable -Parent
+    foreach ($key in @($info.Environment.Keys)) {
+        if ($key -match '^(NOSGM_|ASPNETCORE_|Kestrel__|ConnectionStrings__|DOTNET_URLS)') {
+            [void]$info.Environment.Remove($key)
+        }
+    }
+    return $info
+}
+function Stop-PrivateProcess($Process) {
+    if ($null -ne $Process) {
+        if (-not $Process.HasExited) { $Process.Kill($true); $Process.WaitForExit() }
+        $Process.Dispose()
+    }
+}
+New-Item -ItemType Directory -Path $work | Out-Null
+Push-Location (Join-Path $root "eng/dotnet11")
+try {
+    $sdk = (Get-Content ./global.json -Raw | ConvertFrom-Json).sdk.version
+    if ((& dotnet --version) -cne $sdk) { throw "Install SDK $sdk before running this pilot." }
+    $targets = [ordered]@{
+        World = "Data/NosGm.Program/NosGm.World.LocalHost/NosGm.World.LocalHost.csproj"
+        Authority = "Data/NosGm.Program/NosGm.Authentication.Server/NosGm.Authentication.Server.csproj"
+        Probe = "tests/NosGM.LocalWorld.Probe/NosGM.LocalWorld.Probe.csproj"
+    }
+    foreach ($key in $targets.Keys) {
+        $out = if ($key -eq 'World') { Join-Path $work 'Probe/World' } else { Join-Path $work $key }
+        & dotnet publish (Join-Path $root $targets[$key]) -c Release -f net11.0 -o $out --disable-build-servers --nologo `
+            -m:1 -p:BuildInParallel=false -p:NosGmNet11Pilot=true -p:NosGmLegacyBuild=false -p:NuGetAuditMode=all `
+            "-warnAsError:MSB3539;NU1701;NU1702;NU1605;MSB3277;NU1900;NU1901;NU1902;NU1903;NU1904;NU1905"
+        if ($LASTEXITCODE -ne 0) { throw "Cannot publish $key" }
+    }
+    $hostExe = Join-Path $work 'Probe/World/NosGm.World.LocalHost.exe'
+    $negative = [Diagnostics.Process]::Start((New-PrivateStart $hostExe))
+    try {
+        if (-not $negative.WaitForExit(10000) -or $negative.ExitCode -ne 2) { throw "Missing config accepted" }
+    } finally { Stop-PrivateProcess $negative }
+    Write-Host "[PASS] Local World refuses missing configuration"
+    $cert = Join-Path $work "cert"
+    $settings = @{ OutputDirectory = $cert; KeyLength = 2048 }
+    if ($env:GITHUB_ACTIONS -eq "true" -and $env:RUNNER_ENVIRONMENT -eq "github-hosted") {
+        $settings.ManagedCertificateGenerator = $true
+        $settings.Net11Pilot = $true
+    }
+    & (Join-Path $PSScriptRoot "new-local-authentication-certificates.ps1") @settings
+    $manifest = Get-Content (Join-Path $cert "manifest.json") -Raw | ConvertFrom-Json
+    $credentials = Import-Clixml -LiteralPath $manifest.CredentialsPath
+    $existing = @(& $localdb info)
+    if ($LASTEXITCODE -ne 0 -or $existing -contains $instance) { throw "Cannot establish fresh instance" }
+    Invoke-PrivateLocalDb @("create",$instance)
+    $created = $true
+    Invoke-PrivateLocalDb @("start",$instance)
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $listener.Start()
+    try { $port = $listener.LocalEndpoint.Port } finally { $listener.Stop() }
+    $server = New-PrivateStart (Join-Path $work "Authority/NosGm.Authentication.Server.exe")
+    $client = New-PrivateStart (Join-Path $work "Probe/NosGM.LocalWorld.Probe.exe")
+    foreach ($info in @($server,$client)) {
+        $info.Environment["NOSGM_AUTH_GRPC_TRUSTED_ROOT_CERT_PATH"] = $manifest.RootCertificatePath
+    }
+    $server.Environment["NOSGM_AUTH_GRPC_PORT"] = [string]$port
+    $server.Environment["NOSGM_AUTH_GRPC_INSTANCE_ID"] = "local401-auth"
+    $server.Environment["NOSGM_AUTH_GRPC_PERMIT_TTL_SECONDS"] = "15"
+    $server.Environment["NOSGM_AUTH_GRPC_SERVER_CERT_PATH"] = $manifest.ServerCertificatePath
+    $server.Environment["NOSGM_AUTH_GRPC_SERVER_CERT_PASSWORD"] = [Net.NetworkCredential]::new("",$credentials.Server).Password
+    $client.Environment["NOSGM_AUTH_GRPC_URL"] = "https://127.0.0.1:$port"
+    $client.Environment["NOSGM_AUTH_GRPC_WIRE_MODE"] = $Wire
+    foreach ($role in @("AuthBridge","Login","World","Master")) {
+        $name = $role.ToUpperInvariant()
+        $server.Environment["NOSGM_AUTH_GRPC_${name}_CERT_SHA256"] = $manifest.Clients.$role.Sha256
+        if ($role -ne "Master") {
+            $client.Environment["NOSGM_AUTH_GRPC_LIVE_${name}_CERT_PATH"] = $manifest.Clients.$role.CertificatePath
+            $client.Environment["NOSGM_AUTH_GRPC_LIVE_${name}_CERT_PASSWORD"] = [Net.NetworkCredential]::new("",$credentials.$role).Password
+        }
+    }
+    $auth = [Diagnostics.Process]::Start($server)
+    $deadline = [datetime]::UtcNow.AddSeconds(45)
+    while ($true) {
+        if ($auth.HasExited -or [datetime]::UtcNow -gt $deadline) { throw "Private authority unavailable" }
+        $socket = [Net.Sockets.TcpClient]::new()
+        try { $socket.Connect("127.0.0.1",$port); break }
+        catch [Net.Sockets.SocketException] { Start-Sleep -Milliseconds 250 }
+        finally { $socket.Dispose() }
+    }
+    foreach ($arg in @($run,[string]$Connections,$Mode.ToLowerInvariant(),"--private")) { $client.ArgumentList.Add($arg) }
+    $probe = [Diagnostics.Process]::Start($client)
+    if ($Mode -eq 'check') {
+        if (-not $probe.WaitForExit(330000)) { throw "Probe timeout" }
+    } else { $probe.WaitForExit() }
+    if ($probe.ExitCode -ne 0) { throw "Local World probe failed" }
+} finally {
+    Pop-Location
+    try {
+        try { Stop-PrivateProcess $probe } finally { Stop-PrivateProcess $auth }
+    } finally {
+        try {
+            if ($created) {
+                try { Invoke-PrivateLocalDb @("stop",$instance,"-k") }
+                finally { Invoke-PrivateLocalDb @("delete",$instance) }
+            }
+        } finally { Remove-Item -LiteralPath $work -Recurse -Force }
+    }
+}

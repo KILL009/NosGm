@@ -793,4 +793,45 @@ In both wire modes verify invalid input, one then two TCP clients, ordered
 moves, reset, release, replay denial with a fresh permit, reconnection,
 departure, stop with an active client, process exit and fresh SQL reads
 before restoring the isolated fixture. Failure cleanup terminates the child.
-40.1 load measurements and representative multi-channel capacity remain open.
+Load measurements and representative multi-channel capacity remain open.
+
+## Foundation 40.1 — optional local World host
+
+Windows prerequisites are PowerShell 7.2+, the Windows PKI module, SQL Server
+LocalDB (SqlLocalDB.exe), the SDK pinned in eng/dotnet11/global.json and
+the Windows .NET 11 runtime. From the repository root, as a regular user:
+
+```powershell
+pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 6 -Mode check
+pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 10 -Mode hold -Wire HTTP2
+```
+
+The second command holds two connected synthetic peers until Enter. The
+2–250 setting bounds sockets, registered capacity and synthetic accounts.
+It does not request that many clients. The default transport is GRPCWEB.
+The script publishes the authority, NosGm.World.LocalHost and the separate
+NosGM.LocalWorld.Probe under a unique temp directory. It does not replace
+NosGm.World, change global.json or enable the hosted TestKit locally.
+Local certificate generation uses the existing Windows certificate helper
+without installing a trusted root. CI uses the managed bundle when hosted.
+The private authority uses a 15-second World permit lifetime for this test.
+
+Only loopback is used. The script creates a new GUID-named LocalDB instance.
+World accepts a run identifier, limit and supervised pipes, never a database
+connection string. It creates a random fresh catalog and deletes only that
+catalog after reporting saved positions. The script removes its own instance
+and temporary files on normal exit and handled failures. Hard termination
+can leave disposable resources behind. Do not point this at production.
+The host has only the World client role. The probe uses AuthBridge and Login
+to request real tickets for invented identities and issue World permits.
+No password or retail Launcher exchange is exercised.
+
+The check requires refusal with missing configuration, unknown ticket denial,
+session retention on second ticket consumption, refusal of missing, expired
+and spent permits after real login registration, successful fresh permits,
+two ordered peers, reset, reconnection with persistent position, SQL readback
+and release on shutdown. Entry uses a synthetic account hint and slot zero.
+Only the real authority and SQL ownership can grant access. The same World
+entry frames are used on both sides of each permit check. No local ticket
+ledger, combat, public listener or load claim. Foundation 40.2 will measure
+10/50/250 synthetic clients separately from representative server acceptance.

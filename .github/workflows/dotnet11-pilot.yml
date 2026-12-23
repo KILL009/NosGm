@@ -16,6 +16,7 @@ on:
       - "tests/**"
       - "contracts/cluster/**"
       - "scripts/verify-dotnet11-pilot.ps1"
+      - "scripts/start-local-world.ps1"
       - "scripts/verify-dotnet11-trade-sql.ps1"
       - "scripts/new-local-authentication-certificates.ps1"
       - "scripts/test-authentication-grpc-local.ps1"
