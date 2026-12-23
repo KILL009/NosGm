@@ -130,7 +130,9 @@ public sealed partial class WorldMapPresence
             }
             if (target == null)
             {
-                CancelMonsterAiActions(world, map.MapId, runtimeId, source);
+                // Recovery continues. Committed pulses validate their own targets.
+                if (source.Skills.Pending is { Definition.Kind: WorldSkillKind.Damage } offense)
+                    CancelSkill(world, map.MapId, runtimeId, source, offense.Sequence);
                 return new(null, 0, WorldMonsterAiMode.Idle, false, targetChecks, 0, false);
             }
 

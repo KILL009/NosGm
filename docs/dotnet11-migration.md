@@ -750,6 +750,9 @@ all remaining actions if the last authorization is removed). Neither
 refunds committed costs. Removed/dead targets cannot be struck, and a
 replacement generation is never authorized by an old numeric ID.
 A new monster generation starts disabled with no prior AI policy.
+Losing every usable target cancels only a pending offensive cast.
+Recovery already started continues. Committed damage pulses still
+validate range and leash independently.
 
 At most 64 AI decisions per 25ms combat tick, using the existing map
 serialization and a separate rotating cursor. No extra actor tasks,

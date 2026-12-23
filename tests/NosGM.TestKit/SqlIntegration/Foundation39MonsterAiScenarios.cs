@@ -177,7 +177,61 @@ internal static partial class TradeSqlIntegration
         presence.Leave(world, other.CharacterId, replacement);
         Pass("Foundation 39 basic fallback policy, exact death/respawn/leave, target lifecycle and replacement denial");
 
+        await CheckFoundation39RecoveryWithoutTargetAsync(scope, storedOwner, storedOther, token);
         await CheckFoundation39AiBudgetAsync(scope, storedOwner with { MapX = 1, MapY = 1 }, token);
+    }
+
+    private static async Task CheckFoundation39RecoveryWithoutTargetAsync(RuntimePersistenceScope scope,
+        WorldCharacterBootstrap storedOwner, WorldCharacterBootstrap storedOther, CancellationToken token)
+    {
+        var world = Guid.NewGuid();
+        var clock = new NavigationClock();
+        var presence = WorldMapPresence.For(scope);
+        var owner = storedOwner with { MapX = 1, MapY = 1 };
+        var other = storedOther with { MapX = 4, MapY = 1 };
+        var lease = Guid.NewGuid();
+        var otherLease = Guid.NewGuid();
+        await using var runtime = await WorldMapEntityRuntime.OpenCoreAsync(scope, world, DefinitionKey, clock, false, token, true);
+        Check(runtime != null && presence.TryEnter(world, lease, owner) && presence.TryEnter(world, otherLease, other),
+            "recovery map and two owners");
+        var feed = await runtime.SubscribeAsync(presence, world, lease, owner, token, true);
+        var otherFeed = await runtime.SubscribeAsync(presence, world, otherLease, other, token, true);
+        Check(feed != null && otherFeed != null, "recovery projections");
+        var targetProfile = new WorldCombatProfile(500, 500, 1, 1, 200);
+        Check(runtime.TryRegisterCombatant(new(WorldCombatKind.Player, owner.CharacterId), targetProfile, out _),
+            "recovery observer");
+        Check(runtime.TryRegisterCombatant(new(WorldCombatKind.Player, other.CharacterId), targetProfile, out var target),
+            "recovery target");
+        Check(runtime.TryRegisterCombatant(new(WorldCombatKind.Monster, EntitySpawn),
+            new(40, 100, 7, 1, 200), out var monster), "recovery monster");
+        var regeneration = new WorldCombatSkillDefinition(1, WorldSkillKind.Heal, 10, 1, 0, 60000, 0, 0)
+            { PulseCount = 3, PulseIntervalMs = 200 };
+        Check(runtime.TryAuthorizeSkill(monster, regeneration) &&
+            runtime.TryEnableMonsterAi(monster, new(100, 16, 5000, 0, false)) &&
+            runtime.TryAuthorizeMonsterAiTarget(monster, target), "recovery AI");
+
+        var events = new List<WorldSkillEvent>();
+        void Advance(int ms)
+        {
+            clock.Advance(ms);
+            runtime.Tick(token);
+            while (feed.TryRead(out var update))
+                if (update.Combat != null) events.AddRange(update.Combat.SkillEvents);
+            while (otherFeed.TryRead(out _)) { }
+        }
+
+        runtime.Tick(token);
+        Advance(25);
+        Check(events.Any(e => e.Caster == monster && e.Stage == WorldSkillStage.Completed), "periodic heal committed");
+        presence.Leave(world, other.CharacterId, otherLease);
+        Advance(100);
+        for (int i = 0; i < 3; i++) Advance(200);
+        Equal(3, events.Count(e => e.Caster == monster && e.Stage == WorldSkillStage.Pulse), "exact recovery pulse count");
+        Equal(70, runtime.ReadCombatant(monster).Value.Health, "all recovery pulses survive losing the only target");
+        Check(!events.Any(e => e.Caster == monster && e.Stage == WorldSkillStage.Canceled) &&
+            runtime.ReadMonsterAi(monster).Value.Mode == WorldMonsterAiMode.Idle, "idle AI keeps its recovery");
+        presence.Leave(world, owner.CharacterId, lease);
+        Pass("Foundation 39 periodic recovery survives losing every usable target");
     }
 
     private static async Task CheckFoundation39AiBudgetAsync(RuntimePersistenceScope scope, WorldCharacterBootstrap owner,
