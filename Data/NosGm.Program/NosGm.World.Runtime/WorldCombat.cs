@@ -13,13 +13,19 @@ public readonly record struct WorldCombatProfile(int Health, int MaxHealth, int 
 {
     public const int MaxRange = 16;
     public WorldCombatStats? Stats { get; init; }
-    public bool IsValid => Health > 0 && MaxHealth >= Health && Damage > 0 &&
+    public int Mana { get; init; }
+    public int MaxMana { get; init; }
+    public bool IsValid => Health > 0 && MaxHealth >= Health && Damage > 0 && Mana >= 0 && MaxMana >= Mana &&
         Range >= 1 && Range <= MaxRange && CooldownMs >= 100 && CooldownMs <= 60000 &&
         (!Stats.HasValue || Stats.Value.IsValidBase && Stats.Value.AttackPower == Damage);
 }
 public readonly record struct WorldCombatView(WorldCombatHandle Handle, int Health, int MaxHealth)
 {
     public WorldCombatStats Stats { get; init; }
+    public int Mana { get; init; }
+    public int MaxMana { get; init; }
+    public WorldSkillCastView? PendingSkill { get; init; }
+    public IReadOnlyList<WorldSkillPulseView> PeriodicSkills { get; init; }
     public bool AttackBlocked { get; init; }
     // Definition duration, not remaining time. Ordered upserts are authoritative.
     public IReadOnlyList<WorldCombatEffect> Effects { get; init; }
@@ -29,10 +35,16 @@ public readonly record struct WorldCombatHit(WorldCombatHandle Attacker, WorldCo
 {
     public WorldCombatHitOutcome Outcome { get; init; }
     public WorldDamageKind DamageKind { get; init; }
+    public int SkillId { get; init; }
+    public long SkillSequence { get; init; }
+    public bool IsPeriodic { get; init; }
 }
 public enum WorldCombatChange { Initial, Upsert, Remove, Hits }
 public sealed record WorldCombatBatch(WorldCombatChange Change, IReadOnlyList<WorldCombatView> Combatants,
-    IReadOnlyList<WorldCombatHit> Hits);
+    IReadOnlyList<WorldCombatHit> Hits)
+{
+    public IReadOnlyList<WorldSkillEvent> SkillEvents { get; init; } = Array.Empty<WorldSkillEvent>();
+}
 
 internal sealed class WorldCombatant
 {
@@ -41,6 +53,8 @@ internal sealed class WorldCombatant
     internal long OwnerId;
     internal Guid OwnerLease;
     internal int Health;
+    internal int Mana;
+    internal readonly WorldSkillLedger Skills = new();
     internal RouteCell? MonsterSpawn;
     internal long? LastAttack;
     internal WorldCombatHandle? Target;
@@ -50,7 +64,8 @@ internal sealed class WorldCombatant
     internal readonly Dictionary<int, WorldCombatEffectInstance> ActiveEffects = new();
     internal IReadOnlyList<WorldCombatEffect> EffectViews = Array.Empty<WorldCombatEffect>();
     internal WorldCombatView View => new(Handle, Health, Profile.MaxHealth)
-    { Stats = EffectiveStats, AttackBlocked = AttackBlocked, Effects = EffectViews };
+    { Stats = EffectiveStats, AttackBlocked = AttackBlocked, Effects = EffectViews, Mana = Mana, MaxMana = Profile.MaxMana,
+        PendingSkill = Skills.Pending?.View, PeriodicSkills = Skills.PulseViews };
 }
 
 internal static class WorldCombatGeometry

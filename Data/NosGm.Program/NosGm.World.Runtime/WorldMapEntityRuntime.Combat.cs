@@ -29,7 +29,7 @@ public sealed partial class WorldMapEntityRuntime
             if (_closed || !_combatEnabled || key.Id <= 0 || !profile.IsValid) return false;
             ReconcileCombat();
             if (_combatants.Count >= MaxCombatants || _combatants.ContainsKey(key)) return false;
-            var state = new WorldCombatant { Handle = new(key, Guid.NewGuid()), Profile = profile, Health = profile.Health };
+            var state = new WorldCombatant { Handle = new(key, Guid.NewGuid()), Profile = profile, Health = profile.Health, Mana = profile.Mana };
             state.BaseStats = profile.Stats ?? new WorldCombatStats(profile.Damage, 0, 0, 0,
                 WorldDamageKind.Physical, WorldCombatImmunity.None);
             WorldCombatRules.Recompute(state);
@@ -165,7 +165,11 @@ public sealed partial class WorldMapEntityRuntime
             return;
         _lastCombatTick = now;
         _presence.ExpireCombatEffects(_world, MapId, _runtimeId, _combatClock, now);
-        var actors = _combatants.Values.Where(c => c.Target.HasValue && c.Health > 0 && !c.AttackBlocked)
+        var skillTick = _presence.CommitSkillTick(_world, _map, _runtimeId, _combatClock, now, ref _skillCursor);
+        foreach (var defeated in skillTick.Defeated) RemoveDefeated(defeated);
+        if (skillTick.Defeated.Count != 0) ReconcileCombat();
+        var actors = _combatants.Values.Where(c => c.Target.HasValue && c.Health > 0 && !c.AttackBlocked &&
+            !c.Skills.Pending.HasValue && !skillTick.Completed.Contains(c.Handle))
             .OrderBy(c => c.Handle.Key.Kind).ThenBy(c => c.Handle.Key.Id).ToArray();
         if (actors.Length == 0) return;
         int start = _combatCursor % actors.Length;
@@ -189,11 +193,7 @@ public sealed partial class WorldMapEntityRuntime
         // later hits in this batch. Respawn must explicitly create and enroll
         // a new generation; no cooldown or selected target is inherited.
         foreach (var hit in hits)
-            if (hit.RemainingHealth == 0 && FindCombatant(hit.Target, out var victim))
-            {
-                ClearCombatNavigation(victim);
-                if (WorldCombatGeometry.NavigationKey(victim.Handle.Key) is { } nav) Remove(nav);
-            }
+            if (hit.RemainingHealth == 0) RemoveDefeated(hit.Target);
         ReconcileCombat();
     }
 }

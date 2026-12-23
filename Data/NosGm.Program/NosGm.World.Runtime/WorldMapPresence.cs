@@ -268,15 +268,16 @@ public sealed partial class WorldMapPresence
     }
 
     private static WorldMapUpdate CombatUpdate(Guid world, short map, long revision, WorldCombatChange change,
-        WorldCombatView[] combatants, WorldCombatHit[] hits) =>
+        WorldCombatView[] combatants, WorldCombatHit[] hits, WorldSkillEvent[] skills = null) =>
         new(WorldMapChange.Combat, new(world, map, revision, Array.Empty<WorldMapOccupant>()))
-        { Combat = new(change, Array.AsReadOnly(combatants), Array.AsReadOnly(hits)) };
+        { Combat = new(change, Array.AsReadOnly(combatants), Array.AsReadOnly(hits))
+          { SkillEvents = Array.AsReadOnly(skills ?? Array.Empty<WorldSkillEvent>()) } };
 
     private void NotifyCombat((Guid World, short Map) key, EntityProjection projection, WorldCombatChange change,
-        WorldCombatView[] combatants, WorldCombatHit[] hits)
+        WorldCombatView[] combatants, WorldCombatHit[] hits, WorldSkillEvent[] skills = null)
     {
         if (!_feeds.TryGetValue(key, out var peers) || projection.CombatSubscribers.Count == 0) return;
-        var update = CombatUpdate(key.World, key.Map, ++_revision, change, combatants, hits);
+        var update = CombatUpdate(key.World, key.Map, ++_revision, change, combatants, hits, skills);
         foreach (var id in projection.CombatSubscribers)
             if (peers.TryGetValue(id, out var peer) && !peer.Writer.TryWrite(update))
                 peer.Writer.TryComplete(new InvalidOperationException("Map feed full"));
@@ -366,7 +367,7 @@ public sealed partial class WorldMapPresence
             var changed = new Dictionary<WorldCombatKey, WorldCombatView>();
             foreach (var (attacker, target) in attempts)
             {
-                if (attacker.AttackBlocked || attacker.Target != target.Handle || !WorldCombatGeometry.Opposed(attacker.Handle.Key, target.Handle.Key) ||
+                if (attacker.AttackBlocked || attacker.Skills.Pending.HasValue || attacker.Target != target.Handle || !WorldCombatGeometry.Opposed(attacker.Handle.Key, target.Handle.Key) ||
                     !IsCurrentCombatant(key, projection, attacker, out var from) ||
                     !IsCurrentCombatant(key, projection, target, out var to) ||
                     !WorldCombatGeometry.WithinLeash(attacker, to) ||
@@ -374,11 +375,7 @@ public sealed partial class WorldMapPresence
                 var (damage, outcome) = WorldCombatRules.ResolveDamage(attacker.EffectiveStats, target.EffectiveStats, target.Health);
                 target.Health -= damage;
                 // Death clears temporary effects before the final health view.
-                if (target.Health == 0 && target.ActiveEffects.Count != 0)
-                {
-                    target.ActiveEffects.Clear();
-                    WorldCombatRules.Recompute(target);
-                }
+                if (target.Health == 0) DefeatSkillTarget(projection, target, changed);
                 // Even a completely mitigated or immune hit spends cooldown.
                 hits.Add(new(attacker.Handle, target.Handle, damage, target.Health)
                 { Outcome = outcome, DamageKind = attacker.EffectiveStats.DamageKind });
@@ -392,10 +389,18 @@ public sealed partial class WorldMapPresence
 
     private void RemoveCombatants((Guid World, short Map) key, EntityProjection projection, WorldCombatant[] states)
     {
-        foreach (var state in states) projection.Combatants.Remove(state.Handle.Key);
-        if (states.Length != 0)
-            NotifyCombat(key, projection, WorldCombatChange.Remove, states.Select(c => c.View).ToArray(),
-                Array.Empty<WorldCombatHit>());
+        if (states.Length == 0) return;
+        foreach (var state in states)
+        {
+            projection.Combatants.Remove(state.Handle.Key);
+            state.Skills.ClearActions();
+        }
+        var changed = new Dictionary<WorldCombatKey, WorldCombatView>();
+        foreach (var state in states) InvalidateSkillReferences(projection, state.Handle, changed);
+        if (changed.Count != 0)
+            NotifyCombat(key, projection, WorldCombatChange.Upsert, changed.Values.ToArray(), Array.Empty<WorldCombatHit>());
+        NotifyCombat(key, projection, WorldCombatChange.Remove, states.Select(c => c.View).ToArray(),
+            Array.Empty<WorldCombatHit>());
     }
 
     internal bool IsEntitySubscriber(Guid world, short map, Guid runtimeId, long characterId)

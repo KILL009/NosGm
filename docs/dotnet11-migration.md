@@ -656,3 +656,53 @@ encoder. Classic runtime, skills/BCard, actual production statistic
 sourcing, equipment formulas, timed damage/healing, movement control,
 persistent HP, production client encoding and live acceptance remain
 separate work. No new production data, migrations or dependencies.
+
+
+## Foundation 38 — Authorized generic skill lifecycle
+
+The same opt-in modern combat runtime now has an append-only host catalog
+of at most 16 original skill definitions per living combatant generation.
+There is no trusted client skill identifier, packet handler or production
+skill-table mapping. Existing profile constructors remain unchanged; MP
+starts at zero unless the trusted profile specifies Mana and MaxMana.
+Each definition specifies server-owned power, range (1–16), nonnegative
+HP/MP costs, cast duration (0–60s), cooldown (100ms–60s), optional pulse
+count (1–32) and interval (100ms–60s). Generic damage (physical/arcane),
+healing and MP recovery are supported. Skill power is fixed by the
+definition; current target defense, typed resistance and immunity use
+Foundation 37 damage rules. Recovery clamps to authorized maximums.
+
+The trusted host supplies a positive, strictly increasing sequence per
+generation. An accepted sequence is permanently retired in that lifetime
+even if canceled or invalidated. Rejected requests do not retire a
+sequence. Only one pending cast and one periodic sequence per skill ID
+are allowed; no unbounded receipt ledger. Costs are validated both at
+start and commit; HP costs must leave at least one HP. A cast costs
+nothing until successful completion, even for an out-of-range or
+controlled caster. Successful zero-damage casts still pay costs and
+cooldown; active periodic cancellation never refunds. Cooldown begins
+at commitment, not at request or initial pulse. Basic attacks pause
+during pending casts and do not overlap successful cast completion
+in the same tick. Zero-cast skills execute on the next paced tick.
+
+The presence gate validates exact map, terrain, generation, owner lease,
+opposing/friendly sides, leash and line of sight/range at start and
+completion. Pulses revalidate these at execution and stop on invalid
+membership, distance, or death; they use current mitigation. Already
+committed pulses are not paused by subsequent attack blocking. Death
+or departure retires pending and periodic references before the next
+action; a replacement generation cannot inherit any skill state.
+At most 128 cast/pulse actions are serviced per 25ms combat tick, with
+rotating bounded work and no burst catch-up after a scheduler delay.
+Skill events and resource/pending/pulse views are read-only projections
+on the existing opt-in combat feed. The legacy synthetic wire encoder
+remains unchanged; the host-only view does not imply production protocol
+support.
+
+Private SQL-backed acceptance scenarios exercise exact resource/cooldown
+boundaries, 64-way catalog enrollment, repeated start/cancel/commit,
+cancel versus commit races, typed immunity, capped recovery, periodic
+pacing, range revalidation, departure/death and replacement isolation.
+HP and MP remain transient and the SQL character row must be unchanged.
+No production balance values, migrations, dependencies, client handlers,
+reward/drop behavior, or live server performance claims are added.
