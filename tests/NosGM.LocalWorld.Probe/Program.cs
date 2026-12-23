@@ -12,8 +12,10 @@ using static SyntheticWorldFrames;
 
 if (args.Length != 4 || !Guid.TryParseExact(args[0], "N", out Guid run) || run == Guid.Empty ||
     !int.TryParse(args[1], out int limit) || limit is < 2 or > 250 ||
-    args[2] is not ("check" or "hold") || args[3] != "--private") return 2;
+    args[2] is not ("check" or "hold" or "load") || args[3] != "--private") return 2;
 
+bool load = args[2] == "load";
+if (load && limit != 10) return 2;
 string stage = "start";
 void Require(bool ok, string label)
 {
@@ -28,19 +30,23 @@ var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "World",
 foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("NOSGM_AUTH_GRPC_LIVE_",
     StringComparison.OrdinalIgnoreCase) && !k.StartsWith("NOSGM_AUTH_GRPC_LIVE_WORLD_",
     StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(key);
+start.Environment["NOSGM_MEASURE_WORLD"] = load ? "1" : "0";
 start.ArgumentList.Add("--isolated");
 start.ArgumentList.Add(run.ToString("N"));
 start.ArgumentList.Add(limit.ToString());
 using var child = Process.Start(start);
-using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(load ? 10 : 4));
 var ct = timeout.Token;
 try
 {
     var rows = new List<(string Name, long Id)>();
-    int port = 0;
+    int port = 0, sqlPid = 0;
+    var characters = new Dictionary<long, long>();
     while (await child.StandardOutput.ReadLineAsync(ct) is string line)
     {
         var parts = line.Split(' ');
+        if (parts is ["SQLPID", var pid]) sqlPid = int.Parse(pid);
+        if (parts is ["CHAR", var account, var hero]) characters.Add(long.Parse(account), long.Parse(hero));
         if (parts is ["ROW", var name, var id]) rows.Add((name, long.Parse(id)));
         if (parts is ["READY", var number]) { port = int.Parse(number); break; }
     }
@@ -108,6 +114,13 @@ try
             if (!state.Value) return;
             await Task.Delay(40, ct);
         }
+    }
+    if (load)
+    {
+        stage = "load";
+        await LoadRun.Execute(child, sqlPid, rows.Select(r => (r.Id, characters[r.Id])).ToArray(),
+            Authenticate, Permit, Connect, Released, ct);
+        return 0;
     }
     var unknown = await login.ConsumeAuthTicketAsync(Guid.NewGuid().ToString("D"),
         Guid.NewGuid().ToString("D"), 5, NextSession(), ct);

@@ -61,6 +61,15 @@ try
             db.SaveChanges();
             foreach (var row in rows) accounts.Add(row.Name, row.AccountId);
         }
+        bool measure = Environment.GetEnvironmentVariable("NOSGM_MEASURE_WORLD") == "1";
+        if (measure)
+        {
+            using var db = Open();
+            int sqlPid = db.Database.SqlQuery<int>("SELECT CAST(SERVERPROPERTY('ProcessID') AS int)").Single();
+            Console.WriteLine($"SQLPID {sqlPid}");
+            foreach (var row in db.Character.ToList())
+                Console.WriteLine($"CHAR {row.AccountId} {row.CharacterId}");
+        }
         var id = Guid.NewGuid();
         var timing = new WorldAdmissionIngressOptions(2, TimeSpan.FromSeconds(30),
             TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(300));
@@ -78,6 +87,16 @@ try
             Console.Out.Flush();
             // EOF from the supervising process also drains all live connections.
             var command = await Console.In.ReadLineAsync();
+            if (measure && command == "begin")
+            {
+                var before = Enumerable.Range(0, 3).Select(GC.CollectionCount).ToArray();
+                long bytes = GC.GetTotalAllocatedBytes(true);
+                Console.WriteLine("MEASURING");
+                Console.Out.Flush();
+                command = await Console.In.ReadLineAsync();
+                Console.WriteLine($"GC {GC.GetTotalAllocatedBytes(true) - bytes} " +
+                    string.Join(" ", Enumerable.Range(0, 3).Select(i => GC.CollectionCount(i) - before[i])));
+            }
             if (command != null && command != "stop") throw new InvalidOperationException();
         }
         finally

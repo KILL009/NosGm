@@ -2,12 +2,13 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateRange(2,250)][int]$Connections,
-    [Parameter(Mandatory)][ValidateSet("check","hold")][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet("check","hold","load")][string]$Mode,
     [ValidateSet("GRPCWEB","HTTP2")][string]$Wire = "GRPCWEB"
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 if (-not $IsWindows) { throw "Windows and SQL Server LocalDB are required." }
+if ($Mode -eq 'load' -and $Connections -ne 10) { throw "Foundation 40.2-A requires -Connections 10" }
 $root = Split-Path $PSScriptRoot -Parent
 $run = [guid]::NewGuid().ToString("N")
 $instance = "NosGM401_$run"
@@ -102,7 +103,15 @@ try {
             $client.Environment["NOSGM_AUTH_GRPC_LIVE_${name}_CERT_PASSWORD"] = [Net.NetworkCredential]::new("",$credentials.$role).Password
         }
     }
+    if ($Mode -eq 'load') {
+        $server.Environment["Logging__LogLevel__Default"] = "Warning"
+        $report = Join-Path $HOME "NosGM-Reports/$run"
+        New-Item -ItemType Directory -Path $report | Out-Null
+        Write-Host "Reports: $report"
+        $client.Environment["NOSGM_REPORT_DIR"] = $report
+    }
     $auth = [Diagnostics.Process]::Start($server)
+    $client.Environment["NOSGM_AUTH_PID"] = [string]$auth.Id
     $deadline = [datetime]::UtcNow.AddSeconds(45)
     while ($true) {
         if ($auth.HasExited -or [datetime]::UtcNow -gt $deadline) { throw "Private authority unavailable" }
@@ -113,7 +122,9 @@ try {
     }
     foreach ($arg in @($run,[string]$Connections,$Mode.ToLowerInvariant(),"--private")) { $client.ArgumentList.Add($arg) }
     $probe = [Diagnostics.Process]::Start($client)
-    if ($Mode -eq 'check') {
+    if ($Mode -eq 'load') {
+        if (-not $probe.WaitForExit(660000)) { throw "Load timeout" }
+    } elseif ($Mode -eq 'check') {
         if (-not $probe.WaitForExit(330000)) { throw "Probe timeout" }
     } else { $probe.WaitForExit() }
     if ($probe.ExitCode -ne 0) { throw "Local World probe failed" }

@@ -835,3 +835,37 @@ Only the real authority and SQL ownership can grant access. The same World
 entry frames are used on both sides of each permit check. No local ticket
 ledger, combat, public listener or load claim. Foundation 40.2 will measure
 10/50/250 synthetic clients separately from representative server acceptance.
+
+## Foundation 40.2-A — ten active synthetic clients
+
+Run from a Windows checkout with the prerequisites of 40.1:
+
+```powershell
+pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 10 -Mode load
+```
+
+Only load mode requires exactly ten slots. The original check and hold modes
+remain independent. The real Login and World authority admit ten synthetic
+accounts in sequence. Each round writes ten one-cell walks and requires each
+socket to observe all ten exact moves in identical order. A slow round delays
+the next one. Target one round per second for at least 300 seconds, with a
+minimum of 270 complete rounds and no missed or duplicated frames. Four
+different clients reset near minutes 1–4, await release, authenticate again
+and rejoin at a nonzero position. Extra steps before resets and shutdown
+ensure that stale spawn coordinates cannot satisfy the checkpoint check.
+Require all ten SQL positions after drain and all fourteen exact releases.
+
+Reports survive temporary database cleanup under $HOME/NosGM-Reports/<run>/.
+summary.json includes nearest-rank p50/p95/p99 and maximum in milliseconds.
+Login includes ticket binding, second consumption, registration and permit.
+Entry includes TCP connect through arrival at all peers. Full round measures
+the ten writes through validation of all 100 deliveries, not individual
+packet latency. Reconnect includes departure, release, login and entry.
+resources.csv contains per-interval CPU normalized to logical CPUs, working
+set and private bytes for World, probe, authority and the SQL process identified
+by the private catalog. Sampling is per round, not continuous. World allocation
+and collection deltas cover the movement window. Partial failures inside the
+run write passed=false. Startup failures or forced exits may leave no report.
+The outer script must also exit successfully for cleanup to be confirmed.
+These are single-map loopback regression observations without combat, not
+production capacity evidence. 50, 100 and 250 clients are separate future runs.

@@ -1,0 +1,226 @@
+using System.Diagnostics;
+using System.Net.Sockets;
+using System.Text.Json;
+using static SyntheticWorldFrames;
+
+internal static class LoadRun
+{
+    private sealed class Peer : IDisposable
+    {
+        public readonly TcpClient Socket = new(AddressFamily.InterNetwork) { NoDelay = true };
+        public StreamReader Reader;
+        public int Session, Sequence = 2;
+        public void Dispose() { Socket.Dispose(); Reader?.Dispose(); }
+    }
+
+    private static object Stats(List<double> data)
+    {
+        if (data.Count == 0) return null;
+        var sorted = data.Order().ToArray();
+        double P(int n) => Math.Round(sorted[(int)Math.Ceiling(n * sorted.Length / 100d) - 1], 3);
+        return new { count = data.Count, p50 = P(50), p95 = P(95), p99 = P(99), max = P(100) };
+    }
+
+    public static async Task Execute(Process host, int sqlPid, (long Account, long Character)[] rows,
+        Func<int, Task<int>> authenticate, Func<int, int, Task> permit,
+        Func<TcpClient, int, int, Task> connect, Func<int, int, Task> released, CancellationToken token)
+    {
+        const int count = 10;
+        var report = Environment.GetEnvironmentVariable("NOSGM_REPORT_DIR");
+        using var auth = Process.GetProcessById(int.Parse(Environment.GetEnvironmentVariable("NOSGM_AUTH_PID")));
+        using var sql = Process.GetProcessById(sqlPid);
+        using var probe = Process.GetCurrentProcess();
+        var processes = new[] { host, auth, sql, probe };
+        string[] names = { "World", "Authority", "LocalDB", "Probe" };
+        var peers = new Peer[count];
+        var x = new int[count];
+        var login = new List<double>();
+        var entry = new List<double>();
+        var fanout = new List<double>();
+        var recovery = new List<double>();
+        var clock = new Stopwatch();
+        var startUtc = DateTime.UtcNow;
+        var samples = new List<(double Time, int Index, double Cpu, long Ws, long Private)>();
+        int rounds = 0, moves = 0, deliveries = 0, saved = 0, releases = 0;
+        int[] collections = null;
+        long? allocated = null;
+        bool passed = false;
+        string phase = "setup";
+        string Position(int i) => $"{rows[i].Character},{x[i]},0";
+        void Check(bool ok, string label)
+        {
+            if (ok) return;
+            phase = label;
+            throw new InvalidOperationException(label);
+        }
+        async Task<string> Read(int i)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(10));
+            var line = await peers[i].Reader.ReadLineAsync(deadline.Token);
+            Check(line != null, "unexpected EOF");
+            return line;
+        }
+        async Task Join(int i)
+        {
+            phase = "login";
+            var peer = peers[i] = new Peer();
+            var timer = Stopwatch.StartNew();
+            peer.Session = await authenticate(i);
+            await permit(i, peer.Session);
+            login.Add(timer.Elapsed.TotalMilliseconds);
+            timer.Restart();
+            phase = "entry";
+            await connect(peer.Socket, i, peer.Session);
+            peer.Reader = new StreamReader(peer.Socket.GetStream());
+            var initial = await Read(i);
+            Check(initial.StartsWith("Initial|", StringComparison.Ordinal), "initial frame");
+            var others = Enumerable.Range(0, count).Where(j => j != i && peers[j] != null).ToArray();
+            Check(initial[8..].Split(';', StringSplitOptions.RemoveEmptyEntries).Order()
+                .SequenceEqual(others.Select(Position).Order()), "initial membership");
+            foreach (int j in others) Check(await Read(j) == "Enter|" + Position(i), "peer arrival");
+            entry.Add(timer.Elapsed.TotalMilliseconds);
+        }
+        async Task Reset(int i)
+        {
+            phase = "reset";
+            var timer = Stopwatch.StartNew();
+            var old = peers[i];
+            old.Socket.Client.LingerState = new LingerOption(true, 0);
+            old.Dispose();
+            peers[i] = null;
+            for (int j = 0; j < count; j++)
+                if (j != i) Check(await Read(j) == "Leave|" + Position(i), "departure");
+            await released(i, old.Session);
+            releases++;
+            await Join(i);
+            recovery.Add(timer.Elapsed.TotalMilliseconds);
+        }
+        async Task Round()
+        {
+            phase = "movement";
+            var timer = Stopwatch.StartNew();
+            var writes = new Task[count];
+            for (int i = 0; i < count; i++)
+            {
+                var p = peers[i];
+                x[i] ^= 1;
+                byte[] packet = PacketFrame($"{p.Sequence++} walk {x[i]} 0 0 10", p.Session);
+                writes[i] = p.Socket.GetStream().WriteAsync(packet.AsMemory(), token).AsTask();
+            }
+            await Task.WhenAll(writes);
+            var expected = Enumerable.Range(0, count).Select(i => "Move|" + Position(i)).ToHashSet();
+            async Task<string[]> Receive(int i)
+            {
+                var frames = new string[count];
+                for (int k = 0; k < count; k++) frames[k] = await Read(i);
+                return frames;
+            }
+            var batches = await Task.WhenAll(Enumerable.Range(0, count).Select(Receive));
+            Check(expected.SetEquals(batches[0]) && batches.All(b => b.SequenceEqual(batches[0])), "fanout mismatch");
+            fanout.Add(timer.Elapsed.TotalMilliseconds);
+            moves += count;
+            deliveries += count * count;
+            rounds++;
+        }
+        void Sample()
+        {
+            for (int i = 0; i < processes.Length; i++)
+            {
+                var p = processes[i];
+                p.Refresh();
+                samples.Add((clock.Elapsed.TotalSeconds, i, p.TotalProcessorTime.TotalSeconds, p.WorkingSet64, p.PrivateMemorySize64));
+            }
+        }
+        try
+        {
+            Check(rows.Length == count && rows.Select(r => r.Character).Distinct().Count() == count &&
+                sql.ProcessName.Equals("sqlservr", StringComparison.OrdinalIgnoreCase), "fixture identity");
+            for (int i = 0; i < count; i++) await Join(i);
+            await host.StandardInput.WriteLineAsync("begin");
+            await host.StandardInput.FlushAsync(token);
+            Check(await host.StandardOutput.ReadLineAsync(token) == "MEASURING", "metrics handshake");
+            clock.Start();
+            Sample();
+            int nextReset = 60, nextProgress = 30;
+            while (clock.Elapsed.TotalSeconds < 300)
+            {
+                double begin = clock.Elapsed.TotalSeconds;
+                if (begin >= nextReset && nextReset <= 240)
+                {
+                    if (x[0] == 0)
+                    {
+                        await Round();
+                        await Task.Delay(200, token);
+                    }
+                    await Reset(nextReset / 60 - 1);
+                    nextReset += 60;
+                }
+                await Round();
+                double wait = Math.Min(begin + 1, 300) - clock.Elapsed.TotalSeconds;
+                if (wait > 0) await Task.Delay(TimeSpan.FromSeconds(wait), token);
+                Sample();
+                if (clock.Elapsed.TotalSeconds >= nextProgress)
+                {
+                    Console.WriteLine($"[LOAD] {clock.Elapsed.TotalSeconds:F1}s rounds={rounds} deliveries={deliveries} reconnects={recovery.Count}");
+                    nextProgress += 30;
+                }
+            }
+            // End on a non-spawn tile so an omitted SQL update cannot pass.
+            if (x[0] == 0)
+            {
+                await Task.Delay(200, token);
+                await Round();
+                Sample();
+            }
+            clock.Stop();
+            phase = "drain";
+            await host.StandardInput.WriteLineAsync("stop");
+            await host.StandardInput.FlushAsync(token);
+            var output = (await host.StandardOutput.ReadToEndAsync(token)).Split('\n').Select(s => s.Trim()).ToArray();
+            await host.WaitForExitAsync(token);
+            Check(host.ExitCode == 0, "host exit");
+            var gc = output.Single(s => s.StartsWith("GC ", StringComparison.Ordinal)).Split(' ');
+            allocated = long.Parse(gc[1]);
+            collections = gc.Skip(2).Select(int.Parse).ToArray();
+            var positions = output.Where(s => s.StartsWith("SAVED ", StringComparison.Ordinal)).ToArray();
+            Check(positions.Length == count, "SQL count");
+            for (int i = 0; i < count; i++)
+            {
+                Check(positions.Contains($"SAVED {rows[i].Account} {x[i]} 0"), "SQL position");
+                saved++;
+                await released(i, peers[i].Session);
+                releases++;
+            }
+            Check(recovery.Count == 4 && rounds >= 270 && releases == 14, "load completion");
+            passed = true;
+            phase = "complete";
+        }
+        finally
+        {
+            clock.Stop();
+            foreach (var peer in peers) peer?.Dispose();
+            var csv = new List<string> { "seconds,process,cpu_percent,working_set_bytes,private_bytes" };
+            var resources = new Dictionary<string, object>();
+            for (int i = 0; i < names.Length; i++)
+            {
+                var s = samples.Where(v => v.Index == i).ToArray();
+                if (s.Length < 2) continue;
+                double Cpu(int a, int b) => 100 * (s[b].Cpu - s[a].Cpu) / (s[b].Time - s[a].Time) / Environment.ProcessorCount;
+                for (int j = 1; j < s.Length; j++)
+                    csv.Add(FormattableString.Invariant($"{s[j].Time:F3},{names[i]},{Cpu(j-1,j):F4},{s[j].Ws},{s[j].Private}"));
+                resources[names[i]] = new { cpuPercent = Math.Round(Cpu(0, s.Length - 1), 4),
+                    peakSampledWorkingSetBytes = s.Max(v => v.Ws), peakSampledPrivateBytes = s.Max(v => v.Private) };
+            }
+            File.WriteAllLines(Path.Combine(report, "resources.csv"), csv);
+            var summary = new { passed, phase, startUtc, clients = count, seconds = clock.Elapsed.TotalSeconds,
+                rounds, moves, deliveries, reconnects = recovery.Count, saved, releases,
+                loginMs = Stats(login), entryMs = Stats(entry), fullRoundMs = Stats(fanout),
+                reconnectMs = Stats(recovery), worldAllocatedBytes = allocated, worldGcCollections = collections, resources };
+            string json = JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(Path.Combine(report, "summary.json"), json);
+            Console.WriteLine(json);
+        }
+        Console.WriteLine("[PASS] Foundation 40.2-A ten peers, ordered movement, reconnects, SQL and drain");
+    }
+}
