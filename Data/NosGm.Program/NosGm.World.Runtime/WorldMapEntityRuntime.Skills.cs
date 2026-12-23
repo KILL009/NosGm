@@ -23,7 +23,7 @@ public sealed partial class WorldMapEntityRuntime
     {
         lock (_gate)
             return !_closed && _combatEnabled && FindCombatant(caster, out var source) &&
-                FindCombatant(target, out var victim) &&
+                source.MonsterAi == null && FindCombatant(target, out var victim) &&
                 (caster.Key.Kind != WorldCombatKind.Monster || _spawns[caster.Key.Id].Hostile) &&
                 _presence.StartSkill(_world, _map, _runtimeId, source, victim, skillId, sequence,
                     _combatClock, _combatClock.GetTimestamp());

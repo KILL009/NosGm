@@ -103,29 +103,31 @@ public sealed partial class WorldMapEntityRuntime
         lock (_gate)
         {
             if (_closed || !_combatEnabled || !FindCombatant(attacker, out var source) ||
-                !FindCombatant(target, out var victim) || !WorldCombatGeometry.Opposed(attacker.Key, target.Key) ||
+                !FindCombatant(target, out var victim) || source.MonsterAi != null || !WorldCombatGeometry.Opposed(attacker.Key, target.Key) ||
                 (attacker.Key.Kind == WorldCombatKind.Monster && !_spawns[attacker.Key.Id].Hostile) ||
                 !_presence.CombatPairCurrent(_world, MapId, _runtimeId, source, victim)) return false;
-            var sourceNav = WorldCombatGeometry.NavigationKey(attacker.Key);
-            if (sourceNav.HasValue)
-            {
-                bool assigned = target.Key.Kind == WorldCombatKind.Player
-                    ? _navigation.TrySetMonsterTarget(attacker.Key.Id, target.Key.Id, victim.OwnerLease, source.Profile.Range)
-                    : WorldCombatGeometry.NavigationKey(target.Key) is { } targetNav &&
-                      _navigation.TrySetCreatureTarget(sourceNav.Value, targetNav, source.Profile.Range);
-                if (!assigned) return false;
-            }
+            if (!AssignCombatNavigation(source, victim, source.Profile.Range)) return false;
             source.Target = target;
             // Changing targets does not reset attack cooldown.
             return true;
         }
     }
 
+    private bool AssignCombatNavigation(WorldCombatant source, WorldCombatant victim, int range)
+    {
+        var sourceNav = WorldCombatGeometry.NavigationKey(source.Handle.Key);
+        if (!sourceNav.HasValue) return true;
+        return victim.Handle.Key.Kind == WorldCombatKind.Player
+            ? _navigation.TrySetMonsterTarget(source.Handle.Key.Id, victim.Handle.Key.Id, victim.OwnerLease, range)
+            : WorldCombatGeometry.NavigationKey(victim.Handle.Key) is { } targetNav &&
+                _navigation.TrySetCreatureTarget(sourceNav.Value, targetNav, range);
+    }
+
     public bool ClearCombatTarget(WorldCombatHandle attacker)
     {
         lock (_gate)
         {
-            if (_closed || !_combatEnabled || !FindCombatant(attacker, out var state)) return false;
+            if (_closed || !_combatEnabled || !FindCombatant(attacker, out var state) || state.MonsterAi != null) return false;
             ClearCombatNavigation(state);
             return true;
         }
@@ -134,6 +136,11 @@ public sealed partial class WorldMapEntityRuntime
     private void ClearCombatNavigation(WorldCombatant state)
     {
         state.Target = null;
+        if (state.MonsterAi is { } ai)
+        {
+            ai.BasicAllowed = false;
+            ai.Mode = WorldMonsterAiMode.Idle;
+        }
         if (WorldCombatGeometry.NavigationKey(state.Handle.Key) is { } nav)
             _navigation.ClearCombatTarget(nav);
     }
@@ -143,7 +150,10 @@ public sealed partial class WorldMapEntityRuntime
         if (!_combatants.Remove(key, out var previous)) return;
         ClearCombatNavigation(previous);
         foreach (var state in _combatants.Values)
+        {
+            state.MonsterAi?.Targets.Remove(previous.Handle);
             if (state.Target == previous.Handle) ClearCombatNavigation(state);
+        }
     }
 
     private void ReconcileCombat()
@@ -168,8 +178,10 @@ public sealed partial class WorldMapEntityRuntime
         var skillTick = _presence.CommitSkillTick(_world, _map, _runtimeId, _combatClock, now, ref _skillCursor);
         foreach (var defeated in skillTick.Defeated) RemoveDefeated(defeated);
         if (skillTick.Defeated.Count != 0) ReconcileCombat();
+        TickMonsterAi(now, skillTick.Completed);
         var actors = _combatants.Values.Where(c => c.Target.HasValue && c.Health > 0 && !c.AttackBlocked &&
-            !c.Skills.Pending.HasValue && !skillTick.Completed.Contains(c.Handle))
+            !c.Skills.Pending.HasValue && !skillTick.Completed.Contains(c.Handle) &&
+            (c.MonsterAi == null || c.MonsterAi.BasicAllowed))
             .OrderBy(c => c.Handle.Key.Kind).ThenBy(c => c.Handle.Key.Id).ToArray();
         if (actors.Length == 0) return;
         int start = _combatCursor % actors.Length;

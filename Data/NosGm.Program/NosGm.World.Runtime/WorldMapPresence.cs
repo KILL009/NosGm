@@ -367,7 +367,8 @@ public sealed partial class WorldMapPresence
             var changed = new Dictionary<WorldCombatKey, WorldCombatView>();
             foreach (var (attacker, target) in attempts)
             {
-                if (attacker.AttackBlocked || attacker.Skills.Pending.HasValue || attacker.Target != target.Handle || !WorldCombatGeometry.Opposed(attacker.Handle.Key, target.Handle.Key) ||
+                if (attacker.AttackBlocked || attacker.Skills.Pending.HasValue ||
+                    attacker.MonsterAi is { BasicAllowed: false } || attacker.Target != target.Handle || !WorldCombatGeometry.Opposed(attacker.Handle.Key, target.Handle.Key) ||
                     !IsCurrentCombatant(key, projection, attacker, out var from) ||
                     !IsCurrentCombatant(key, projection, target, out var to) ||
                     !WorldCombatGeometry.WithinLeash(attacker, to) ||

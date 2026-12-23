@@ -55,6 +55,7 @@ internal sealed class WorldCombatant
     internal int Health;
     internal int Mana;
     internal readonly WorldSkillLedger Skills = new();
+    internal WorldMonsterAiState MonsterAi;
     internal RouteCell? MonsterSpawn;
     internal long? LastAttack;
     internal WorldCombatHandle? Target;

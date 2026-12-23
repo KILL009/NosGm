@@ -706,3 +706,67 @@ pacing, range revalidation, departure/death and replacement isolation.
 HP and MP remain transient and the SQL character row must be unchanged.
 No production balance values, migrations, dependencies, client handlers,
 reward/drop behavior, or live server performance claims are added.
+
+
+## Foundation 39 — Opt-in generic monster combat AI
+
+The modern runtime now offers an explicit in-process host policy for
+a living, registered hostile monster generation. Nothing is enabled by
+default. Only exact opposing combat handles expressly authorized by the
+host may be considered (up to 16 per monster). Policy validation
+requires a 100–5000ms monotonic decision interval, a 16–32 cell detection
+radius, optional integer health/MP thresholds in basis points (zero
+disables), and an explicit basic-attack fallback flag. Acquisition is
+nearest authorized living target, with deterministic kind/ID tie-break;
+a still-valid selected target is retained to avoid constant retargeting.
+Same-world/map/terrain, exact membership/lease, spawn leash and living
+generation are revalidated. No player AI or automatic global aggro.
+
+The decision takes place after the existing combat skill commit and
+before the ordinary basic-attack pass. It prefers useful self-recovery
+of health below its threshold, then useful mana recovery below its
+threshold, then a ready and affordable damage skill whose actual
+range/line of sight is legal. Skill ranking uses current typed mitigation,
+never choosing an immune or fully mitigated hit; higher useful damage,
+shorter cast, then smaller skill ID break ties. A periodic skill is
+ranked by one pulse rather than assuming future hits. Recovery must
+produce a positive net resource benefit and no duplicate recovery pulse.
+When a useful ready skill is out of reach, its reach directs the existing
+bounded navigation engine. If no ready offensive skill is usable, the
+policy may use the existing basic attack or wait. Attack blocking still
+prevents new attacks, and this policy does not freeze movement.
+Movement constraints, skill costs, cooldowns, hit checks, pulse pacing,
+cancellation and death continue to be committed by Foundation 35–38
+authoritative mechanisms. Zero-cast AI skills execute on the next
+paced tick, not in the decision itself.
+
+While AI is enabled, direct manual combat targeting/starting a cast on
+that monster is rejected; the host can still authorize skills, cancel
+and revoke targets, or disable AI. The automatic sequence uses the
+existing per-generation monotonic ledger; disable/re-enable cannot reset
+sequence, cooldown or spent resources. Disable cancels outstanding cast
+and pulses, revoke cancels actions against the revoked exact target (and
+all remaining actions if the last authorization is removed). Neither
+refunds committed costs. Removed/dead targets cannot be struck, and a
+replacement generation is never authorized by an old numeric ID.
+A new monster generation starts disabled with no prior AI policy.
+
+At most 64 AI decisions per 25ms combat tick, using the existing map
+serialization and a separate rotating cursor. No extra actor tasks,
+network handlers, SQL queries per decision or new production
+dependencies. Each decision evaluates at most 16 exact targets and 16
+authorized skills. Host-only diagnostics report last decision mode,
+selected handle, authorization count, and last tick's decision, target,
+skill and start counters; no new client encoding is introduced.
+
+Private SQL-backed regression covers default-off/host-only activation,
+64-way duplicate authorization and tick concurrency, recovery priority,
+typed immunity, navigation, cooldown and replay, revocation, nearest and
+sticky targets, fallback policy, departure/respawn and replacement.
+A 261-actor synthetic SQL fixture mixes basic and skill-enabled actors
+and checks the 64-decision cap, exact hit conservation, bounded
+evaluations and service of every actor. The test prints elapsed time
+for seven local ticks; this is a fixture observation, not a live
+250-player capacity claim. Real production AI mapping, client protocol,
+threat tables, PvP, group tactics and live server acceptance remain
+separate work.

@@ -164,6 +164,7 @@ internal static partial class TradeSqlIntegration
             await CheckFoundation36CombatAsync(scope, owner, other, petId, token);
             await CheckFoundation37CombatStatsAsync(scope, owner, other, token);
             await CheckFoundation38SkillsAsync(scope, owner, token);
+            await CheckFoundation39MonsterAiAsync(scope, owner, other, token);
             using (var db = CreateSecondaryDefinitionContext())
             {
                 Check(db.Mate.Count(m => m.NpcMonsterVNum == EntityDefinition) == 5 &&
