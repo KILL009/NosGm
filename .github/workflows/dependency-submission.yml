@@ -34,12 +34,21 @@ jobs:
           Copy-Item -LiteralPath eng/dotnet11/global.json -Destination global.json -Force
           $failed = @()
           $count = 0
+          # Fixed-framework roots require the classic references, even under SDK 11.
+          $classicRoots = @(
+            'Data/NosGm.DAL/NosGm.DAL/NosGm.DAL.csproj'
+            'Data/NosGm.GameObject/NosGm.GameObject.csproj'
+            'Data/NosGm.Program/NosTale.Module.Bazaar/NosTale.Module.Bazaar.csproj'
+            'Data/NosGm.Program/NosTale.Modules/NosTale.Modules.csproj'
+          )
           $projects = git ls-files '*.csproj'
           if ($LASTEXITCODE -ne 0) { throw "Cannot enumerate projects" }
           foreach ($project in $projects) {
             if (-not (Select-String -LiteralPath $project -Pattern '<Project\s+Sdk=' -Quiet)) { continue }
             $count++
-            dotnet restore $project -p:NosGmNet11Pilot=true -p:NosGmLegacyBuild=false
+            $pilot = $project -notin $classicRoots
+            $legacy = -not $pilot
+            dotnet restore $project "-p:NosGmNet11Pilot=$pilot" "-p:NosGmLegacyBuild=$legacy"
             if ($LASTEXITCODE -ne 0) { $failed += $project }
           }
           if (!$count) { throw "No SDK projects found" }
