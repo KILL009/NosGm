@@ -155,7 +155,7 @@ internal static class LoadRun
             Check(count is 10 or 50 or 84 or 100 && rows.Select(r => r.Character).Distinct().Count() == count &&
                 sql.ProcessName.Equals("sqlservr", StringComparison.OrdinalIgnoreCase), "fixture identity");
             for (int i = 0; i < count; i++) await Join(i);
-            // Start every channel's measured window together. Idle peers expire at 30 s.
+            phase = "channel barrier";
             var barrier = Environment.GetEnvironmentVariable("NOSGM_LAB_BARRIER");
             if (barrier != null)
             {
@@ -258,6 +258,7 @@ internal static class LoadRun
                     peakSampledWorkingSetBytes = s.Max(v => v.Ws), peakSampledPrivateBytes = s.Max(v => v.Private) };
             }
             File.WriteAllLines(Path.Combine(report, "resources.csv"), csv);
+            if (!passed) Console.Error.WriteLine($"Load failed during {phase} after {rounds} rounds");
             var summary = new { passed, phase, diagnostics = diagnostics.Summary, startUtc, clients = count, channel = 1 + int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") ?? "0"), sqlPooling, sqlWaitMs, seconds = clock.Elapsed.TotalSeconds,
                 rounds, moves, deliveries, reconnects = recovery.Count, saved, releases,
                 loginMs = Stats(login), entryMs = Stats(entry), fullRoundMs = Stats(fanout),

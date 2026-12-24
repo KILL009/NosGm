@@ -180,7 +180,7 @@ try
 }
 catch (Exception e)
 {
-    Console.Error.WriteLine($"Local probe failed near {stage} ({e.GetType().Name}).");
+    Console.Error.WriteLine($"Local probe failed near {(load ? "load (see phase in summary)" : stage)} ({e.GetType().Name}).");
     return 1;
 }
 finally

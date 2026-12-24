@@ -1002,3 +1002,9 @@ Account, character and session ranges are disjoint per channel. cluster.json
 sums channel deliveries, saved positions and releases only after checking at
 least 295 seconds of common measurement time. Channel numbers are lab indices.
 This does not exercise cross-channel transfers or shared-catalog contention.
+
+Multichannel hosts pulse every 1750 ms instead of 1000 ms. At 252 clients
+the former 1 s cadence alone would require 10080 entries per 40 s replay
+window before checkpoint confirmations and logins. The authority retains
+its 10000-entry bound and all validation. Checkpoint eligibility is still
+evaluated on pulses so save cadence can differ from a single channel.

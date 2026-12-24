@@ -106,7 +106,8 @@ try
         using var scope = new RuntimePersistenceScope(() => new NosGmContext(ReadCommittedConnection.Create(runtimeSql)));
         var id = Guid.NewGuid();
         var timing = new WorldAdmissionIngressOptions(2, TimeSpan.FromSeconds(30),
-            TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(300));
+            // Leave room for logins, confirmations and release in the shared replay window.
+            TimeSpan.FromMilliseconds(channelText == null ? 1000 : 1750), TimeSpan.FromSeconds(300));
         stage = "loopback registration";
         await using var server = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0), true,
             limit, measure && limit >= 84 ? 128 : 64, 65536, TimeSpan.FromSeconds(30), socket =>
