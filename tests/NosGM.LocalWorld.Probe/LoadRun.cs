@@ -26,7 +26,7 @@ internal static class LoadRun
         Func<TcpClient, int, int, Task> connect, Func<int, int, Task> released, CancellationToken token)
     {
         int count = rows.Length;
-        bool sqlPooling = Environment.GetEnvironmentVariable("NOSGM_LAB_SQL_POOLING") == "1";
+        bool sqlPooling = Environment.GetEnvironmentVariable("NOSGM_LAB_SQL_POOLING") != "0";
         var report = Environment.GetEnvironmentVariable("NOSGM_REPORT_DIR");
         using var auth = Process.GetProcessById(int.Parse(Environment.GetEnvironmentVariable("NOSGM_AUTH_PID")));
         using var sql = Process.GetProcessById(sqlPid);

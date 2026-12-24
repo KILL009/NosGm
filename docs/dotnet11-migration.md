@@ -936,13 +936,30 @@ pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 50 -Mode load
 pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 50 -Mode load -SqlPooling
 ```
 
-Same commit, only pooling differs; the default stays unpooled. summary.json
+In 40.2-C the default was unpooled. See 40.2-D for current commands. summary.json
 records sqlPooling, full open-and-begin and commit durations. Query and write
 time is the unreported remainder; percentiles must not be subtracted. Pooled
 SqlClient connections can keep the SERIALIZABLE isolation level of an earlier
 transaction, so pooling is a lab measurement, not a production setting yet.
 
-The probe checks the host pooling flag at the measurement handshake. Only
-load mode permits the switch. Each run uses a fresh isolated catalog. The
+The probe checks the host pooling flag at the measurement handshake. Each run uses a fresh isolated catalog. The
 open metric covers BeginTransaction including implicit connection opening.
 Compare repeated runs in alternating order with the same client count.
+
+## Foundation 40.2-D — pooled session isolation in the lab host
+
+The 50-peer A/B pair showed checkpoint p50 falling from 61.7 to 3.2 ms with
+pooling (one run each). The lab host now pools by default and restores READ
+COMMITTED on every open, covering all SERIALIZABLE readers and writers.
+Use -NoSqlPooling to compare. The previous -SqlPooling flag remains valid.
+Both runs reset runtime isolation. Fixture setup and verification stay unpooled.
+The dedicated regression reuses one private SQL session across commit,
+rollback and explicit isolation changes. The base harness remains unpooled.
+
+```powershell
+pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 50 -Mode load -NoSqlPooling
+pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 50 -Mode load
+```
+
+ CheckpointOpen includes the extra reset round
+trip. Production World configuration is unchanged.

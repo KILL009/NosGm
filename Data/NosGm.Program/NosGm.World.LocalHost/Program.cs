@@ -37,7 +37,7 @@ try
         schema.Database.Exists()) throw new InvalidOperationException();
     var model = ((IObjectContextAdapter)schema).ObjectContext;
     bool measure = Environment.GetEnvironmentVariable("NOSGM_MEASURE_WORLD") == "1";
-    bool pooling = measure && Environment.GetEnvironmentVariable("NOSGM_LAB_SQL_POOLING") == "1";
+    bool pooling = Environment.GetEnvironmentVariable("NOSGM_LAB_SQL_POOLING") != "0";
     string runtimeSql = new SqlConnectionStringBuilder(builder.ConnectionString) { Pooling = pooling }.ConnectionString;
     model.CreateDatabase();
     try
@@ -74,7 +74,7 @@ try
             foreach (var row in db.Character.ToList())
                 Console.WriteLine($"CHAR {row.AccountId} {row.CharacterId}");
         }
-        using var scope = new RuntimePersistenceScope(() => new NosGmContext(new SqlConnection(runtimeSql)));
+        using var scope = new RuntimePersistenceScope(() => new NosGmContext(ReadCommittedConnection.Create(runtimeSql)));
         var id = Guid.NewGuid();
         var timing = new WorldAdmissionIngressOptions(2, TimeSpan.FromSeconds(30),
             TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(300));

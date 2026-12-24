@@ -5,8 +5,10 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient;
 using NosGm.Core.Networking.Modern;
 using NosGm.DAL;
+using NosGm.DAL.EF;
 using NosGm.PathFinder;
 using NosGm.World.Runtime;
 using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
@@ -259,6 +261,7 @@ internal static partial class TradeSqlIntegration
         await CheckPositionCloseRaceAsync(scope, a, token);
         await CheckCheckpointOutsideGateAsync(scope, a, true, token);
         await CheckCheckpointOutsideGateAsync(scope, a, false, token);
+        await CheckPooledIsolationResetAsync(token);
         await CheckRouteCacheAsync(a.Map, token);
         CheckRouteAlgorithms();
         await RunFoundation34NavigationScenariosAsync(scope, a, token);
@@ -312,6 +315,68 @@ internal static partial class TradeSqlIntegration
             row.MapX = a.MapX;
             row.MapY = a.MapY;
             db.SaveChanges();
+        }
+    }
+
+    private static async Task CheckPooledIsolationResetAsync(CancellationToken token)
+    {
+        // One physical connection, so every open below reuses the same session.
+        string pooled = new SqlConnectionStringBuilder(connection)
+        {
+            InitialCatalog = DefinitionDatabase, Pooling = true, MaxPoolSize = 1, ApplicationName = "NosGM-402D"
+        }.ConnectionString;
+        async Task<(int Session, int Level)> State(SqlConnection open, SqlTransaction current = null)
+        {
+            using var command = open.CreateCommand();
+            command.Transaction = current;
+            command.CommandText = "SELECT session_id, transaction_isolation_level " +
+                "FROM sys.dm_exec_sessions WHERE session_id = @@SPID";
+            using var reader = await command.ExecuteReaderAsync(token);
+            Check(await reader.ReadAsync(token), "own session visible");
+            return (Convert.ToInt32(reader.GetValue(0)), Convert.ToInt32(reader.GetValue(1)));
+        }
+        try
+        {
+            foreach (bool commit in new[] { true, false })
+            {
+                int used;
+                using (var db = new NosGmContext(ReadCommittedConnection.Create(pooled)))
+                {
+                    db.Database.Connection.Open();
+                    using (var tx = db.Database.BeginTransaction(System.Data.IsolationLevel.Serializable))
+                    {
+                        var during = await State((SqlConnection)db.Database.Connection,
+                            (SqlTransaction)tx.UnderlyingTransaction);
+                        Equal(4, during.Level, "transaction really was serializable");
+                        used = during.Session;
+                        if (commit) tx.Commit();
+                        else tx.Rollback();
+                    }
+                    db.Database.Connection.Close();
+                }
+                using var next = ReadCommittedConnection.Create(pooled);
+                await next.OpenAsync(token);
+                var after = await State(next);
+                Equal(used, after.Session, "same physical session reused");
+                Equal(2, after.Level, commit ? "reset after commit" : "reset after rollback");
+                using (var change = next.CreateCommand())
+                {
+                    change.CommandText = "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE";
+                    await change.ExecuteNonQueryAsync(token);
+                }
+                Equal(4, (await State(next)).Level, "explicit isolation change");
+                next.Close();
+                next.Open();
+                var reopened = await State(next);
+                Equal(used, reopened.Session, "same physical session on synchronous reopen");
+                Equal(2, reopened.Level, "reset on synchronous reopen");
+            }
+            Pass("Foundation 40.2-D pooled session returns to READ COMMITTED");
+        }
+        finally
+        {
+            using var key = new SqlConnection(pooled);
+            SqlConnection.ClearPool(key);
         }
     }
 
