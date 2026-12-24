@@ -869,3 +869,37 @@ run write passed=false. Startup failures or forced exits may leave no report.
 The outer script must also exit successfully for cleanup to be confirmed.
 These are single-map loopback regression observations without combat, not
 production capacity evidence. 50, 100 and 250 clients are separate future runs.
+
+## Foundation 40.2-A.1 — latency attribution for the ten-client run
+
+Use the same load command and collect rounds.csv alongside summary.json
+and resources.csv. The probe retains its existing delivery, SQL, release
+and pacing assertions. It requires a complete trace, including exactly ten
+accepted movement targets and broadcasts per round and sufficient TCP sends.
+The host records only numeric timings and process counters in a bounded
+262144-slot buffer enabled at the load handshake. No packet contents,
+identities or credentials are recorded. A temporary binary trace is written
+only after drain under the disposable executable directory. Overflow fails
+the run. The extra buffer and timing work affect memory and CPU comparisons.
+
+The probe joins the two Windows processes using Stopwatch timestamps.
+Offsets are milliseconds from the start of a round except start_s (seconds
+since the first round). write_ms includes packet preparation. first_read_ms
+and last_read_ms mark probe observations after writes. world_first_rx_ms
+and world_last_rx_ms are socket receive completions. world_last_send_ms is
+the last observed socket send completion inside the window, possibly blank.
+These are process observations, not isolated network propagation times.
+reset_before_ms describes the preceding reconnection outside the round.
+
+Stage columns are maximum event overlaps with the round in ms and must
+not be summed. InputQueue includes pacing. RouteGate and StepGate measure
+session semaphore waits. Route includes planning, MapLock the step lock,
+Fanout projection publication, FeedQueue the map channel, Encode formatting,
+OutputQueue the TCP queue, Send the socket write. Checkpoint includes EF,
+SQL and authority confirmation. Heartbeat covers the lease RPC. Overlap
+does not prove that a specific session waited on that particular save.
+World GC pauses are observed between in-window samples at receive, send
+and checkpoint completion. Worker availability and pending work are sampled,
+not continuous. Probe GC is measured separately. The 100 ms slow flag is
+diagnostic, not a new pass threshold. Compare slow windows with and without
+checkpoints before changing scheduling, locking or durability.

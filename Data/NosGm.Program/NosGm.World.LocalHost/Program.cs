@@ -89,6 +89,7 @@ try
             var command = await Console.In.ReadLineAsync();
             if (measure && command == "begin")
             {
+                WorldTiming.Begin();
                 var before = Enumerable.Range(0, 3).Select(GC.CollectionCount).ToArray();
                 long bytes = GC.GetTotalAllocatedBytes(true);
                 Console.WriteLine("MEASURING");
@@ -107,6 +108,11 @@ try
                 await server.StopAsync().WaitAsync(TimeSpan.FromSeconds(40));
                 if (server.ActiveConnections != 0 || WorldMapPresence.For(scope).Read(id, 20001).Occupants.Count != 0)
                     throw new InvalidOperationException();
+                if (measure)
+                {
+                    using var trace = File.Open(Path.Combine(AppContext.BaseDirectory, "timings.bin"), FileMode.CreateNew, FileAccess.Write);
+                    WorldTiming.Export(trace);
+                }
                 using var db = Open();
                 foreach (var row in db.Character.ToList())
                     Console.WriteLine($"SAVED {row.AccountId} {row.MapX} {row.MapY}");

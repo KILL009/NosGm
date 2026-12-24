@@ -47,8 +47,8 @@ namespace NosGm.Core.Networking.Modern
         private readonly int _maxQueuedPackets;
         private readonly int _maxQueuedBytes;
         private readonly object _queueLock = new();
-        private readonly Queue<byte[]> _high = new();
-        private readonly Queue<byte[]> _low = new();
+        private readonly Queue<(byte[] Data, long Queued)> _high = new();
+        private readonly Queue<(byte[] Data, long Queued)> _low = new();
         // A coalescing wakeup, not an unbounded second queue of packet notifications.
         private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(1);
         private int _queuedPackets;
@@ -117,7 +117,7 @@ namespace NosGm.Core.Networking.Modern
                     ClearLowLocked();
                 if (HasCapacity(bytes.Length))
                 {
-                    (critical ? _high : _low).Enqueue(bytes.ToArray());
+                    (critical ? _high : _low).Enqueue((bytes.ToArray(), WorldTiming.Now()));
                     _queuedPackets++;
                     _queuedBytes += bytes.Length;
                     _wake.Writer.TryWrite(true);
@@ -153,9 +153,9 @@ namespace NosGm.Core.Networking.Modern
 
         private void ClearLowLocked()
         {
-            while (_low.TryDequeue(out byte[] data))
+            while (_low.TryDequeue(out var pending))
             {
-                ReleaseLocked(data);
+                ReleaseLocked(pending.Data);
                 Interlocked.Increment(ref _droppedLowPriority);
             }
         }
@@ -230,6 +230,7 @@ namespace NosGm.Core.Networking.Modern
                     Close(TcpCloseReason.HandshakeTimeout);
                     return;
                 }
+                WorldTiming.End(WorldTiming.Stage.Receive, WorldTiming.Now());
                 if (count == 0)
                 {
                     Close(TcpCloseReason.PeerClosed);
@@ -280,11 +281,14 @@ namespace NosGm.Core.Networking.Modern
                     _wake.Reader.TryRead(out _);
                     while (IsConnected && !token.IsCancellationRequested)
                     {
-                        byte[] data;
+                        (byte[] Data, long Queued) item;
                         lock (_queueLock)
                         {
-                            if (!_high.TryDequeue(out data) && !_low.TryDequeue(out data)) break;
+                            if (!_high.TryDequeue(out item) && !_low.TryDequeue(out item)) break;
                         }
+                        byte[] data = item.Data;
+                        WorldTiming.End(WorldTiming.Stage.OutputQueue, item.Queued);
+                        long sendStarted = WorldTiming.Now();
                         try
                         {
                             int offset = 0;
@@ -298,6 +302,7 @@ namespace NosGm.Core.Networking.Modern
                         }
                         finally
                         {
+                            WorldTiming.End(WorldTiming.Stage.Send, sendStarted);
                             lock (_queueLock) ReleaseLocked(data);
                         }
                     }
@@ -319,7 +324,7 @@ namespace NosGm.Core.Networking.Modern
                 catch (SocketException) { }
                 lock (_queueLock)
                 {
-                    while (_high.TryDequeue(out byte[] data)) ReleaseLocked(data);
+                    while (_high.TryDequeue(out var pending)) ReleaseLocked(pending.Data);
                     ClearLowLocked();
                     _wake.Writer.TryComplete();
                 }

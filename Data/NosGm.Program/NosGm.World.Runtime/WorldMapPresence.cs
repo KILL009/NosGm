@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using NosGm.DAL;
+using NosGm.Core.Networking.Modern;
 using NosGm.PathFinder;
 using System.Threading;
 using System.Threading.Tasks;
@@ -23,6 +24,7 @@ public sealed record WorldEntityBatch(WorldEntityChange Change, IReadOnlyList<Wo
 internal readonly record struct WorldTrackedEntity(WorldEntityView View, Guid OwnerLease);
 public sealed record WorldMapUpdate(WorldMapChange Change, WorldMapSnapshot Map)
 {
+    internal long Queued { get; init; }
     public WorldEntityBatch Entities { get; init; }
     public WorldCombatBatch Combat { get; init; }
 }
@@ -443,7 +445,7 @@ public sealed partial class WorldMapPresence
         Guid world, short map, long revision, WorldMapOccupant occupant)
     {
         if (peers.Count == 0) return;
-        var update = new WorldMapUpdate(change, new(world, map, revision, Array.AsReadOnly(new[] { occupant })));
+        var update = new WorldMapUpdate(change, new(world, map, revision, Array.AsReadOnly(new[] { occupant }))) { Queued = WorldTiming.Now() };
         foreach (var peer in peers.Values)
         {
             // A missed delta invalidates this view. Terminate only that feed.
@@ -479,8 +481,10 @@ public sealed partial class WorldMapPresence
     // from the live lease, never from client input or the login snapshot.
     internal bool Step(Guid world, long id, Guid lease, WorldMapDefinition map, short x, short y, bool canMove)
     {
+        long waiting = WorldTiming.Now();
         lock (_gate)
         {
+            WorldTiming.End(WorldTiming.Stage.MapLock, waiting);
             if (!_owners.TryGetValue((world, id), out var owner) || owner.Lease != lease ||
                 owner.Map != map.MapId || owner.Terrain != map.TerrainVersion) return false;
             var key = (world, owner.Map);
@@ -502,7 +506,9 @@ public sealed partial class WorldMapPresence
             }
             var next = new WorldMapOccupant(id, nx, ny);
             members[id] = next;
+            long fanout = WorldTiming.Now();
             Notify(peers, WorldMapChange.Move, world, owner.Map, ++_revision, next);
+            WorldTiming.End(WorldTiming.Stage.Fanout, fanout);
             return true;
         }
     }

@@ -96,10 +96,14 @@ internal static class LoadRun
             await Join(i);
             recovery.Add(timer.Elapsed.TotalMilliseconds);
         }
+        var diagnostics = new RoundDiagnostics();
+        double previousReset = 0;
         async Task Round()
         {
             phase = "movement";
             var timer = Stopwatch.StartNew();
+            long started = Stopwatch.GetTimestamp();
+            long pause = GC.GetTotalPauseDuration().Ticks;
             var writes = new Task[count];
             for (int i = 0; i < count; i++)
             {
@@ -109,16 +113,28 @@ internal static class LoadRun
                 writes[i] = p.Socket.GetStream().WriteAsync(packet.AsMemory(), token).AsTask();
             }
             await Task.WhenAll(writes);
+            long written = Stopwatch.GetTimestamp();
+            long first = long.MaxValue, last = 0;
+            var arrivals = new long[count];
             var expected = Enumerable.Range(0, count).Select(i => "Move|" + Position(i)).ToHashSet();
             async Task<string[]> Receive(int i)
             {
                 var frames = new string[count];
-                for (int k = 0; k < count; k++) frames[k] = await Read(i);
+                for (int k = 0; k < count; k++)
+                {
+                    frames[k] = await Read(i);
+                    if (k == 0) arrivals[i] = Stopwatch.GetTimestamp();
+                }
                 return frames;
             }
             var batches = await Task.WhenAll(Enumerable.Range(0, count).Select(Receive));
+            last = Stopwatch.GetTimestamp();
+            first = arrivals.Min();
             Check(expected.SetEquals(batches[0]) && batches.All(b => b.SequenceEqual(batches[0])), "fanout mismatch");
             fanout.Add(timer.Elapsed.TotalMilliseconds);
+            diagnostics.Add(started, written, first, last, Stopwatch.GetTimestamp(), previousReset,
+                GC.GetTotalPauseDuration().Ticks - pause, fanout[^1]);
+            previousReset = 0;
             moves += count;
             deliveries += count * count;
             rounds++;
@@ -154,6 +170,7 @@ internal static class LoadRun
                         await Task.Delay(200, token);
                     }
                     await Reset(nextReset / 60 - 1);
+                    previousReset = recovery[^1];
                     nextReset += 60;
                 }
                 await Round();
@@ -193,6 +210,8 @@ internal static class LoadRun
                 releases++;
             }
             Check(recovery.Count == 4 && rounds >= 270 && releases == 14, "load completion");
+            phase = "diagnostics";
+            diagnostics.Export(report, rounds);
             passed = true;
             phase = "complete";
         }
@@ -213,7 +232,7 @@ internal static class LoadRun
                     peakSampledWorkingSetBytes = s.Max(v => v.Ws), peakSampledPrivateBytes = s.Max(v => v.Private) };
             }
             File.WriteAllLines(Path.Combine(report, "resources.csv"), csv);
-            var summary = new { passed, phase, startUtc, clients = count, seconds = clock.Elapsed.TotalSeconds,
+            var summary = new { passed, phase, diagnostics = diagnostics.Summary, startUtc, clients = count, seconds = clock.Elapsed.TotalSeconds,
                 rounds, moves, deliveries, reconnects = recovery.Count, saved, releases,
                 loginMs = Stats(login), entryMs = Stats(entry), fullRoundMs = Stats(fanout),
                 reconnectMs = Stats(recovery), worldAllocatedBytes = allocated, worldGcCollections = collections, resources };

@@ -32,7 +32,7 @@
     <Compile Include="Cryptography\CryptographyBase.cs;Cryptography\LoginCryptography.cs;Cryptography\WorldCryptography.cs" />
     <Compile Include="Security\PasswordHashService.cs" />
     <Compile Include="Networking\InitialWorldFrameBuffer.cs;Networking\WorldPacketSequence.cs;Diagnostics\PacketSecurityMonitor.cs" />
-    <Compile Include="Networking\Modern\ModernTcpConnection.cs;Networking\Modern\ModernTcpServer.cs;Networking\Modern\ModernWorldIngressSession.cs" />
+    <Compile Include="Networking\Modern\WorldTiming.cs;Networking\Modern\ModernTcpConnection.cs;Networking\Modern\ModernTcpServer.cs;Networking\Modern\ModernWorldIngressSession.cs" />
     <Compile Include="Logger.cs;Language.cs;Singleton.cs;SessionFactory.cs;DelegateBuilder.cs" />
     <Compile Include="Extensions\AssemblyExtension.cs;Extensions\StringExtension.cs" />
   </ItemGroup>

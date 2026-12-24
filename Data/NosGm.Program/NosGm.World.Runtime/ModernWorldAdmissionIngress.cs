@@ -39,6 +39,7 @@ namespace NosGm.World.Runtime
 
     internal readonly record struct WorldWalkTarget(short X, short Y)
     {
+        internal long Queued { get; init; }
         internal static bool TryParse(string frame, out WorldWalkTarget target)
         {
             target = default;
@@ -252,7 +253,7 @@ namespace NosGm.World.Runtime
             }
 
             if (Live(Reserved, token) && _targets != null &&
-                WorldWalkTarget.TryParse(packet, out var target) && _targets.Writer.TryWrite(target)) return;
+                WorldWalkTarget.TryParse(packet, out var target) && _targets.Writer.TryWrite(target with { Queued = WorldTiming.Now() })) return;
 
             // Reservation is not gameplay readiness. No packet can fall through
             // to an unported handler or implicitly change a selected character.
@@ -269,6 +270,7 @@ namespace NosGm.World.Runtime
                     if (!reader.TryRead(out var target)) continue;
                     while (Live(Reserved, token))
                     {
+                        WorldTiming.End(WorldTiming.Stage.InputQueue, target.Queued);
                         byte speed = policy.MovementSpeed;
                         bool more = false;
                         var route = speed == 0 ? null :
@@ -323,7 +325,10 @@ namespace NosGm.World.Runtime
                 await foreach (var update in reader.ReadAllAsync(token).ConfigureAwait(false))
                 {
                     if (!Live(Reserved, token)) return;
+                    WorldTiming.End(WorldTiming.Stage.FeedQueue, update.Queued);
+                    long encodeStart = WorldTiming.Now();
                     var bytes = encoder.EncodeMapUpdate(update);
+                    WorldTiming.End(WorldTiming.Stage.Encode, encodeStart);
                     if (!Live(Reserved, token)) return;
                     if (bytes.IsEmpty || _connection.TryQueue(bytes) != TcpQueueResult.Queued) break;
                 }

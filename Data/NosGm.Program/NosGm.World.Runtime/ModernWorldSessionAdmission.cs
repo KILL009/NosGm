@@ -97,22 +97,29 @@ namespace NosGm.World.Runtime
         internal async Task<NosGm.PathFinder.RouteResult?> PlanRouteAsync(WorldMapDefinition map,
             short x, short y, CancellationToken token)
         {
+            long waiting = WorldTiming.Now();
             await _gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                return Alive && _characterId != 0 && !token.IsCancellationRequested
+                WorldTiming.End(WorldTiming.Stage.RouteGate, waiting);
+                long route = WorldTiming.Now();
+                NosGm.PathFinder.RouteResult? result = Alive && _characterId != 0 && !token.IsCancellationRequested
                     ? await _presence.PlanAsync(_worldId, _characterId, _lease, map, new(x, y), token)
                         .ConfigureAwait(false)
                     : null;
+                WorldTiming.End(WorldTiming.Stage.Route, route);
+                return result;
             }
             finally { _gate.Release(); }
         }
 
         internal async Task<bool> StepAsync(WorldMapDefinition map, short x, short y, bool canMove, CancellationToken token)
         {
+            long waiting = WorldTiming.Now();
             await _gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
+                WorldTiming.End(WorldTiming.Stage.StepGate, waiting);
                 if (!Alive || token.IsCancellationRequested || _characterId == 0 ||
                     !_presence.Step(_worldId, _characterId, _lease, map, x, y, canMove)) return false;
                 _liveX = x;
@@ -252,7 +259,9 @@ namespace NosGm.World.Runtime
                 if (!Alive || token.IsCancellationRequested)
                     return (await FailAsync(Result.Unavailable, skipFinalCheckpoint: Alive && !token.IsCancellationRequested).ConfigureAwait(false)).Status;
                 if (!_admitted) return Result.Conflict;
+                long heartbeat = WorldTiming.Now();
                 var result = await _port.PulseAsync(_accountId, _lease, token).ConfigureAwait(false);
+                WorldTiming.End(WorldTiming.Stage.Heartbeat, heartbeat);
                 if (result != Result.Success)
                     return (await FailAsync(result,
                         skipFinalCheckpoint: result == Result.Conflict || Alive && !token.IsCancellationRequested)
@@ -301,10 +310,12 @@ namespace NosGm.World.Runtime
         {
             if (_positionFailure) return false;
             if (!PositionDirty) return true;
+            long save = WorldTiming.Now();
             bool committed = await _checkpoint.SaveAsync(_accountId, _characterId, _mapId,
                 _savedX, _savedY, _liveX, _liveY, async ct =>
                     await _port.ConfirmCheckpointAsync(_accountId, _lease, ct).ConfigureAwait(false) == Result.Success,
                 token).ConfigureAwait(false);
+            WorldTiming.End(WorldTiming.Stage.Checkpoint, save);
             if (!committed)
             {
                 _positionFailure = true;
