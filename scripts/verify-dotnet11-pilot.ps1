@@ -197,6 +197,8 @@ try {
         & ./scripts/start-local-world.ps1 -Connections 6 -Mode check
         & ./scripts/start-local-world.ps1 -Connections 10 -Mode load
         & ./scripts/start-local-world.ps1 -Connections 100 -Mode load
+        & ./scripts/start-local-world.ps1 -Connections 10 -Mode load -Channels 3
+        & ./scripts/start-local-world.ps1 -Connections 84 -Mode load -Channels 3
         Write-Host "[PASS] Foundation 4.0 real modern persistence graph and SQL integration."
         Write-Host "[PASS] Foundation 15 service assembly, isolated SQL composition and recovery."
     }

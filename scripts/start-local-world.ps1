@@ -5,13 +5,15 @@ param(
     [Parameter(Mandatory)][ValidateSet("check","hold","load")][string]$Mode,
     [ValidateSet("GRPCWEB","HTTP2")][string]$Wire = "GRPCWEB",
     [switch]$SqlPooling,
-    [switch]$NoSqlPooling
+    [switch]$NoSqlPooling,
+    [ValidateRange(1,3)][int]$Channels = 1
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 if ($SqlPooling -and $NoSqlPooling) { throw "Choose only one SQL pooling option." }
 if (-not $IsWindows) { throw "Windows and SQL Server LocalDB are required." }
-if ($Mode -eq 'load' -and $Connections -notin 10,50,100) { throw "Load mode supports -Connections 10, 50 or 100" }
+if ($Mode -eq 'load' -and $Connections -notin 10,50,84,100) { throw "Load mode supports -Connections 10, 50, 84 or 100" }
+if ($Channels -gt 1 -and ($Mode -ne 'load' -or $Connections -notin 10,84)) { throw "Channels require load mode with -Connections 10 or 84" }
 $root = Split-Path $PSScriptRoot -Parent
 $run = [guid]::NewGuid().ToString("N")
 $instance = "NosGM401_$run"
@@ -19,6 +21,7 @@ $work = Join-Path ([IO.Path]::GetTempPath()) $instance
 $created = $false
 $auth = $null
 $probe = $null
+$probes = @()
 $local = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
 if ($local) { $localdb = $local.Source }
 else {
@@ -125,17 +128,69 @@ try {
         finally { $socket.Dispose() }
     }
     foreach ($arg in @($run,[string]$Connections,$Mode.ToLowerInvariant(),"--private")) { $client.ArgumentList.Add($arg) }
-    $probe = [Diagnostics.Process]::Start($client)
+    if ($Channels -gt 1) {
+        # One SQL instance and authority; each channel has its own host files and database.
+        $barrier = Join-Path $work "barrier"
+        New-Item -ItemType Directory -Path $barrier | Out-Null
+        foreach ($i in 1..($Channels - 1)) {
+            Copy-Item -LiteralPath (Join-Path $work "Probe") -Destination (Join-Path $work "Probe$i") -Recurse
+        }
+        foreach ($i in 0..($Channels - 1)) {
+            $folder = Join-Path $work $(if ($i) { "Probe$i" } else { "Probe" })
+            $client.FileName = Join-Path $folder "NosGM.LocalWorld.Probe.exe"
+            $client.WorkingDirectory = $folder
+            $channelReport = Join-Path $report "channel-$($i + 1)"
+            New-Item -ItemType Directory -Path $channelReport | Out-Null
+            $client.Environment["NOSGM_REPORT_DIR"] = $channelReport
+            $client.Environment["NOSGM_LAB_CHANNEL"] = [string]$i
+            $client.Environment["NOSGM_LAB_CHANNELS"] = [string]$Channels
+            $client.Environment["NOSGM_LAB_BARRIER"] = $barrier
+            $probes += [Diagnostics.Process]::Start($client)
+        }
+    } else { $probes += [Diagnostics.Process]::Start($client) }
+    $probe = $probes[0]
     if ($Mode -eq 'load') {
-        if (-not $probe.WaitForExit(660000)) { throw "Load timeout" }
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $running = $false
+            foreach ($p in $probes) {
+                if (-not $p.HasExited) { $running = $true }
+                elseif ($p.ExitCode -ne 0) { throw "Local World probe failed (PID $($p.Id))" }
+            }
+            if ($timer.Elapsed.TotalSeconds -gt 660) { throw "Load timeout" }
+            if ($running) { Start-Sleep -Milliseconds 250 }
+        } while ($running)
     } elseif ($Mode -eq 'check') {
         if (-not $probe.WaitForExit(330000)) { throw "Probe timeout" }
     } else { $probe.WaitForExit() }
-    if ($probe.ExitCode -ne 0) { throw "Local World probe failed" }
+    foreach ($p in $probes) { if ($p.ExitCode -ne 0) { throw "Local World probe failed" } }
+    if ($Channels -gt 1) {
+        $runs = foreach ($n in 1..$Channels) {
+            $r = Get-Content -Raw -LiteralPath (Join-Path $report "channel-$n/summary.json") | ConvertFrom-Json
+            if (-not $r.passed -or $r.channel -ne $n -or $r.clients -ne $Connections -or
+                $r.saved -ne $Connections -or $r.releases -ne ($Connections + 4) -or
+                $r.deliveries -ne ($r.rounds * $Connections * $Connections)) { throw "Invalid channel $n result" }
+            $r
+        }
+        $starts = @($runs | ForEach-Object { ([datetimeoffset]$_.startUtc).ToUnixTimeMilliseconds() })
+        $ends = @($runs | ForEach-Object { ([datetimeoffset]$_.startUtc).ToUnixTimeMilliseconds() + 1000 * $_.seconds })
+        $overlap = (($ends | Measure-Object -Minimum).Minimum - ($starts | Measure-Object -Maximum).Maximum) / 1000
+        if ($overlap -lt 295) { throw "Insufficient simultaneous load" }
+        $total = [ordered]@{
+            channels = $Channels
+            clients = $Channels * $Connections
+            overlapSeconds = [math]::Round($overlap,3)
+            deliveries = ($runs | Measure-Object -Property deliveries -Sum).Sum
+            saved = ($runs | Measure-Object -Property saved -Sum).Sum
+            releases = ($runs | Measure-Object -Property releases -Sum).Sum
+        }
+        $total | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $report "cluster.json")
+        Write-Host "[PASS] Foundation 40.2-F $Channels channels, $($total.clients) clients, $($total.deliveries) deliveries, $($total.overlapSeconds)s overlap"
+    }
 } finally {
     Pop-Location
     try {
-        try { Stop-PrivateProcess $probe } finally { Stop-PrivateProcess $auth }
+        try { foreach ($p in $probes) { Stop-PrivateProcess $p } } finally { Stop-PrivateProcess $auth }
     } finally {
         try {
             if ($created) {

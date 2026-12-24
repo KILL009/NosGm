@@ -15,7 +15,7 @@ if (args.Length != 4 || !Guid.TryParseExact(args[0], "N", out Guid run) || run =
     args[2] is not ("check" or "hold" or "load") || args[3] != "--private") return 2;
 
 bool load = args[2] == "load";
-if (load && limit is not (10 or 50 or 100)) return 2;
+if (load && limit is not (10 or 50 or 84 or 100)) return 2;
 string stage = "start";
 void Require(bool ok, string label)
 {
@@ -56,11 +56,13 @@ try
     var options = LocalIdentity.For(ClusterNodeRole.Login);
     using var login = new GrpcGameforgeAuthenticationTransport(options);
     using var registry = new GrpcClusterCommunicationTransport(options);
+    int channelIndex = int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") ?? "0");
+    Require(channelIndex is >= 0 and <= 2, "channel range");
     var used = new HashSet<int>();
     int NextSession()
     {
         int id;
-        do { id = RandomNumberGenerator.GetInt32(1000000, 99999999); } while (!used.Add(id));
+        do { id = RandomNumberGenerator.GetInt32(1000000, 34000000) + channelIndex * 33000000; } while (!used.Add(id));
         return id;
     }
     async Task Register(int index, int session)

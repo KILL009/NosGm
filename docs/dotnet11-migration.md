@@ -983,3 +983,22 @@ sqlWaitMs is the private instance delta for WRITELOG, LCK_M_* and PAGEIOLATCH_*
 across measurement, excluding drain. Waits can overlap and include background
 work. Counters are never cleared. This synthetic test does not establish
 production capacity.
+
+## Foundation 40.2-F — three channels on one SQL instance
+
+```powershell
+pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 10 -Mode load -Channels 3
+pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 84 -Mode load -Channels 3
+```
+
+Run the 10-peer smoke first. Each channel is its own host process, database and
+report folder (channel-1..3); LocalDB and the authority are shared. Separate
+databases mean separate transaction logs, unlike one shared game database.
+LocalDB has Express limits. sqlWaitMs, LocalDB and Authority figures are
+instance- or process-wide and repeat in every report: do not add them up.
+Persistence runs both three-channel cases after the single-channel checks.
+Connections is per channel. The larger case exercises 252 synthetic clients.
+Account, character and session ranges are disjoint per channel. cluster.json
+sums channel deliveries, saved positions and releases only after checking at
+least 295 seconds of common measurement time. Channel numbers are lab indices.
+This does not exercise cross-channel transfers or shared-catalog contention.

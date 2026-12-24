@@ -26,7 +26,7 @@ public static class WorldTiming
     public static long Now() => Volatile.Read(ref samples) == null ? 0 : Stopwatch.GetTimestamp();
 
     // About 320 rounds: four events per delivery plus about ten per peer.
-    public static int CapacityFor(int peers) => peers is 10 or 50 or 100
+    public static int CapacityFor(int peers) => peers is 10 or 50 or 84 or 100
         ? 320 * (4 * peers * peers + 10 * peers) + 65536
         : throw new ArgumentOutOfRangeException(nameof(peers));
 

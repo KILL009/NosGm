@@ -67,16 +67,29 @@ try
         if (fixtures.Definitions.Maps.Insert(new MapDTO { MapId = 20001, GridMapId = 20001,
             Name = "Private401", Data = grid }) == null) throw new InvalidOperationException();
         var accounts = new Dictionary<string, long>(StringComparer.Ordinal);
+        // Channels share one authority, so account names and ids must not collide.
+        string channelText = Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL");
+        int channel = channelText == null ? 0 : int.Parse(channelText);
+        if (channel is < 0 or > 2) throw new InvalidOperationException();
         using (var db = Open())
         {
+            // Never-used identity on a fresh table: the first row takes this value.
+            if (channel > 0)
+            {
+                // Fixed statements only, on the new private catalog. The shared
+                // authority checks character uniqueness across all worlds too.
+                db.Database.ExecuteSqlCommand(channel == 1
+                    ? "DBCC CHECKIDENT ('dbo.Account', RESEED, 1001); DBCC CHECKIDENT ('dbo.Character', RESEED, 1001);"
+                    : "DBCC CHECKIDENT ('dbo.Account', RESEED, 2001); DBCC CHECKIDENT ('dbo.Character', RESEED, 2001);");
+            }
             var rows = new List<Account>();
             for (int i = 0; i < limit; i++)
             {
-                var account = new Account { Name = $"Lab{run.ToString("N")[..8]}{i:D3}",
+                var account = new Account { Name = $"Lab{run.ToString("N")[..8]}{(channelText == null ? "" : channel.ToString())}{i:D3}",
                     Authority = AuthorityType.User, Language = "en" };
                 rows.Add(account);
                 db.Account.Add(account);
-                db.Character.Add(new Character { Account = account, Name = $"LabHero{i:D3}",
+                db.Character.Add(new Character { Account = account, Name = $"LabHero{channelText}{i:D3}",
                     Slot = 0, State = (byte)CharacterState.Active, MapId = 20001, Level = 1, Hp = 100, Mp = 100 });
             }
             db.SaveChanges();
@@ -96,7 +109,7 @@ try
             TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(300));
         stage = "loopback registration";
         await using var server = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0), true,
-            limit, measure && limit == 100 ? 128 : 64, 65536, TimeSpan.FromSeconds(30), socket =>
+            limit, measure && limit >= 84 ? 128 : 64, 65536, TimeSpan.FromSeconds(30), socket =>
                 ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts), timing));
         if ((await world.RegisterWorldServerAsync(id, "127.0.0.1", server.LocalEndPoint.Port,
             limit, "local401", CancellationToken.None)).Result != Result.Success) throw new InvalidOperationException();

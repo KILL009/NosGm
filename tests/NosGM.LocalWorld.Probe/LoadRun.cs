@@ -152,12 +152,31 @@ internal static class LoadRun
         }
         try
         {
-            Check(count is 10 or 50 or 100 && rows.Select(r => r.Character).Distinct().Count() == count &&
+            Check(count is 10 or 50 or 84 or 100 && rows.Select(r => r.Character).Distinct().Count() == count &&
                 sql.ProcessName.Equals("sqlservr", StringComparison.OrdinalIgnoreCase), "fixture identity");
             for (int i = 0; i < count; i++) await Join(i);
+            // Start every channel's measured window together. Idle peers expire at 30 s.
+            var barrier = Environment.GetEnvironmentVariable("NOSGM_LAB_BARRIER");
+            if (barrier != null)
+            {
+                int channels = int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNELS"));
+                int index = int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL"));
+                Check(channels is 2 or 3 && index >= 0 && index < channels, "channel configuration");
+                Check(rows.All(row => row.Account > index * 1000 && row.Account < (index + 1) * 1000 &&
+                    row.Character > index * 1000 && row.Character < (index + 1) * 1000), "distinct channel identities");
+                File.WriteAllText(Path.Combine(barrier, "ready-" + index), "");
+                var waiting = Stopwatch.StartNew();
+                while (Directory.GetFiles(barrier, "ready-*").Length < channels)
+                {
+                    Check(waiting.Elapsed < TimeSpan.FromSeconds(20), "channel barrier");
+                    await Task.Delay(100, token);
+                }
+
+            }
             await host.StandardInput.WriteLineAsync("begin");
             await host.StandardInput.FlushAsync(token);
             Check(await host.StandardOutput.ReadLineAsync(token) == (sqlPooling ? "MEASURING POOLED" : "MEASURING"), "metrics handshake");
+            startUtc = DateTime.UtcNow;
             clock.Start();
             Sample();
             int nextReset = 60, nextProgress = 30;
@@ -239,7 +258,7 @@ internal static class LoadRun
                     peakSampledWorkingSetBytes = s.Max(v => v.Ws), peakSampledPrivateBytes = s.Max(v => v.Private) };
             }
             File.WriteAllLines(Path.Combine(report, "resources.csv"), csv);
-            var summary = new { passed, phase, diagnostics = diagnostics.Summary, startUtc, clients = count, sqlPooling, sqlWaitMs, seconds = clock.Elapsed.TotalSeconds,
+            var summary = new { passed, phase, diagnostics = diagnostics.Summary, startUtc, clients = count, channel = 1 + int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") ?? "0"), sqlPooling, sqlWaitMs, seconds = clock.Elapsed.TotalSeconds,
                 rounds, moves, deliveries, reconnects = recovery.Count, saved, releases,
                 loginMs = Stats(login), entryMs = Stats(entry), fullRoundMs = Stats(fanout),
                 reconnectMs = Stats(recovery), worldAllocatedBytes = allocated, worldGcCollections = collections, resources };
