@@ -15,7 +15,7 @@ if (args.Length != 4 || !Guid.TryParseExact(args[0], "N", out Guid run) || run =
     args[2] is not ("check" or "hold" or "load") || args[3] != "--private") return 2;
 
 bool load = args[2] == "load";
-if (load && limit is not (10 or 50)) return 2;
+if (load && limit is not (10 or 50 or 100)) return 2;
 string stage = "start";
 void Require(bool ok, string label)
 {

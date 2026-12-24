@@ -44,9 +44,11 @@ internal sealed class RoundDiagnostics
         for (int n = 0; n < samples; n++)
         {
             int kind = input.ReadByte();
-            long start = input.ReadInt64(), end = input.ReadInt64(), pause = input.ReadInt64();
-            long backlog = input.ReadInt64();
-            int workers = input.ReadInt32();
+            long start = input.ReadInt64(), end = input.ReadInt64();
+            bool detailed = NosGm.Core.Networking.Modern.WorldTiming.Detailed((Stage)kind);
+            long pause = detailed ? input.ReadInt64() : -1;
+            long backlog = detailed ? input.ReadInt64() : 0;
+            int workers = detailed ? input.ReadInt32() : int.MaxValue;
             if (kind >= stages.Length || start > end) throw new InvalidDataException();
             totals[kind]++;
             if (durations.TryGetValue((Stage)kind, out var measured) &&
@@ -121,6 +123,8 @@ internal sealed class RoundDiagnostics
         int[] slow = slowest.Where(i => windows[i].Total >= 100).ToArray();
         int[] withSave = slowest.Where(i => checkpoints[i] > 0).ToArray();
         Summary = new {
+            traceBytes = input.BaseStream.Length,
+            traceCounts = stages.ToDictionary(s => s.ToString(), s => totals[(int)s]),
             samples, traceCapacity = NosGm.Core.Networking.Modern.WorldTiming.CapacityFor(peers),
             checkpointMs = LoadRun.Stats(durations[Stage.Checkpoint]),
             checkpointConfirmMs = LoadRun.Stats(durations[Stage.CheckpointConfirm]),

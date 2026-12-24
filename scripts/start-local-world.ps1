@@ -11,7 +11,7 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 if ($SqlPooling -and $NoSqlPooling) { throw "Choose only one SQL pooling option." }
 if (-not $IsWindows) { throw "Windows and SQL Server LocalDB are required." }
-if ($Mode -eq 'load' -and $Connections -notin 10,50) { throw "Load mode supports -Connections 10 or 50" }
+if ($Mode -eq 'load' -and $Connections -notin 10,50,100) { throw "Load mode supports -Connections 10, 50 or 100" }
 $root = Split-Path $PSScriptRoot -Parent
 $run = [guid]::NewGuid().ToString("N")
 $instance = "NosGM401_$run"

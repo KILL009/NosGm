@@ -31,6 +31,22 @@ try
         $@"Data Source=(localdb)\NosGM401_{run:N};Initial Catalog=NosGM401_{Guid.NewGuid():N};" +
         "Integrated Security=True;Pooling=False;Connect Timeout=20;Encrypt=True;TrustServerCertificate=True");
     NosGmContext Open() => new(new SqlConnection(builder.ConnectionString));
+    // This private instance belongs exclusively to this run. Never reset its counters.
+    (long Log, long Locks, long Io) Waits()
+    {
+        using var monitor = new SqlConnection(builder.ConnectionString);
+        monitor.Open();
+        using var cmd = monitor.CreateCommand();
+        cmd.CommandTimeout = 5;
+        cmd.CommandText = @"SELECT
+            SUM(CASE WHEN wait_type = 'WRITELOG' THEN wait_time_ms ELSE 0 END),
+            SUM(CASE WHEN wait_type LIKE 'LCK[_]M[_]%' THEN wait_time_ms ELSE 0 END),
+            SUM(CASE WHEN wait_type LIKE 'PAGEIOLATCH[_]%' THEN wait_time_ms ELSE 0 END)
+            FROM sys.dm_os_wait_stats";
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) throw new InvalidOperationException("Missing SQL wait counters");
+        return (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
+    }
     stage = "fresh schema";
     using var schema = Open();
     if (!builder.EquivalentTo(new SqlConnectionStringBuilder(schema.Database.Connection.ConnectionString)) ||
@@ -80,7 +96,7 @@ try
             TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(300));
         stage = "loopback registration";
         await using var server = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0), true,
-            limit, 64, 65536, TimeSpan.FromSeconds(30), socket =>
+            limit, measure && limit == 100 ? 128 : 64, 65536, TimeSpan.FromSeconds(30), socket =>
                 ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts), timing));
         if ((await world.RegisterWorldServerAsync(id, "127.0.0.1", server.LocalEndPoint.Port,
             limit, "local401", CancellationToken.None)).Result != Result.Success) throw new InvalidOperationException();
@@ -94,6 +110,7 @@ try
             var command = await Console.In.ReadLineAsync();
             if (measure && command == "begin")
             {
+                var initialWaits = Waits();
                 WorldTiming.Begin(limit);
                 var before = Enumerable.Range(0, 3).Select(GC.CollectionCount).ToArray();
                 long bytes = GC.GetTotalAllocatedBytes(true);
@@ -102,6 +119,8 @@ try
                 command = await Console.In.ReadLineAsync();
                 Console.WriteLine($"GC {GC.GetTotalAllocatedBytes(true) - bytes} " +
                     string.Join(" ", Enumerable.Range(0, 3).Select(i => GC.CollectionCount(i) - before[i])));
+                var finalWaits = Waits();
+                Console.WriteLine($"WAITS {finalWaits.Log-initialWaits.Log} {finalWaits.Locks-initialWaits.Locks} {finalWaits.Io-initialWaits.Io}");
             }
             if (command != null && command != "stop") throw new InvalidOperationException();
         }

@@ -196,6 +196,7 @@ try {
         & ./scripts/verify-dotnet11-trade-sql.ps1
         & ./scripts/start-local-world.ps1 -Connections 6 -Mode check
         & ./scripts/start-local-world.ps1 -Connections 10 -Mode load
+        & ./scripts/start-local-world.ps1 -Connections 100 -Mode load
         Write-Host "[PASS] Foundation 4.0 real modern persistence graph and SQL integration."
         Write-Host "[PASS] Foundation 15 service assembly, isolated SQL composition and recovery."
     }

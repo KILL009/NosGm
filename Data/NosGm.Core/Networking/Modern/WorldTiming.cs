@@ -16,21 +16,30 @@ public static class WorldTiming
         CheckpointConfirm, CheckpointSql,
         CheckpointOpen, CheckpointCommit
     }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 1)]
+    private readonly record struct Interval(Stage Kind, long Start, long End);
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 1)]
     private readonly record struct Sample(Stage Kind, long Start, long End, long Pause, long Pending, int Available);
     private static Sample[] samples;
-    private static int used;
+    private static Interval[] intervals;
+    private static int used, shortUsed;
     public static long Now() => Volatile.Read(ref samples) == null ? 0 : Stopwatch.GetTimestamp();
 
     // About 320 rounds: four events per delivery plus about ten per peer.
-    public static int CapacityFor(int peers) => peers is 10 or 50
+    public static int CapacityFor(int peers) => peers is 10 or 50 or 100
         ? 320 * (4 * peers * peers + 10 * peers) + 65536
         : throw new ArgumentOutOfRangeException(nameof(peers));
 
     public static void Begin(int peers)
     {
-        if (Interlocked.CompareExchange(ref samples, new Sample[CapacityFor(peers)], null) != null)
-            throw new InvalidOperationException("Timing already enabled");
+        int total = CapacityFor(peers);
+        int detailed = 320 * (peers * peers + 3 * peers) + 32768;
+        if (samples != null) throw new InvalidOperationException("Timing already enabled");
+        intervals = new Interval[total - detailed];
+        Volatile.Write(ref samples, new Sample[detailed]);
     }
+
+    public static bool Detailed(Stage kind) => kind is Stage.Receive or Stage.Send or Stage.Checkpoint;
 
     public static void End(Stage kind, long start)
     {
@@ -51,15 +60,16 @@ public static class WorldTiming
         if (start == 0) return;
         var buffer = Volatile.Read(ref samples);
         if (buffer == null) return;
-        int index = Interlocked.Increment(ref used) - 1;
-        long pause = -1, pending = 0;
-        int available = int.MaxValue;
-        if (kind is Stage.Receive or Stage.Send or Stage.Checkpoint)
+        if (!Detailed(kind))
         {
-            pause = GC.GetTotalPauseDuration().Ticks;
-            pending = ThreadPool.PendingWorkItemCount;
-            ThreadPool.GetAvailableThreads(out available, out _);
+            int slot = Interlocked.Increment(ref shortUsed) - 1;
+            if ((uint)slot < intervals.Length) intervals[slot] = new Interval(kind, start, end);
+            return;
         }
+        int index = Interlocked.Increment(ref used) - 1;
+        long pause = GC.GetTotalPauseDuration().Ticks;
+        long pending = ThreadPool.PendingWorkItemCount;
+        ThreadPool.GetAvailableThreads(out int available, out _);
         if ((uint)index < buffer.Length) buffer[index] = new Sample(kind, start, end, pause, pending, available);
     }
 
@@ -67,10 +77,18 @@ public static class WorldTiming
     {
         var buffer = Interlocked.Exchange(ref samples, null);
         int count = Interlocked.Exchange(ref used, 0);
-        if (buffer == null || count > buffer.Length) throw new InvalidOperationException("Incomplete timing trace");
+        var compact = Interlocked.Exchange(ref intervals, null);
+        int small = Interlocked.Exchange(ref shortUsed, 0);
+        if (buffer == null || count > buffer.Length || compact == null || small > compact.Length) throw new InvalidOperationException("Incomplete timing trace");
         using var output = new BinaryWriter(stream, System.Text.Encoding.UTF8, true);
         output.Write(Stopwatch.Frequency);
-        output.Write(count);
+        output.Write(checked(count + small));
+        for (int i = 0; i < small; i++)
+        {
+            output.Write((byte)compact[i].Kind);
+            output.Write(compact[i].Start);
+            output.Write(compact[i].End);
+        }
         for (int i = 0; i < count; i++)
         {
             output.Write((byte)buffer[i].Kind);

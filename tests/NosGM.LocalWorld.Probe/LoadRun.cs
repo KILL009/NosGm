@@ -45,6 +45,7 @@ internal static class LoadRun
         int rounds = 0, moves = 0, deliveries = 0, saved = 0, releases = 0;
         int[] collections = null;
         long? allocated = null;
+        object sqlWaitMs = null;
         bool passed = false;
         string phase = "setup";
         string Position(int i) => $"{rows[i].Character},{x[i]},0";
@@ -151,7 +152,7 @@ internal static class LoadRun
         }
         try
         {
-            Check(count is 10 or 50 && rows.Select(r => r.Character).Distinct().Count() == count &&
+            Check(count is 10 or 50 or 100 && rows.Select(r => r.Character).Distinct().Count() == count &&
                 sql.ProcessName.Equals("sqlservr", StringComparison.OrdinalIgnoreCase), "fixture identity");
             for (int i = 0; i < count; i++) await Join(i);
             await host.StandardInput.WriteLineAsync("begin");
@@ -201,6 +202,10 @@ internal static class LoadRun
             var gc = output.Single(s => s.StartsWith("GC ", StringComparison.Ordinal)).Split(' ');
             allocated = long.Parse(gc[1]);
             collections = gc.Skip(2).Select(int.Parse).ToArray();
+            var waits = output.Single(s => s.StartsWith("WAITS ", StringComparison.Ordinal))
+                .Split(' ').Skip(1).Select(long.Parse).ToArray();
+            Check(waits.Length == 3 && waits.All(v => v >= 0), "private SQL wait counters");
+            sqlWaitMs = new { writeLog = waits[0], locks = waits[1], pageIoLatch = waits[2] };
             var positions = output.Where(s => s.StartsWith("SAVED ", StringComparison.Ordinal)).ToArray();
             Check(positions.Length == count, "SQL count");
             for (int i = 0; i < count; i++)
@@ -234,7 +239,7 @@ internal static class LoadRun
                     peakSampledWorkingSetBytes = s.Max(v => v.Ws), peakSampledPrivateBytes = s.Max(v => v.Private) };
             }
             File.WriteAllLines(Path.Combine(report, "resources.csv"), csv);
-            var summary = new { passed, phase, diagnostics = diagnostics.Summary, startUtc, clients = count, sqlPooling, seconds = clock.Elapsed.TotalSeconds,
+            var summary = new { passed, phase, diagnostics = diagnostics.Summary, startUtc, clients = count, sqlPooling, sqlWaitMs, seconds = clock.Elapsed.TotalSeconds,
                 rounds, moves, deliveries, reconnects = recovery.Count, saved, releases,
                 loginMs = Stats(login), entryMs = Stats(entry), fullRoundMs = Stats(fanout),
                 reconnectMs = Stats(recovery), worldAllocatedBytes = allocated, worldGcCollections = collections, resources };

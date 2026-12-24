@@ -963,3 +963,23 @@ pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 50 -Mode load
 
  CheckpointOpen includes the extra reset round
 trip. Production World configuration is unchanged.
+
+## Foundation 40.2-E — 100 local peers
+
+```powershell
+pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 100 -Mode load
+```
+
+Load accepts 10, 50 or 100. Persistence runs 10 and 100 separately on fresh
+private instances. At 100 only, allow 128 queued packets per socket for the
+100-message burst, retaining the 65536-byte cap. Each round checks 10000
+ordered deliveries. Four reconnects require 104 releases and 100 final positions.
+The private binary trace stores ordinary intervals in 17 bytes and telemetry
+intervals in 37 bytes. Both buffers reject overflow. Export order groups by
+record format, and the probe joins by timestamp. traceBytes and traceCounts
+describe the exported file. Compare world_last_send_ms and last_read_ms
+as separate observations, not a network latency estimate.
+sqlWaitMs is the private instance delta for WRITELOG, LCK_M_* and PAGEIOLATCH_*
+across measurement, excluding drain. Waits can overlap and include background
+work. Counters are never cleared. This synthetic test does not establish
+production capacity.
