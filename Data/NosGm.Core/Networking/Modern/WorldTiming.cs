@@ -13,7 +13,8 @@ public static class WorldTiming
     {
         Receive, InputQueue, RouteGate, Route, StepGate, MapLock, Fanout,
         FeedQueue, Encode, OutputQueue, Send, Checkpoint, Heartbeat,
-        CheckpointConfirm, CheckpointSql
+        CheckpointConfirm, CheckpointSql,
+        CheckpointOpen, CheckpointCommit
     }
     private readonly record struct Sample(Stage Kind, long Start, long End, long Pause, long Pending, int Available);
     private static Sample[] samples;

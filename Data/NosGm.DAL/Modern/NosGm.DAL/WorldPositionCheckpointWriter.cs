@@ -1,6 +1,7 @@
 using System;
 using System.Data;
 using System.Data.Entity;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,10 +20,24 @@ public sealed class WorldPositionCheckpointWriter
     private readonly Func<NosGmContext> _createContext;
     internal WorldPositionCheckpointWriter(Func<NosGmContext> createContext) => _createContext = createContext;
 
-    public async Task<bool> SaveAsync(long account, long id, short mapId, short oldX, short oldY,
+    public Task<bool> SaveAsync(long account, long id, short mapId, short oldX, short oldY,
         short x, short y, Func<CancellationToken, Task<bool>> confirmLease, CancellationToken token)
+        => SaveAsync(account, id, mapId, oldX, oldY, x, y, confirmLease, token, null);
+
+    public async Task<bool> SaveAsync(long account, long id, short mapId, short oldX, short oldY,
+        short x, short y, Func<CancellationToken, Task<bool>> confirmLease, CancellationToken token,
+        // Optional timing only: 0 = open and begin, 1 = commit; value is the start timestamp.
+        Action<int, long> trace)
     {
         if (account <= 0 || id <= 0 || mapId <= 0 || x < 0 || y < 0 || confirmLease == null) return false;
+        void Observe(int stage, long start)
+        {
+            try { trace?.Invoke(stage, start); }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceError("Checkpoint timing failed ({0})", ex.GetType().Name);
+            }
+        }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         var ct = timeout.Token;
@@ -30,7 +45,9 @@ public sealed class WorldPositionCheckpointWriter
         {
             using var db = _createContext();
             db.Database.CommandTimeout = 5;
+            long opening = trace == null ? 0 : Stopwatch.GetTimestamp();
             using var tx = db.Database.BeginTransaction(IsolationLevel.Serializable);
+            Observe(0, opening);
             // The CAS also rejects administrative relocations and previous
             // uncertain commits. Keep the exclusive lock through confirmation
             // and commit so a newer bootstrap cannot read across the write.
@@ -54,7 +71,9 @@ public sealed class WorldPositionCheckpointWriter
             character.MapY = y;
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
+            long committing = trace == null ? 0 : Stopwatch.GetTimestamp();
             tx.Commit();
+            Observe(1, committing);
             return true;
         }
         catch (Exception)

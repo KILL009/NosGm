@@ -34,7 +34,8 @@ internal sealed class RoundDiagnostics
         // Full durations, not clipped to a round. Drain saves are excluded.
         var durations = new Dictionary<Stage, List<double>>
         {
-            [Stage.Checkpoint] = new(), [Stage.CheckpointConfirm] = new(), [Stage.CheckpointSql] = new()
+            [Stage.Checkpoint] = new(), [Stage.CheckpointConfirm] = new(), [Stage.CheckpointSql] = new(),
+            [Stage.CheckpointOpen] = new(), [Stage.CheckpointCommit] = new()
         };
         using var input = new BinaryReader(File.OpenRead(Path.Combine(AppContext.BaseDirectory, "World", "timings.bin")));
         if (input.ReadInt64() != Stopwatch.Frequency) throw new InvalidDataException();
@@ -76,6 +77,7 @@ internal sealed class RoundDiagnostics
             }
         }
         if (durations[Stage.Checkpoint].Count != durations[Stage.CheckpointSql].Count ||
+            durations[Stage.CheckpointOpen].Count == 0 || durations[Stage.CheckpointCommit].Count == 0 ||
             durations[Stage.Checkpoint].Count == 0 || durations[Stage.CheckpointConfirm].Count == 0)
             throw new InvalidDataException("Missing checkpoint timings");
         if (input.BaseStream.Position != input.BaseStream.Length ||
@@ -123,6 +125,8 @@ internal sealed class RoundDiagnostics
             checkpointMs = LoadRun.Stats(durations[Stage.Checkpoint]),
             checkpointConfirmMs = LoadRun.Stats(durations[Stage.CheckpointConfirm]),
             checkpointSqlMs = LoadRun.Stats(durations[Stage.CheckpointSql]),
+            checkpointOpenMs = LoadRun.Stats(durations[Stage.CheckpointOpen]),
+            checkpointCommitMs = LoadRun.Stats(durations[Stage.CheckpointCommit]),
             slow100ms = slow.Length, withCheckpoint = withSave.Length,
             slowWithCheckpoint = slow.Count(i => checkpoints[i] > 0),
             slowWithGateWait100ms = slow.Count(i => Math.Max(maxima[i,(int)Stage.RouteGate], maxima[i,(int)Stage.StepGate]) >= 100),

@@ -26,6 +26,7 @@ internal static class LoadRun
         Func<TcpClient, int, int, Task> connect, Func<int, int, Task> released, CancellationToken token)
     {
         int count = rows.Length;
+        bool sqlPooling = Environment.GetEnvironmentVariable("NOSGM_LAB_SQL_POOLING") == "1";
         var report = Environment.GetEnvironmentVariable("NOSGM_REPORT_DIR");
         using var auth = Process.GetProcessById(int.Parse(Environment.GetEnvironmentVariable("NOSGM_AUTH_PID")));
         using var sql = Process.GetProcessById(sqlPid);
@@ -155,7 +156,7 @@ internal static class LoadRun
             for (int i = 0; i < count; i++) await Join(i);
             await host.StandardInput.WriteLineAsync("begin");
             await host.StandardInput.FlushAsync(token);
-            Check(await host.StandardOutput.ReadLineAsync(token) == "MEASURING", "metrics handshake");
+            Check(await host.StandardOutput.ReadLineAsync(token) == (sqlPooling ? "MEASURING POOLED" : "MEASURING"), "metrics handshake");
             clock.Start();
             Sample();
             int nextReset = 60, nextProgress = 30;
@@ -233,7 +234,7 @@ internal static class LoadRun
                     peakSampledWorkingSetBytes = s.Max(v => v.Ws), peakSampledPrivateBytes = s.Max(v => v.Private) };
             }
             File.WriteAllLines(Path.Combine(report, "resources.csv"), csv);
-            var summary = new { passed, phase, diagnostics = diagnostics.Summary, startUtc, clients = count, seconds = clock.Elapsed.TotalSeconds,
+            var summary = new { passed, phase, diagnostics = diagnostics.Summary, startUtc, clients = count, sqlPooling, seconds = clock.Elapsed.TotalSeconds,
                 rounds, moves, deliveries, reconnects = recovery.Count, saved, releases,
                 loginMs = Stats(login), entryMs = Stats(entry), fullRoundMs = Stats(fanout),
                 reconnectMs = Stats(recovery), worldAllocatedBytes = allocated, worldGcCollections = collections, resources };

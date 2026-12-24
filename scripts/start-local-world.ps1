@@ -3,10 +3,12 @@
 param(
     [Parameter(Mandatory)][ValidateRange(2,250)][int]$Connections,
     [Parameter(Mandatory)][ValidateSet("check","hold","load")][string]$Mode,
-    [ValidateSet("GRPCWEB","HTTP2")][string]$Wire = "GRPCWEB"
+    [ValidateSet("GRPCWEB","HTTP2")][string]$Wire = "GRPCWEB",
+    [switch]$SqlPooling
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+if ($SqlPooling -and $Mode -ne 'load') { throw "SqlPooling requires load mode" }
 if (-not $IsWindows) { throw "Windows and SQL Server LocalDB are required." }
 if ($Mode -eq 'load' -and $Connections -notin 10,50) { throw "Load mode supports -Connections 10 or 50" }
 $root = Split-Path $PSScriptRoot -Parent
@@ -95,6 +97,7 @@ try {
     $server.Environment["NOSGM_AUTH_GRPC_SERVER_CERT_PASSWORD"] = [Net.NetworkCredential]::new("",$credentials.Server).Password
     $client.Environment["NOSGM_AUTH_GRPC_URL"] = "https://127.0.0.1:$port"
     $client.Environment["NOSGM_AUTH_GRPC_WIRE_MODE"] = $Wire
+    $client.Environment["NOSGM_LAB_SQL_POOLING"] = if ($SqlPooling) { "1" } else { "0" }
     foreach ($role in @("AuthBridge","Login","World","Master")) {
         $name = $role.ToUpperInvariant()
         $server.Environment["NOSGM_AUTH_GRPC_${name}_CERT_SHA256"] = $manifest.Clients.$role.Sha256

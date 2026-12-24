@@ -928,3 +928,21 @@ per-round stage columns are still overlaps clipped to each round. No 50-peer
 result is claimed until a report exists.
 
 checkpointSqlMs is a residual including EF and commit overhead, not a SQL-only measurement. It has no independent timeline and is excluded from rounds.csv.
+
+## Foundation 40.2-C — checkpoint SQL A/B
+
+```powershell
+pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 50 -Mode load
+pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 50 -Mode load -SqlPooling
+```
+
+Same commit, only pooling differs; the default stays unpooled. summary.json
+records sqlPooling, full open-and-begin and commit durations. Query and write
+time is the unreported remainder; percentiles must not be subtracted. Pooled
+SqlClient connections can keep the SERIALIZABLE isolation level of an earlier
+transaction, so pooling is a lab measurement, not a production setting yet.
+
+The probe checks the host pooling flag at the measurement handshake. Only
+load mode permits the switch. Each run uses a fresh isolated catalog. The
+open metric covers BeginTransaction including implicit connection opening.
+Compare repeated runs in alternating order with the same client count.

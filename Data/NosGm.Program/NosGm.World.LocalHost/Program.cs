@@ -36,14 +36,19 @@ try
     if (!builder.EquivalentTo(new SqlConnectionStringBuilder(schema.Database.Connection.ConnectionString)) ||
         schema.Database.Exists()) throw new InvalidOperationException();
     var model = ((IObjectContextAdapter)schema).ObjectContext;
+    bool measure = Environment.GetEnvironmentVariable("NOSGM_MEASURE_WORLD") == "1";
+    bool pooling = measure && Environment.GetEnvironmentVariable("NOSGM_LAB_SQL_POOLING") == "1";
+    string runtimeSql = new SqlConnectionStringBuilder(builder.ConnectionString) { Pooling = pooling }.ConnectionString;
     model.CreateDatabase();
     try
     {
-        using var scope = new RuntimePersistenceScope(Open);
+        // Lab A/B switch. Only runtime operations pool; schema creation, fixtures
+        // and readback keep the unpooled string so nothing else changes.
+        using var fixtures = new RuntimePersistenceScope(Open);
         stage = "isolated fixtures";
         var grid = new byte[4 + 32 * 32];
         grid[0] = grid[2] = 32;
-        if (scope.Definitions.Maps.Insert(new MapDTO { MapId = 20001, GridMapId = 20001,
+        if (fixtures.Definitions.Maps.Insert(new MapDTO { MapId = 20001, GridMapId = 20001,
             Name = "Private401", Data = grid }) == null) throw new InvalidOperationException();
         var accounts = new Dictionary<string, long>(StringComparer.Ordinal);
         using (var db = Open())
@@ -61,7 +66,6 @@ try
             db.SaveChanges();
             foreach (var row in rows) accounts.Add(row.Name, row.AccountId);
         }
-        bool measure = Environment.GetEnvironmentVariable("NOSGM_MEASURE_WORLD") == "1";
         if (measure)
         {
             using var db = Open();
@@ -70,6 +74,7 @@ try
             foreach (var row in db.Character.ToList())
                 Console.WriteLine($"CHAR {row.AccountId} {row.CharacterId}");
         }
+        using var scope = new RuntimePersistenceScope(() => new NosGmContext(new SqlConnection(runtimeSql)));
         var id = Guid.NewGuid();
         var timing = new WorldAdmissionIngressOptions(2, TimeSpan.FromSeconds(30),
             TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(300));
@@ -92,7 +97,7 @@ try
                 WorldTiming.Begin(limit);
                 var before = Enumerable.Range(0, 3).Select(GC.CollectionCount).ToArray();
                 long bytes = GC.GetTotalAllocatedBytes(true);
-                Console.WriteLine("MEASURING");
+                Console.WriteLine(pooling ? "MEASURING POOLED" : "MEASURING");
                 Console.Out.Flush();
                 command = await Console.In.ReadLineAsync();
                 Console.WriteLine($"GC {GC.GetTotalAllocatedBytes(true) - bytes} " +
@@ -127,6 +132,11 @@ try
     finally
     {
         // Only reached after this process successfully created the random catalog.
+        if (pooling)
+        {
+            using var poolKey = new SqlConnection(runtimeSql);
+            SqlConnection.ClearPool(poolKey);
+        }
         model.DeleteDatabase();
     }
     return 0;

@@ -341,7 +341,11 @@ namespace NosGm.World.Runtime
                     WorldTiming.End(WorldTiming.Stage.CheckpointConfirm, started);
                     return confirmed == Result.Success;
                 },
-                token).ConfigureAwait(false);
+                token, (phase, started) =>
+                {
+                    if (save != 0) WorldTiming.End(phase == 0 ? WorldTiming.Stage.CheckpointOpen
+                        : WorldTiming.Stage.CheckpointCommit, started);
+                }).ConfigureAwait(false);
             WorldTiming.EndCheckpoint(save, confirming);
             if (!committed)
             {
