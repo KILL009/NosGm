@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 if (-not $IsWindows) { throw "Windows and SQL Server LocalDB are required." }
-if ($Mode -eq 'load' -and $Connections -ne 10) { throw "Foundation 40.2-A requires -Connections 10" }
+if ($Mode -eq 'load' -and $Connections -notin 10,50) { throw "Load mode supports -Connections 10 or 50" }
 $root = Split-Path $PSScriptRoot -Parent
 $run = [guid]::NewGuid().ToString("N")
 $instance = "NosGM401_$run"

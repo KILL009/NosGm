@@ -13,7 +13,7 @@ internal static class LoadRun
         public void Dispose() { Socket.Dispose(); Reader?.Dispose(); }
     }
 
-    private static object Stats(List<double> data)
+    internal static object Stats(List<double> data)
     {
         if (data.Count == 0) return null;
         var sorted = data.Order().ToArray();
@@ -25,7 +25,7 @@ internal static class LoadRun
         Func<int, Task<int>> authenticate, Func<int, int, Task> permit,
         Func<TcpClient, int, int, Task> connect, Func<int, int, Task> released, CancellationToken token)
     {
-        const int count = 10;
+        int count = rows.Length;
         var report = Environment.GetEnvironmentVariable("NOSGM_REPORT_DIR");
         using var auth = Process.GetProcessById(int.Parse(Environment.GetEnvironmentVariable("NOSGM_AUTH_PID")));
         using var sql = Process.GetProcessById(sqlPid);
@@ -150,7 +150,7 @@ internal static class LoadRun
         }
         try
         {
-            Check(rows.Length == count && rows.Select(r => r.Character).Distinct().Count() == count &&
+            Check(count is 10 or 50 && rows.Select(r => r.Character).Distinct().Count() == count &&
                 sql.ProcessName.Equals("sqlservr", StringComparison.OrdinalIgnoreCase), "fixture identity");
             for (int i = 0; i < count; i++) await Join(i);
             await host.StandardInput.WriteLineAsync("begin");
@@ -209,9 +209,10 @@ internal static class LoadRun
                 await released(i, peers[i].Session);
                 releases++;
             }
-            Check(recovery.Count == 4 && rounds >= 270 && releases == 14, "load completion");
+            Check(moves == rounds * count && deliveries == rounds * count * count, "exact movement and delivery totals");
+            Check(recovery.Count == 4 && rounds >= 270 && releases == count + 4, "load completion");
             phase = "diagnostics";
-            diagnostics.Export(report, rounds);
+            diagnostics.Export(report, rounds, count);
             passed = true;
             phase = "complete";
         }
@@ -240,6 +241,6 @@ internal static class LoadRun
             File.WriteAllText(Path.Combine(report, "summary.json"), json);
             Console.WriteLine(json);
         }
-        Console.WriteLine("[PASS] Foundation 40.2-A ten peers, ordered movement, reconnects, SQL and drain");
+        Console.WriteLine($"[PASS] Foundation 40.2 {count} peers, ordered movement, reconnects, SQL and drain");
     }
 }

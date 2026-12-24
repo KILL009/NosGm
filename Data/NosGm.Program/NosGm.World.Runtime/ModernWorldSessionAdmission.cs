@@ -331,11 +331,18 @@ namespace NosGm.World.Runtime
             if (_positionFailure) return false;
             if (x == _savedX && y == _savedY) return true;
             long save = WorldTiming.Now();
+            long confirming = 0;
             bool committed = await _checkpoint.SaveAsync(_accountId, _characterId, _mapId,
                 _savedX, _savedY, x, y, async ct =>
-                    await _port.ConfirmCheckpointAsync(_accountId, _lease, ct).ConfigureAwait(false) == Result.Success,
+                {
+                    long started = WorldTiming.Now();
+                    var confirmed = await _port.ConfirmCheckpointAsync(_accountId, _lease, ct).ConfigureAwait(false);
+                    if (started != 0) confirming = System.Diagnostics.Stopwatch.GetTimestamp() - started;
+                    WorldTiming.End(WorldTiming.Stage.CheckpointConfirm, started);
+                    return confirmed == Result.Success;
+                },
                 token).ConfigureAwait(false);
-            WorldTiming.End(WorldTiming.Stage.Checkpoint, save);
+            WorldTiming.EndCheckpoint(save, confirming);
             if (!committed)
             {
                 _positionFailure = true;

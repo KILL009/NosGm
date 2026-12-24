@@ -89,7 +89,7 @@ try
             var command = await Console.In.ReadLineAsync();
             if (measure && command == "begin")
             {
-                WorldTiming.Begin();
+                WorldTiming.Begin(limit);
                 var before = Enumerable.Range(0, 3).Select(GC.CollectionCount).ToArray();
                 long bytes = GC.GetTotalAllocatedBytes(true);
                 Console.WriteLine("MEASURING");

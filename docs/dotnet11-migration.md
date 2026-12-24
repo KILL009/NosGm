@@ -913,3 +913,18 @@ awaits it before the final save and before releasing the exact lease. A
 rejected or failed save still closes the session. The SQL row lock, CAS and
 authority confirmation are unchanged. Re-run the ten-peer load to measure
 the effect; no improvement is claimed until then.
+
+## Foundation 40.2-B — fifty synthetic clients
+
+```powershell
+pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 50 -Mode load
+```
+
+Load mode accepts 10 or 50. CI stays at 10. The timing buffer is sized from
+the connection limit; at 50 it adds well over 100 MB to World memory, so do
+not compare its memory figures with untraced runs. summary.json reports full
+checkpoint, authority confirmation and remaining (EF/SQL) durations. The
+per-round stage columns are still overlaps clipped to each round. No 50-peer
+result is claimed until a report exists.
+
+checkpointSqlMs is a residual including EF and commit overhead, not a SQL-only measurement. It has no independent timeline and is excluded from rounds.csv.
