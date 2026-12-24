@@ -42,7 +42,11 @@ namespace NosGm.World.Runtime
         private readonly WorldPositionCheckpointWriter _checkpoint;
         private short _mapId, _savedX, _savedY, _liveX, _liveY;
         private long _lastCheckpoint;
-        private bool _positionFailure;
+        // At most one periodic save. Assigned under _gate; the task itself
+        // never takes _gate, so release may safely await it while holding it.
+        private Task<bool> _saving;
+        internal TimeSpan CheckpointInterval { get; init; } = TimeSpan.FromSeconds(5);
+        private volatile bool _positionFailure;
         private bool _skipFinalCheckpoint;
         private bool PositionDirty => _characterId != 0 && (_liveX != _savedX || _liveY != _savedY);
         private readonly WorldEntryIdentityReader _identity;
@@ -129,7 +133,7 @@ namespace NosGm.World.Runtime
             finally { _gate.Release(); }
         }
 
-        private bool Alive => Volatile.Read(ref _closing) == 0 && _port.IsReady;
+        private bool Alive => !_positionFailure && Volatile.Read(ref _closing) == 0 && _port.IsReady;
 
         public async Task<WorldSessionAdmissionResult> AdmitAsync(string canonicalAccountName, CancellationToken token)
         {
@@ -253,6 +257,7 @@ namespace NosGm.World.Runtime
         /// A failure closes and releases the exact lease, not a fresh login.</summary>
         public async Task<Result> PulseAsync(CancellationToken token)
         {
+            Task<bool> save;
             await _gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
@@ -268,14 +273,27 @@ namespace NosGm.World.Runtime
                         .ConfigureAwait(false)).Status;
                 if (!Alive || token.IsCancellationRequested)
                     return (await FailAsync(Result.Unavailable, skipFinalCheckpoint: Alive && !token.IsCancellationRequested).ConfigureAwait(false)).Status;
-                if (PositionDirty && System.Diagnostics.Stopwatch.GetElapsedTime(_lastCheckpoint) >= TimeSpan.FromSeconds(5)
-                    && !await SavePositionAsync(CancellationToken.None).ConfigureAwait(false))
-                    return (await FailAsync(Result.Unavailable, skipFinalCheckpoint: Alive && !token.IsCancellationRequested).ConfigureAwait(false)).Status;
-                return Result.Success;
+                if (_saving is { IsCompleted: false }) return Result.Success;
+                if (_positionFailure)
+                    return (await FailAsync(Result.Unavailable).ConfigureAwait(false)).Status;
+                if (!PositionDirty || System.Diagnostics.Stopwatch.GetElapsedTime(_lastCheckpoint) < CheckpointInterval)
+                    return Result.Success;
+                // Coordinates are captured under the gate; SQL runs outside it.
+                save = _saving = SavePositionAsync(_liveX, _liveY, CancellationToken.None);
             }
             catch (Exception)
             {
                 return (await FailAsync(Result.Unavailable, skipFinalCheckpoint: Alive && !token.IsCancellationRequested).ConfigureAwait(false)).Status;
+            }
+            finally { _gate.Release(); }
+
+            // Movement keeps using the gate while this exact save is pending.
+            if (await save.ConfigureAwait(false)) return Result.Success;
+            await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                return (await FailAsync(Result.Unavailable, skipFinalCheckpoint: Alive && !token.IsCancellationRequested)
+                    .ConfigureAwait(false)).Status;
             }
             finally { _gate.Release(); }
         }
@@ -306,13 +324,15 @@ namespace NosGm.World.Runtime
             return new(status == Result.Success || status == Result.Unspecified ? Result.Unavailable : status);
         }
 
-        private async Task<bool> SavePositionAsync(CancellationToken token)
+        private async Task<bool> SavePositionAsync(short x, short y, CancellationToken token)
         {
+            // Never run the synchronous part of EF setup on the gate holder.
+            await Task.Yield();
             if (_positionFailure) return false;
-            if (!PositionDirty) return true;
+            if (x == _savedX && y == _savedY) return true;
             long save = WorldTiming.Now();
             bool committed = await _checkpoint.SaveAsync(_accountId, _characterId, _mapId,
-                _savedX, _savedY, _liveX, _liveY, async ct =>
+                _savedX, _savedY, x, y, async ct =>
                     await _port.ConfirmCheckpointAsync(_accountId, _lease, ct).ConfigureAwait(false) == Result.Success,
                 token).ConfigureAwait(false);
             WorldTiming.End(WorldTiming.Stage.Checkpoint, save);
@@ -321,8 +341,8 @@ namespace NosGm.World.Runtime
                 _positionFailure = true;
                 return false;
             }
-            _savedX = _liveX;
-            _savedY = _liveY;
+            _savedX = x;
+            _savedY = y;
             _lastCheckpoint = System.Diagnostics.Stopwatch.GetTimestamp();
             return true;
         }
@@ -335,8 +355,10 @@ namespace NosGm.World.Runtime
             // Detach before any slow or ambiguous remote release.
             if (_characterId != 0) _presence.Leave(_worldId, _characterId, _lease);
             if (_lease == Guid.Empty || _releaseAttempted) return _releaseResult;
+            // Keep the lease until an in-flight save has committed or rolled back.
+            if (_saving != null) await _saving.ConfigureAwait(false);
             if (!_skipFinalCheckpoint && PositionDirty)
-                await SavePositionAsync(CancellationToken.None).ConfigureAwait(false);
+                await SavePositionAsync(_liveX, _liveY, CancellationToken.None).ConfigureAwait(false);
             _characterId = 0;
             _releaseAttempted = true;
             try

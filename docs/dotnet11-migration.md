@@ -903,3 +903,13 @@ and checkpoint completion. Worker availability and pending work are sampled,
 not continuous. Probe GC is measured separately. The 100 ms slow flag is
 diagnostic, not a new pass threshold. Compare slow windows with and without
 checkpoints before changing scheduling, locking or durability.
+
+## Foundation 40.2-A.2 — position checkpoint outside the session gate
+
+The ten-peer trace showed every round above 100 ms waiting on the session
+gate during a periodic checkpoint. Coordinates are now captured under the
+gate and written outside it. Only one save is pending per session. Release
+awaits it before the final save and before releasing the exact lease. A
+rejected or failed save still closes the session. The SQL row lock, CAS and
+authority confirmation are unchanged. Re-run the ten-peer load to measure
+the effect; no improvement is claimed until then.

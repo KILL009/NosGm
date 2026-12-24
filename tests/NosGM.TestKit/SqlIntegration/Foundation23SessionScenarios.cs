@@ -221,6 +221,9 @@ internal static partial class TradeSqlIntegration
         public Result PulseResult = Result.Success;
         public TaskCompletionSource<bool> AdmissionBarrier;
         public TaskCompletionSource<bool> PulseBarrier;
+        public int CheckpointCalls;
+        public TaskCompletionSource<bool> CheckpointBarrier;
+        public readonly TaskCompletionSource<bool> CheckpointStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource<bool> PulseStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource<bool> AdmissionStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Action AdmissionCompleted, BindCompleted;
@@ -256,10 +259,14 @@ internal static partial class TradeSqlIntegration
             return PulseResult;
         }
 
-        public Task<Result> ConfirmCheckpointAsync(long accountId, Guid lease, CancellationToken token)
+        public async Task<Result> ConfirmCheckpointAsync(long accountId, Guid lease, CancellationToken token)
         {
             Exact(accountId, lease);
-            return Task.FromResult(PulseResult);
+            Interlocked.Increment(ref CheckpointCalls);
+            CheckpointStarted.TrySetResult(true);
+            if (CheckpointBarrier != null && !await CheckpointBarrier.Task.WaitAsync(token).ConfigureAwait(false))
+                return Result.Conflict;
+            return PulseResult;
         }
 
         public Task<Result> BindAsync(long accountId, Guid lease, long characterId, CancellationToken token)

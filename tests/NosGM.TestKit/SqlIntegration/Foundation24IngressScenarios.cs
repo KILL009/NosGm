@@ -257,6 +257,8 @@ internal static partial class TradeSqlIntegration
         Equal(Result.Success, await reentry.CloseAsync(), "fresh session releases");
         await CheckPositionCheckpointAsync(scope, a, b, token);
         await CheckPositionCloseRaceAsync(scope, a, token);
+        await CheckCheckpointOutsideGateAsync(scope, a, true, token);
+        await CheckCheckpointOutsideGateAsync(scope, a, false, token);
         await CheckRouteCacheAsync(a.Map, token);
         CheckRouteAlgorithms();
         await RunFoundation34NavigationScenariosAsync(scope, a, token);
@@ -265,6 +267,52 @@ internal static partial class TradeSqlIntegration
         Pass("Foundation 32 TCP step synchronization, bounds, speed and corner rejection");
         CheckMapFanout(scope, a);
         Pass("Foundation 31 two loopback TCP peers, SQL identities, initial view, arrival and departure");
+    }
+
+    private static async Task CheckCheckpointOutsideGateAsync(RuntimePersistenceScope scope, WorldCharacterBootstrap a,
+        bool confirmed, CancellationToken token)
+    {
+        var port = new SessionTestPort
+        {
+            CheckpointBarrier = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        var session = new ModernWorldSessionAdmission(scope, port) { CheckpointInterval = TimeSpan.Zero };
+        try
+        {
+            Equal(Result.Success, (await session.AdmitAsync(EntryOwner, token)).Status, "slow save admission");
+            Equal(Result.Success, (await session.SelectCharacterAsync(a.Slot, token)).Status, "slow save selection");
+            Check(await session.SubscribeMapAsync(token) != null, "slow save subscription");
+            Check(await session.StepAsync(a.Map, 1, 0, true, token), "first dirty position");
+            var pulse = session.PulseAsync(token);
+            await port.CheckpointStarted.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
+            Check(await session.StepAsync(a.Map, 1, 1, true, token).WaitAsync(TimeSpan.FromSeconds(2), token),
+                "movement proceeds while the save is pending");
+            Equal(Result.Success, await session.PulseAsync(token).WaitAsync(TimeSpan.FromSeconds(2), token),
+                "heartbeat continues without starting a duplicate save");
+            Equal(1, port.CheckpointCalls, "single pending checkpoint");
+            var close = session.CloseAsync();
+            Check(!close.IsCompleted && port.Releases == 0, "lease release waits for the pending save");
+            port.CheckpointBarrier.SetResult(confirmed);
+            Equal(confirmed ? Result.Success : Result.Unavailable, await pulse, "periodic save outcome");
+            Equal(confirmed ? Result.Success : Result.Unavailable, await close, "close outcome");
+            Equal(confirmed ? 2 : 1, port.CheckpointCalls, "only a confirmed save permits the final update");
+            Equal(1, port.Releases, "one release after pending save");
+            var saved = (await scope.WorldCharacterBootstrap.ReadAsync(a.AccountId, a.Slot, a.CharacterId, token)).Snapshot;
+            Check(confirmed ? saved is { MapX: 1, MapY: 1 } : saved.MapX == a.MapX && saved.MapY == a.MapY,
+                confirmed ? "final save follows the older periodic save" : "rejected save rolls back");
+            Pass("Foundation 40.2-A.2 checkpoint outside the session gate (" +
+                (confirmed ? "confirmed" : "rejected") + ")");
+        }
+        finally
+        {
+            port.CheckpointBarrier.TrySetResult(true);
+            await session.CloseAsync();
+            using var db = CreateSecondaryDefinitionContext();
+            var row = db.Character.Single(c => c.CharacterId == a.CharacterId);
+            row.MapX = a.MapX;
+            row.MapY = a.MapY;
+            db.SaveChanges();
+        }
     }
 
     private static async Task CheckPositionCloseRaceAsync(RuntimePersistenceScope scope, WorldCharacterBootstrap a,
