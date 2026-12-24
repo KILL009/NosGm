@@ -259,6 +259,562 @@ instructions, or 250-player performance. Restart is controlled, not a
 forced crash. CI must actually run the suite; static review is not proof
 of a successful SQL transaction test.
 
+## Phase 6C: overlapping trades, character saves and abrupt client death
+
+The Windows SQL harness first completes all Phase 6B checks, including the
+controlled LocalDB restart, then runs five independent Phase 6C scenarios.
+Each creates a fresh production EF schema and synthetic fixture in the
+same validated, randomly named private LocalDB database. Failures are
+collected across scenarios and make the job fail; they are not skipped
+or converted into successes.
+
+- Two distinct OperationIds attempt to split the same 100-unit stack
+  into different recipients (60 and 70 units). Only one may commit.
+  A stale retry must return Conflict; exact wallets, items and ledger
+  cardinality are checked.
+- Actual CharacterDAO.LoadById and InsertOrUpdateAsync are exercised
+  with a fresh-save control, a concurrent trade/save race and a
+  deterministic stale save after a trade. Accepted HP changes must not
+  overwrite committed gold or bank balances; a rejected save must not
+  partially update HP.
+- Before commit, a test-only SQL trigger holds a transaction-owned
+  application lock after item/wallet writes and ledger insertion. A
+  separate connection observes the gate and the parent terminates only
+  its own child process. The original state must recover and a retry
+  must commit exactly once.
+- After commit, the parent terminates its child after a local checkpoint
+  but before the child returns. A retry must preserve the ledger,
+  balances, items and generated serial.
+
+These are strict regression tests, not fixes to the production DAO.
+The current DAO does not compare all before-state fields and stale
+character writes may overwrite balances; the corresponding checks may
+intentionally expose real failures. A green run is required before
+merging. A generic save Error with no mutation is treated as a rejected
+save, not evidence of an explicit optimistic concurrency protocol.
+Process termination is abrupt client death, not a SQL engine crash,
+power loss or full server/network recovery. No production settings,
+migrations, packages, real data or security guards are modified.
+
+### Phase 6C remediation and remaining compatibility gates
+
+Trade commits now lock both character rows in ID order, validate durable
+before-wallet and item identity/quantity/type/slot/serial snapshots, reject
+duplicate rows and occupied destinations, and conserve item amounts by VNum
+and both currency totals. Only an operation ledger hit establishes an
+idempotent result. Character DAO saves use a serializable transaction and
+the same row-lock protocol with the last persisted wallet baseline carried
+on CharacterDTO. A stale wallet write is rejected; an untracked existing
+DTO can only save an unchanged wallet. Successful normal saves advance the
+baseline, as do the reviewed atomic trade and bazaar apply paths. Additional
+fixtures cover legitimate repeated wallet updates and invalid trade plans.
+
+Audit limitations: the game server currently also mutates gold and items
+in memory before a periodic save. Strict trade validation can reject a
+legitimate but not-yet-persisted snapshot; do not bypass validation or
+blindly flush stale inventories to solve this. BazaarListingLiveStateDAO
+intentionally accepts a live gold snapshot that may differ from SQL; its
+cross-process contract needs a separately designed compare-and-swap
+protocol. The periodic inventory save is not one transaction with the
+character save and may still race a successful exchange. Baselines compare
+values, not a monotonic row version, so ABA and distributed session races
+are not fully addressed. Mixed-version serialization, full gameplay,
+inventory autosave overlap and remote bazaar listing require separate
+integration coverage before release. The PR remains draft until these
+compatibility gates and CI have been evaluated. No real database or data
+migration is used for testing.
+
+### Phase 6C compatibility gate (PR #292 follow-up)
+
+The SQL runner preserves the original seven advanced scenarios and adds
+four independent fixtures with the original bazaar listing migration and
+production DAO/service binaries:
+
+- A pending reward/stack increase is rejected as an unverified trade
+  snapshot, then the actual character/item DAOs persist the legitimate
+  changes on a fresh single-writer fixture and the same trade succeeds.
+  This proves a controlled checkpoint sequence, **not** automatic
+  reconciliation of pending World inventory changes.
+- A deterministic periodic-save interleaving takes detached character
+  and inventory snapshots, commits an item-only trade, then invokes the
+  real character save and inventory bulk upsert. The exact durable
+  state must survive. This is a strict regression gate for stale
+  inventory replay; it may fail until the runtime save protocol is fixed.
+- JSON-round-tripped listing plans exercise the same BazaarListingService
+  used by the remote handler. Stale gold, missing source, changed stack
+  quantity and distinct stale operations must be rejected. A legitimate
+  durable listing preserves its original serial and is idempotent.
+  The production live-state DAO now checks the durable row and wallet
+  under its transaction and no longer materializes a missing item.
+  This is a service/DTO test, not an end-to-end HTTP/cache/World test.
+- Two separate private worker processes race distinct operation IDs
+  using a start gate and the real TradeCommitDAO. Exactly one commits;
+  the ledger, wallets and all items must match the winner. These workers
+  emulate independent channels sharing SQL; they are not full World hosts.
+
+Do not merge based only on successful synthetic DAO tests. Remaining
+release blockers: a versioned authoritative checkpoint protocol for
+unpersisted gains/spends/items, atomic periodic inventory and wallet
+save including deletions and account warehouse ownership, and end-to-end
+remote bazaar/World/channel tests. In particular the stricter listing
+DAO rejects unpersisted sources until a safe checkpoint is available.
+Do not bypass durable checks or reload a stale session as a fresh
+baseline. The complete fix requires coordination of other inventory
+writers (gift, shops, warehouse, item creation/deletion and bazaar).
+No real SQL server or production data is used. New scenario failures
+are aggregated and fail the existing Windows workflow.
+
+### Phase 6C atomic checkpoint remediation (PR #292)
+
+The stale periodic-write regression in the preceding run found the
+persisted source stack restored from 90 to 100 after a completed trade.
+This follow-up adds:
+
+- An ID-bound SHA-256 optimistic comparison token over mapped persisted
+  item fields. The mapper captures it when loading SQL rows; live DTO
+  constructors retain it. Bulk and direct upserts compare it under
+  serializable transactions and update locks. A loaded deleted identity
+  cannot be reinserted by a stale DTO. Existing identical snapshots may
+  be saved without changing economic values. The token is a content
+  fingerprint, **not** a monotonic SQL rowversion or a session fence.
+- CharacterDAO.SaveEconomyAsync atomically writes character/wallet,
+  inventory rows and explicit versioned deletions, locking the account,
+  its character rows and affected item keys. It rejects foreign account
+  warehouse rows, stale ownership and occupied ordinary/warehouse slots.
+- World captures the baseline on LoadInventory without deleting other
+  characters' shared warehouse rows. Periodic save uses the checkpoint
+  and no longer derives deletions from a fresh query of all SQL IDs.
+  Exchange, modular bazaar and MVE2 use the checkpoint before committing
+  or acknowledging a move. Successful trade and bazaar responses carry
+  durable item versions; live baselines are updated only after success.
+  An incomplete AlreadyCommitted response is not reapplied to memory.
+- Parcel claim validates owner/template, serializes inventory access
+  with the checkpoint and registers a durably saved parcel item before
+  consuming mail. SQL tests retain the earlier 11 scenarios and add
+  checkpoint/rollback/resurrection and shared-account warehouse tests.
+
+Writer audit (source search and review, not proof of every runtime path):
+periodic save, CharacterDAO, bulk/single item upserts, atomic trade and
+modular bazaar DAOs, MVE2, gift claim, starter inventory creation,
+family deposit/leadership transfer, shell/equipment options and legacy
+bazaar handlers were inspected. The old OpenNos CBuy/CReg/CScalc handlers
+are not included in the current Handler project. Active family warehouse
+deposit and family leadership transfer still use separately authorized
+direct writes; their complete source/destination and family-state
+transaction remains an outstanding release gate. Legacy ID-only delete
+APIs are not used by the new checkpoint; they are not versioned.
+Equipment option tables and mail claim/cleanup are not included in the
+wallet/item transaction.
+
+Remaining limitations: content tokens cannot detect ABA with identical
+state, legacy callers without a token and distributed session ownership
+need a monotonic durable version/fencing protocol, and live gameplay
+mutators do not all honor the same inventory monitor. Checkpointing all
+live items before a trade/bazaar operation adds SQL work; measure latency,
+deadlock retry behavior, large inventories and 250-player load before
+release. These are not end-to-end World/channel/remote HTTP or family
+warehouse tests. No production migration or actual database is used.
+All earlier tests remain in place; keep the PR draft until the complete
+suite and the outstanding compatibility/security gates are addressed.
+
+### Phase 6D SQL rowversion, session fencing and family warehouse
+
+Apply `Database/Migrations/20261212_EconomicConcurrency.sql` **only during
+a coordinated maintenance window** after backup and with all World,
+Master, and Bazaar writers stopped. The new EF model requires the
+additive item rowversion and account generation columns. Do not run old
+and new writers together; old code does not honor the fence. No automatic
+migration, real server, or real data is used by this test suite.
+
+The item snapshot token now includes SQL Server's generated rowversion.
+A loaded token must match even if the item's mapped content is identical
+again (ABA). Untracked legacy identical-content updates are not accepted
+for existing rows belonging to an activated account. Legacy ID-only
+deletes reject activated accounts and protected warehouse/bazaar types.
+New identity insertion through the legacy starter-inventory API remains
+a separate trust boundary and is not a fully fenced issuance protocol.
+
+Account-scoped SQL epochs are incremented on authenticated character
+selection. A newer selection fences checkpoints, wallet writes, trades,
+modular listing/purchase/recollection/price changes, and family deposit
+or leadership operations from the earlier session. Generic DTO loads
+do not acquire epochs. Epoch zero is permitted only for accounts never
+activated by a fenced World. An epoch is a concurrency token, not a
+secret or substitute for the authenticated internal transport.
+This is not a complete distributed lease or logout/reconnect protocol:
+the prior session can remain connected and make in-memory changes; its
+covered persistence operations are rejected. An abandoned selection
+can supersede the old session before World initialization finishes.
+Wallet value comparisons within the same epoch still need a dedicated
+monotonic wallet revision; item rowversion does not solve wallet ABA.
+Offline/admin wallet writers and creation/recovery paths need explicit
+authority contracts before production rollout.
+
+Family deposit locks the durable family row, checks membership/permission,
+source identity, tradability, binding, expiration and available stash
+slot, and atomically transfers or splits the source into an empty family
+slot. Occupied-slot merging, withdrawal, family disband and all live
+cache behavior remain release gates. Leadership transfer writes both
+roles and every existing warehouse owner in one transaction. Generic
+family-head changes and generic item mutations of family rows cannot
+bypass these operations. Cross-channel family refresh follows commit;
+it is not part of the database transaction.
+
+The 13 existing advanced SQL scenarios are retained. Four additional
+scenarios exercise rowversion ABA and migration reapplication, session
+rollover in an independent worker process (including fenced legacy
+writes and valid new-session trade), family deposit and leadership
+rollback, and checkpoint latency at 3/40/100 rows. Each performance
+size includes a warm-up and eight measured samples with median and
+maximum logged in milliseconds. This does not establish a production
+latency SLA or capacity for 250 players. The checkpoint still locks,
+loads and reloads rows individually, so SQL round trips grow with
+inventory size. Measure contention, deadlocks and remote database
+latency under full World load before tuning.
+
+Remaining mandatory gates before merge: validate the new CI run, test
+migration against a copy of the pre-change schema, cover full World
+session acquisition/disconnect/reconnect and authenticated remote HTTP
+calls, complete wallet revision/issuance/warehouse withdrawal and
+disband semantics, verify legacy/admin compatibility and run sustained
+multichannel load tests. No test is removed or weakened. Keep PR #292
+draft until the outstanding gates are explicitly resolved.
+
+### Hosted LocalDB sector-size preflight
+
+The Windows runner previously failed to initialize SQL Server 2019
+LocalDB with error 5178 (4 KiB master/log files on an 8 KiB volume).
+The isolated harness now queries real Windows storage geometry through
+a directory handle before creating the private instance. The classifier
+accepts only 512- or 4096-byte logical, atomicity, performance and
+effective sectors, and self-tests those cases plus rejection of 8192
+and unknown sizes. A compatible native instance directory is unchanged.
+
+On incompatible storage, the harness allocates a fresh token-scoped
+directory on compatible runner temporary storage, or a disposable
+4 GiB virtual disk when necessary. The VHDX explicitly requests 512-byte
+logical and 4096-byte physical sectors; an OS-native classic VHD
+creation fallback is available if Hyper-V creation is unavailable.
+It validates the exact newly mounted image, refuses preexisting,
+boot/system or non-RAW disks, formats only that private disk, and checks
+the resulting volume geometry. A junction redirects only the randomly
+named private LocalDB directory; the directory handle is checked again
+to prove that the redirection actually reaches compatible storage.
+
+Every startup/recovery still requires a real SQL connection to master
+and IsLocalDB=1. System database file directories and SQL default
+data/log directories must also pass geometry validation. Existing
+connection-string checks, three bounded startup attempts, process
+restart, run/verify/advanced probes and synthetic database checks remain.
+The failure path must not skip tests, switch to a shared/default server,
+or delete/mount any existing disk. Cleanup removes the private instance,
+then only its own junction/image/directory; it refuses to detach storage
+if the private instance survives. No registry or host driver changes,
+reboot, production data, or real server credentials are used.
+The fallback depends on runner privileges and support for private
+virtual disks/junctions; failure is explicit, not a passing check.
+A compatible-runner pass alone does not prove the 8 KiB redirection path.
+
+Reference: https://learn.microsoft.com/en-us/troubleshoot/sql/database-engine/database-file-operations/troubleshoot-os-4kb-disk-sector-size
+
+### Economic persistence optimization
+
+Checkpoint item reads/locks and post-save durable reads are chunked at
+256 IDs. Every supplied baseline is still checked under the serializable
+transaction, including unchanged rows. Identical mapped content with a
+valid serial is not rewritten. Missing identities and stale deletes
+continue to fail closed. The final tracked EF writes remain individual
+changed-row writes rather than a new bulk SQL mutation implementation.
+This changes query shape, not transaction isolation or durability.
+
+Apply the new additive `Database/Migrations/20261212_WalletRevision.sql`
+after the economic concurrency migration and before deploying updated
+binaries. It installs a database-managed bigint revision on Character
+that advances when Gold or GoldBank changes, including raw SQL writers.
+Loaded character checkpoints compare the revision and publish the actual
+committed value. Fenced trade/bazaar plans carry before/after revisions.
+Legacy epoch-zero plan compatibility still accepts absent revisions;
+this is not a substitute for completing legacy writer authorization.
+The private fixture applies the wallet migration and tests ABA,
+reapplication, and unchanged inventory versions.
+
+The family DAO supports version-checked withdrawal into a validated
+empty base-inventory slot. The existing f_withdraw and f_deposit packet
+handlers are disabled stubs; do not activate them without validating
+client interaction authorization, capacity, packet responses and
+multichannel cache refresh. Family dismissal now requires the current
+head and an empty warehouse and performs membership/departure and
+family/log deletion in one transaction. Generic family/head deletion
+cannot bypass the new route. Occupied-slot stacking, complete withdrawal
+packet integration, family gameplay compatibility and real World
+multichannel tests remain release gates.
+
+All 17 advanced scenarios remain, plus three additional cases:
+wallet ABA, differential no-op rowversion preservation, and concurrent
+checkpoint conservation. The family scenario retains earlier assertions
+and adds partial/full withdrawal, denial cases and empty dismissal.
+The single-worker benchmark retains 3/40/100 rows, 8 measured iterations
+each, and logs the comparison against historical LocalDB medians
+28.93/186.68/550.87 ms. A new 4-worker, 40-row, 8-iteration fixture
+reports 32 commits, median, p95, maximum and throughput, and verifies
+gold/quantity conservation. Runner hardware can differ; these comparisons
+are indicative, not a controlled same-runner A/B or a 250-player test.
+The actual new measurements must be read from CI before asserting
+speedups. Keep the PR draft and do not deploy until validated.
+
+### Economic persistence concurrency 2.0
+
+The previous optimized run passed 19/20 advanced cases and reduced
+single-worker medians to 22.26/33.71/47.58 ms at 3/40/100 rows. Three
+workers failed in the four-worker case. The prior logs recorded only
+SaveResult.Error, not the SQL exception, so the historical root cause
+is unconfirmed; broad serializable scans and inconsistent acquisition
+order are investigated, not assumed proven.
+
+Apply `Database/Migrations/20261212_EconomyLockIndexes.sql` after the
+economic concurrency and wallet revision migrations before deploying.
+The two additive, nonunique indexes support account-scoped character
+range locks and owner/type/slot covering seeks. The checkpoint now uses
+bounded tracked primary-key seeks for items, indexed slot checks and
+bounded nontracking durable reads. Account locks precede character
+locks; two-party trades acquire accounts and characters in sorted order.
+The session fence revalidates account ownership after locking. The
+existing serializable isolation, missing-key protection, item/wallet
+versions, slot collision checks and family protections remain unchanged.
+
+Only SQL error 1205 before commit is automatically retried: the database
+has chosen a deadlock victim and rolled its transaction back. Up to five
+attempts use a fresh context and transaction, the original snapshots,
+and bounded exponential delay with jitter. Validation failures, SQL
+timeouts, network/connection errors, other SQL errors, exceptions during
+commit or after commit never cause automatic replay. No rebase on a
+fresh wallet or item version is permitted. This retry policy applies to
+the atomic checkpoint; other writers retain their existing policies.
+All failures report the checkpoint phase and SQL number through the
+production logger. The private fixture now configures that logger.
+
+The fixture retains all 20 scenarios and adds a real two-connection
+deadlock test: a low-priority checkpoint victim must retry and commit
+its wallet and item delta exactly once; a private Extended Events
+session must capture the actual deadlock graph. The concurrent scenario
+now uses 4/8/16/32 independent synthetic accounts, 40 rows per worker,
+8 commits per worker (480 measured checkpoints if every scale succeeds).
+It verifies per-owner inventory and wallet totals, unchanged bank,
+global conservation, p50/p95/max, throughput, and bounded lock-wait
+sampling. Deadlock events are collected only on the disposable LocalDB
+instance. Failed levels fail CI rather than dropping samples or relaxing
+the assertions. Earlier 3/40/100 single-worker benchmark is retained.
+New metrics must be obtained from the exact commit's CI logs; different
+hosted runners and fixture sizes limit comparability. These are not
+full World server or 250-player load tests. Other legacy writers still
+require integration/ordering review. Keep draft until all gates pass.
+
+### Economic persistence optimization 3.0
+
+The previous 2.0 CI run passed 21/21 advanced SQL scenarios and all 480
+concurrent checkpoints. At 4/8/16/32 workers the p95 was
+93.91/233.75/439.65/903.64 ms and observed throughput was
+53.31/55.83/61.97/56.67 TPS. The 32-worker run sampled up to 29 blocked
+requests. Single-worker medians were 20.14/29.42/47.11 ms for 3/40/100
+items. Retain these as historical, not controlled same-host A/B results.
+
+The production atomic checkpoint now acquires a FIFO, process-local
+adaptive permit **before** opening its SQL context. The initial limit
+is four, with a minimum of two and a hard ceiling of eight. Service
+latency and observed deadlocks/lock timeouts reduce the ceiling;
+24 healthy completions under demand can increase it by one. The
+100 ms service target is an initial tuning hypothesis, not an SLA.
+No queued checkpoint is accepted as committed, dropped, or rebased.
+Waiters retain their original snapshots; the existing database
+session fence, wallet/item revisions, serializable transaction and
+1205-only precommit retry policy still decide correctness. A permit
+is retained through retries; no uncertain commit is replayed.
+Queue length, wait/service times and adaptive limit are observable;
+aggregate production logs contain no balances or connection strings.
+
+World retains its two-minute periodic save timer but spreads a sweep
+in waves of at most eight across a 30-second window with a small
+channel phase offset. Overlapping periodic ticks coalesce while an
+existing sweep is active; explicit sweeps wait and run without
+staggering. Shutdown skips pacing delays. Disconnect events retain
+their direct save route. Full-character ancillary saves have a
+separate eight-permit cap and fixed account-stripe serialization;
+there is no recursive acquisition of the atomic checkpoint gate.
+An event failure does not stop dispatch of later sweep waves.
+A coalesced timer tick is not a guarantee of persistence for every
+live mutation; failed saves and disconnect behavior remain release
+gates, as do equipment option, mail, and family packet integration.
+
+The initial locked account query now checks the session generation
+and wallet-revision trigger together. The existing locked account-owner
+range and character association validation remain, avoiding the
+duplicate session lookup without weakening the fence. No production
+pool settings, credentials or connection lifetimes are changed:
+contexts still open/dispose per attempt. The private SQL harness keeps
+pooling disabled, so its observed sessions cannot size a live pool.
+Admission is per process, not a cluster-wide capacity guarantee.
+
+All 21 prior advanced cases remain, including the unpaced 4/8/16/32
+worker scenario (now subject to production admission). Two new cases
+exercise the actual adaptive gate and shared stagger math, and
+run 64/128/250 distinct fenced synthetic SQL accounts with 40 objects
+each. Each level performs an initial burst plus three staggered
+rounds using an accelerated 15-second interval: 256/512/1000 commits,
+1768 total if all complete, approximately one minute per level.
+Per-player wallets, wallet revisions, bank balances, item identities,
+quantities and global totals are asserted. The fixture reports
+submit-to-commit p50/p95/p99/max, due-to-commit p95/p99, wall-clock TPS
+(including scheduled idle time), EF command count and commands per
+commit, admission wait, limit changes, pressure events, sampled
+active/queued requests and SQL sessions/locks. Diagnostic collection
+runs only on the disposable instance. These are synthetic checkpoint
+workloads, not 250 connected World clients or a long-duration soak.
+
+No additional database migration is required by 3.0. The three
+previous economic migrations are still required. CI must validate
+all new and retained tests before the draft can be considered for
+merge; evaluate the gate's effects on the intentionally unpaced
+benchmarks and actual multi-channel workloads before tuning.
+Full World, real pool/network, family operations, failure recovery,
+and longer 250-player mixed workload remain release gates.
+
+### Economic persistence optimization 4.0
+
+The 3.0 CI run passed 23 advanced cases and 2,248 load checkpoints.
+The 128-player submit-to-commit p99 was 2,234.25 ms; the 250-player
+due-to-commit p99 was 6,426.44 ms. The old fixture started each async
+delegate while enumerating the remaining delegates; synchronous EF
+work could therefore delay later submissions. The controller also
+remained at two permits during the sustained scenarios. These are
+plausible contributors, not a proven attribution of the historical
+outliers. Re-measure using the actual start barrier and phase metrics.
+Comparisons across hosted runners are indicative, not controlled
+same-host experiments.
+
+The adaptive gate retains FIFO, the 2/4/8 min/initial/max limits and
+the 1205-only safe retry policy. It now responds immediately to
+explicit SQL pressure, dampens isolated slow successes, applies
+completion-count hysteresis and can recover on healthy saturation
+even without an accumulated queue. A fully drained gate idle for
+five seconds can restore its baseline four permits and reset the
+latency estimator. No SQL locks, monotonic revisions, item snapshot
+validation, or commit-acknowledgement rules are relaxed.
+
+The retained 64/128/250-player test now registers all delegates behind
+an asynchronous start barrier. Per-checkpoint p50/p95/p99/max timings
+separate scheduled-to-submit dispatch delay, FIFO admission wait,
+admission continuation overhead, context opening (including beginning
+the transaction), SQL transaction duration, cumulative attempt
+duration and retry-inclusive service, plus submit/due-to-commit.
+Failed attempts include rollback/disposal overhead where applicable;
+the intervals are not mutually exclusive and must not be summed.
+This is not a guarantee of simultaneous CPU execution.
+
+The ordinary unpooled SQL suite retains all 23 cases and adds a 24th
+mixed-cycle smoke test on four real synthetic accounts. New
+`MixedEconomySoak.cs` exercises 250 fenced accounts (125 independent
+pairs), 40 objects per player, and 30-second staggered cycles. Each
+pair commits both players' checkpoints, with rotating trade and
+complete bazaar listing/purchase/recollection cycles. Synthetic
+reward faucets (+1000 gold and one item per checkpoint) and standard
+bazaar tax sinks (500 listing + 10 sale) are accounted for explicitly.
+Every wallet, bank balance, revision, item identity, quantity,
+serial, rowversion, operation ledger and absence of orphan bazaar
+rows is verified. No test retries ambiguous failures or silently
+skips a scheduled operation. Market operations use real production
+DAOs, capped at two concurrent pair cycles in the harness; this cap
+does not change production trade/bazaar behavior.
+
+Windows build retains every earlier check. After it passes, four
+independent GitHub-hosted jobs use the exact compiled DLL artifact:
+5 min unpooled, 5 min pooled, 15 min pooled and 30 min pooled. They run
+actual timed windows (10/30/60 rounds, respectively), then drain and
+verify. The five-minute jobs are comparable workloads on separate
+runners, not a controlled same-host A/B test. The longer pooled jobs
+are soak tests, not a comparison with unpooled at each duration.
+Only PR #292 and manual workflow dispatch run the expensive jobs.
+The regular 15-minute SQL step remains unchanged in timeout and
+pooling policy; long jobs have separate timeouts.
+
+The harness only accepts the existing random GUID LocalDB instance
+and database, integrated authentication, and explicit soak modes.
+Pooling is opt-in only for these modes, min 0/max 16, 30-second
+connection timeout. The standard suite remains unpooled. Cleanup
+uses an unpooled master connection and clears pools only in its own
+private executable process. No production configuration changes.
+Reports include EF opens, distinct observed client connection IDs
+(not guaranteed physical connection counts), SQL sessions/lock
+samples, commands/operation, TPS, per-operation latencies,
+checkpoint retry counts and gate changes. Each long job runs on a
+separate disposable runner and cleans its own instance.
+
+No new migrations are needed; existing economic migrations and
+production bazaar ledgers are used. All new metrics and correctness
+claims require actual CI logs. This workload is DAO-level synthetic
+traffic, not 250 connected World clients, live HTTP bazaar or a
+distributed production SQL pool. Full World/multichannel, family
+packets, failure recovery, production deployment and real-client
+load remain release gates. Do not merge until reviewed.
+
+
+#### CI evidence: 250-player mixed economy, December 12, 2026
+
+Source commit: `f2f55def5a8ad3e518a2e14de397efd35a093950`.
+[Windows CI run 49053847432](https://github.com/KILL009/NosGm/actions/runs/49053847432)
+passed all 24 advanced SQL scenarios and both bridge builds. Three
+independent mixed workload jobs passed exact conservation; the 5-minute
+pooled job failed before workload startup, after LocalDB creation/start
+failed on a runner with 8192-byte native sectors. This is not an economic
+failure, nor does it count as a successful run.
+
+| Workload (250 accounts) | Checkpoints | Trades | Listings | Purchases | Recollections | Total | TPS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [5 min unpooled](https://github.com/KILL009/NosGm/actions/runs/49053847432/job/150891774093) | 2500 | 125 | 125 | 125 | 125 | 3000 | 10.00 |
+| [15 min pooled](https://github.com/KILL009/NosGm/actions/runs/49053847432/job/150891774117) | 7500 | 375 | 375 | 375 | 375 | 9000 | 10.00 |
+| [30 min pooled](https://github.com/KILL009/NosGm/actions/runs/49053847432/job/150891774137) | 15000 | 750 | 750 | 750 | 750 | 18000 | 10.00 |
+| Total across successful jobs | 25000 | 1250 | 1250 | 1250 | 1250 | 30000 | N/A |
+
+| Metric (ms unless count) | 5 min unpooled | 15 min pooled | 30 min pooled |
+| --- | ---: | ---: | ---: |
+| Submit-to-commit p50 | 16.16 | 26.96 | 24.48 |
+| Submit-to-commit p95 | 43.01 | 69.83 | 61.87 |
+| Submit-to-commit p99 | 547.08 | 144.71 | 77.52 |
+| Due-to-commit p99 | 885.66 | 220.41 | 142.92 |
+| Admission p99 | 188.86 | 0.01 | 0.01 |
+| Context open p99 | 3.12 | 1.17 | 1.15 |
+| SQL transaction p99 | 200.02 | 78.37 | 68.45 |
+| Maximum queued | 7 | 8 | 5 |
+| Maximum blocked SQL requests | 2 | 2 | 1 |
+| EF opens | 3500 | 10500 | 21000 |
+| Distinct observed client connection IDs | 3500 | 3 | 3 |
+| SQL commands | 37250 | 111750 | 223500 |
+| Deadlock graphs / error 1205 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+All successful jobs passed exact per-owner and global gold, bank, item,
+revision and ledger conservation, including the explicit faucet/sink
+accounting. No orphan bazaar rows or extra operations were accepted.
+The observed p99 difference (547.08 to 77.52 ms, 85.83% lower) is
+descriptive, not a controlled pooling experiment: runner and duration
+differ. Ten TPS is the configured workload rate, not maximum capacity.
+The 30-minute job measured 1800.01 seconds, 15000 checkpoint attempts
+for 15000 commits and a maximum submit-to-commit latency of 1362.51 ms.
+No claim of production World capacity follows from these DAO tests.
+
+[Failed 5-minute pooled job](https://github.com/KILL009/NosGm/actions/runs/49053847432/job/150891774124):
+the compatible-storage junction pointed to a generic leaf named
+`instance`, and LocalDB printed that name instead of the expected
+private token. This is a suspected contributor, not a proven engine
+root cause. The staged infrastructure correction
+(`eebad9a2ea14b7e4a0bd8dcd0ccb20cd3cb38626`) preserves the private name
+on redirected storage, checks registration and junction identity,
+adds bounded startup/readiness/cleanup retries and private diagnostics.
+It never recreates a database during recovery or retries economic
+failures. A fresh full PR run must pass all 24 advanced cases and all
+four soak jobs, especially the 5-minute pooled case. Validation of
+the redirected-storage path itself requires a runner that actually
+uses it; a native-storage pass alone does not prove that path fixed.
+Keep the PR draft and unmerged pending review.
+
 ## Reuse existing checks
 
 The GitHub Actions workflow also runs the existing load generator self-test

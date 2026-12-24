@@ -58,6 +58,11 @@ namespace NosGm.Handler.Bazaar
             BazaarRecollectPlan committedPlan;
             lock (Session.Character.Inventory)
             {
+                if (!Session.Character.TrySaveEconomicCheckpoint())
+                {
+                    SendFailure(BazaarRecollectResult.StateChanged, listing, sourceDto);
+                    return;
+                }
                 if (!TryBuildPlan(listing, sourceDto, out BazaarRecollectPlan plan,
                         out BazaarRecollectResult planningResult))
                 {
@@ -67,8 +72,7 @@ namespace NosGm.Handler.Bazaar
                 }
 
                 BazaarRecollectResult result = BazaarRecollectService.Instance.Commit(plan.Commit);
-                if (result != BazaarRecollectResult.Success &&
-                    result != BazaarRecollectResult.AlreadyCommitted)
+                if (result != BazaarRecollectResult.Success)
                 {
                     LogReject("CommitRejected", packet, listing, sourceDto, result);
                     SendFailure(result, listing, sourceDto);
@@ -174,6 +178,8 @@ namespace NosGm.Handler.Bazaar
                     OperationId = Guid.NewGuid(),
                     BazaarItemId = listing.BazaarItemId,
                     SellerCharacterId = Session.Character.CharacterId,
+                    SellerSessionEpoch = Session.Character.EconomySessionEpoch,
+                SellerWalletRevisionBefore = Session.Character.PersistedWalletRevision,
                     BazaarItemInstanceId = listing.ItemInstanceId,
                     ItemVNum = source.ItemVNum,
                     ListingAmount = listing.Amount,
@@ -319,7 +325,10 @@ namespace NosGm.Handler.Bazaar
                 }
             }
 
+            Session.Character.TrackCommittedInventory(plan.ItemsBefore.Select(item => item.Id), plan.Commit.ItemsAfter);
             Session.Character.Gold = plan.Commit.GoldAfter;
+            Session.Character.PersistedGold = Session.Character.Gold;
+            Session.Character.PersistedWalletRevision = plan.Commit.SellerWalletRevisionAfter;
             Session.SendPacket(Session.Character.GenerateGold());
             Session.SendPacket(Session.Character.GenerateSay(
                 string.Format(Language.Instance.GetMessageFromKey("REMOVE_FROM_BAZAAR"),

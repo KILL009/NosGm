@@ -25,6 +25,9 @@ namespace NosGm.Data
 
         public long SellerCharacterId { get; set; }
 
+        public long SellerSessionEpoch { get; set; }
+        public string ExpectedItemVersion { get; set; }
+
         public Guid BazaarItemInstanceId { get; set; }
 
         public short ItemVNum { get; set; }

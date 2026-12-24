@@ -21,6 +21,9 @@ namespace NosGm.DAL.EF
 
         public long AccountId { get; set; }
 
+        public long EconomySessionEpoch { get; set; }
+        public long EconomySessionCharacterId { get; set; }
+
         public AuthorityType Authority { get; set; }
 
         public virtual ICollection<Character> Character { get; set; }       

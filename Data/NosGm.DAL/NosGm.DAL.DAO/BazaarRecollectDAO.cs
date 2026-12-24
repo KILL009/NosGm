@@ -55,12 +55,17 @@ namespace NosGm.DAL.DAO
 
                         BazaarItem listing = context.BazaarItem
                             .FirstOrDefault(item => item.BazaarItemId == request.BazaarItemId);
+                        if (!CharacterDAO.IsEconomySessionCurrent(context, request.SellerCharacterId, request.SellerSessionEpoch))
+                            return BazaarRecollectResult.StateChanged;
+
                         Character seller = context.Character
                             .FirstOrDefault(character => character.CharacterId == request.SellerCharacterId);
                         EfItemInstance source = context.ItemInstance
                             .FirstOrDefault(item => item.Id == request.BazaarItemInstanceId);
 
                         if (listing == null || seller == null || source == null ||
+                            (request.SellerSessionEpoch > 0 && !request.SellerWalletRevisionBefore.HasValue) ||
+                            (request.SellerWalletRevisionBefore.HasValue && request.SellerWalletRevisionBefore != seller.EconomyWalletRevision) ||
                             listing.SellerId != request.SellerCharacterId ||
                             listing.ItemInstanceId != request.BazaarItemInstanceId ||
                             listing.Price != request.UnitPrice ||
@@ -172,6 +177,15 @@ namespace NosGm.DAL.DAO
                         seller.Gold = goldAfter;
                         context.SaveChanges();
                         InsertOperation(context, request);
+                        if (request.RemainingAmount > 0)
+                        foreach (var after in afterById.Values)
+                        {
+                            var persisted = context.ItemInstance.First(item => item.Id == after.Id);
+                            context.Entry(persisted).Reload();
+                            after.PersistedVersion = ItemInstanceMapper.CaptureVersion(persisted);
+                        }
+                        context.Entry(seller).Reload();
+                        request.SellerWalletRevisionAfter = seller.EconomyWalletRevision;
                         transaction.Commit();
                         return BazaarRecollectResult.Success;
                     }
@@ -253,7 +267,7 @@ namespace NosGm.DAL.DAO
             foreach (ItemInstanceDTO before in beforeById.Values)
             {
                 EfItemInstance entity = context.ItemInstance.FirstOrDefault(item => item.Id == before.Id);
-                if (!SameState(entity, before, request.SellerCharacterId))
+                if ((request.SellerSessionEpoch > 0 && !ItemInstanceMapper.HasBaseline(before)) || !SameState(entity, before, request.SellerCharacterId))
                 {
                     return false;
                 }
@@ -296,6 +310,7 @@ namespace NosGm.DAL.DAO
         private static bool SameState(EfItemInstance entity, ItemInstanceDTO dto, long ownerCharacterId)
         {
             return entity != null &&
+                   (!ItemInstanceMapper.HasBaseline(dto) || dto.PersistedVersion == ItemInstanceMapper.CaptureVersion(entity)) &&
                    entity.CharacterId == ownerCharacterId &&
                    entity.ItemVNum == dto.ItemVNum &&
                    entity.Amount == dto.Amount &&
