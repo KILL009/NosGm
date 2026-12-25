@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+  <Target Name="RequirePilot" BeforeTargets="PrepareForBuild"
+          Condition="'$(NosGmNet11Pilot)' != 'true' Or '$(NosGmLegacyBuild)' == 'true'">
+    <Error Text="The isolated World pilot requires the modern .NET 11 profile." />
+  </Target>
+  <ItemGroup>
+    <ProjectReference Include="../NosGm.World.Runtime/NosGm.World.Runtime.csproj" />
+  </ItemGroup>
+</Project>

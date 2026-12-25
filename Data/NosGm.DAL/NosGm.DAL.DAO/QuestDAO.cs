@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -12,13 +14,26 @@ namespace NosGm.DAL.DAO
 {
     public class QuestDAO : IQuestDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public QuestDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public DeleteResult DeleteById(long id)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var deleteEntity = context.Quest.Find(id);
                     if (deleteEntity != null)
@@ -26,6 +41,9 @@ namespace NosGm.DAL.DAO
                         context.Quest.Remove(deleteEntity);
                         context.SaveChanges();
                     }
+#if NET11_0_OR_GREATER
+                    else return DeleteResult.NotFound;
+#endif
 
                     return DeleteResult.Deleted;
                 }
@@ -41,13 +59,17 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     context.Configuration.AutoDetectChangesEnabled = false;
                     foreach (var quest in questList)
                     {
                         var entity = new Quest();
+#if NET11_0_OR_GREATER
+                        if (!QuestMapper.ToQuest(quest, entity)) throw new ArgumentException("Null quest import entry.");
+#else
                         QuestMapper.ToQuest(quest, entity);
+#endif
                         context.Quest.Add(entity);
                     }
 
@@ -58,6 +80,9 @@ namespace NosGm.DAL.DAO
             catch (Exception e)
             {
                 Logger.Error(e);
+#if NET11_0_OR_GREATER
+                throw;
+#endif
             }
         }
 
@@ -65,7 +90,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var entity = context.Quest.Find(quest.QuestId);
 
@@ -76,13 +101,17 @@ namespace NosGm.DAL.DAO
             catch (Exception e)
             {
                 Logger.Error(string.Format(Language.Instance.GetMessageFromKey("INSERT_ERROR"), quest, e.Message), e);
+#if NET11_0_OR_GREATER
+                return null;
+#else
                 return quest;
+#endif
             }
         }
 
         public IEnumerable<QuestDTO> LoadAll()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<QuestDTO>();
                 foreach (var entity in context.Quest)
@@ -98,7 +127,7 @@ namespace NosGm.DAL.DAO
 
         public QuestDTO LoadById(long id)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var dto = new QuestDTO();
                 if (QuestMapper.ToQuestDTO(context.Quest.Find(id), dto)) return dto;

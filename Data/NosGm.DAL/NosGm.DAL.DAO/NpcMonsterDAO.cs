@@ -1,6 +1,8 @@
 using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -13,16 +15,48 @@ using System.Threading;
 namespace NosGm.DAL.DAO
 {
     public class NpcMonsterDAO : INpcMonsterDAO
+#if NET11_0_OR_GREATER
+        , IDisposable
+#endif
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+        private readonly DefinitionCacheLifetime<NpcMonsterDTO> _definitions;
+        private ICacheService<short, NpcMonsterDTO> _cache => _definitions.Cache;
+        private object _loadLock => _definitions.SyncRoot;
+        private int _isFullyLoaded;
+
+        public NpcMonsterDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+            _definitions = new DefinitionCacheLifetime<NpcMonsterDTO>(dto => dto.Clone());
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+
+        public void InvalidateCache()
+        {
+            using var operation = _definitions.Enter();
+            Volatile.Write(ref _isFullyLoaded, 0);
+            _cache.Clear();
+        }
+
+        public void Dispose() => _definitions.Dispose();
+#else
         private static readonly ICacheService<short, NpcMonsterDTO> _cache = new NosGm.DAL.EF.Cache.MemoryCacheService<short, NpcMonsterDTO>(dto => dto.Clone());
         private static int _isFullyLoaded;
         private static readonly object _loadLock = new object();
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
 
         #region Methods
 
         public IEnumerable<NpcMonsterDTO> FindByName(string name)
         {
-            using (var context = DataAccessHelper.CreateContext())
+#if NET11_0_OR_GREATER
+            using var operation = _definitions.Enter();
+#endif
+            using (var context = CreateContext())
             {
                 var result = new List<NpcMonsterDTO>();
                 foreach (var npcMonster in context.NpcMonster.Where(s =>
@@ -39,15 +73,22 @@ namespace NosGm.DAL.DAO
 
         public void Insert(List<NpcMonsterDTO> npcMonsters)
         {
+#if NET11_0_OR_GREATER
+            using var operation = _definitions.Enter();
+#endif
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     context.Configuration.AutoDetectChangesEnabled = false;
                     foreach (var Item in npcMonsters)
                     {
                         var entity = new NpcMonster();
+#if NET11_0_OR_GREATER
+                        if (!NpcMonsterMapper.ToNpcMonster(Item, entity)) throw new ArgumentException("Null definition or relationship in batch.");
+#else
                         NpcMonsterMapper.ToNpcMonster(Item, entity);
+#endif
                         context.NpcMonster.Add(entity);
                     }
 
@@ -64,17 +105,27 @@ namespace NosGm.DAL.DAO
             catch (Exception e)
             {
                 Logger.Error(e);
+#if NET11_0_OR_GREATER
+                throw;
+#endif
             }
         }
 
         public NpcMonsterDTO Insert(NpcMonsterDTO npc)
         {
+#if NET11_0_OR_GREATER
+            using var operation = _definitions.Enter();
+#endif
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var entity = new NpcMonster();
+#if NET11_0_OR_GREATER
+                    if (!NpcMonsterMapper.ToNpcMonster(npc, entity)) return null;
+#else
                     NpcMonsterMapper.ToNpcMonster(npc, entity);
+#endif
                     context.NpcMonster.Add(entity);
                     context.SaveChanges();
                     if (NpcMonsterMapper.ToNpcMonsterDTO(entity, npc))
@@ -98,9 +149,12 @@ namespace NosGm.DAL.DAO
 
         public SaveResult InsertOrUpdate(ref NpcMonsterDTO npcMonster)
         {
+#if NET11_0_OR_GREATER
+            using var operation = _definitions.Enter();
+#endif
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var npcMonsterVNum = npcMonster.NpcMonsterVNum;
                     var entity = context.NpcMonster.FirstOrDefault(c => c.NpcMonsterVNum.Equals(npcMonsterVNum));
@@ -108,6 +162,9 @@ namespace NosGm.DAL.DAO
                     if (entity == null)
                     {
                         npcMonster = insert(npcMonster, context);
+#if NET11_0_OR_GREATER
+                        if (npcMonster == null) return SaveResult.Error;
+#endif
                         if (npcMonster != null)
                         {
                             lock (_loadLock)
@@ -119,6 +176,9 @@ namespace NosGm.DAL.DAO
                     }
 
                     npcMonster = update(entity, npcMonster, context);
+#if NET11_0_OR_GREATER
+                    if (npcMonster == null) return SaveResult.Error;
+#endif
                     if (npcMonster != null)
                     {
                         lock (_loadLock)
@@ -131,15 +191,22 @@ namespace NosGm.DAL.DAO
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error($"NPC/monster definition save failed ({e.GetType().Name}).");
+#else
                 Logger.Error(
                     string.Format(Language.Instance.GetMessageFromKey("UPDATE_NPCMONSTER_ERROR"),
                         npcMonster.NpcMonsterVNum, e.Message), e);
+#endif
                 return SaveResult.Error;
             }
         }
 
         public IEnumerable<NpcMonsterDTO> LoadAll()
         {
+#if NET11_0_OR_GREATER
+            using var operation = _definitions.Enter();
+#endif
             lock (_loadLock)
             {
                 if (Volatile.Read(ref _isFullyLoaded) == 1)
@@ -147,7 +214,7 @@ namespace NosGm.DAL.DAO
                     return _cache.GetAll().ToList();
                 }
 
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var result = new List<NpcMonsterDTO>();
                     var cacheItems = new List<KeyValuePair<short, NpcMonsterDTO>>();
@@ -166,10 +233,19 @@ namespace NosGm.DAL.DAO
             }
         }
 
-        public CacheStatisticsSnapshot GetCacheStatistics() => _cache.GetStatistics();
+        public CacheStatisticsSnapshot GetCacheStatistics()
+        {
+#if NET11_0_OR_GREATER
+            using var operation = _definitions.Enter();
+#endif
+            return _cache.GetStatistics();
+        }
 
         public NpcMonsterDTO LoadByVNum(short npcMonsterVNum)
         {
+#if NET11_0_OR_GREATER
+            using var operation = _definitions.Enter();
+#endif
             try
             {
                 if (_cache.TryGetValue(npcMonsterVNum, out var cachedDto))
@@ -184,7 +260,7 @@ namespace NosGm.DAL.DAO
                         return cachedDto;
                     }
 
-                    using (var context = DataAccessHelper.CreateContext())
+                    using (var context = CreateContext())
                     {
                         var dto = new NpcMonsterDTO();
                         if (NpcMonsterMapper.ToNpcMonsterDTO(

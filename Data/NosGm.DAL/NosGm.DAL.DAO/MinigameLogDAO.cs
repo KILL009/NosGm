@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -14,6 +16,62 @@ namespace NosGm.DAL.DAO
 {
     public class MinigameLogDAO : IMinigameLogDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public MinigameLogDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+
+        public SaveResult InsertOrUpdate(ref MinigameLogDTO minigameLog)
+        {
+            if (minigameLog == null) return SaveResult.Error;
+            try
+            {
+                using var context = CreateContext();
+                using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
+                var id = minigameLog.MinigameLogId;
+                var entity = id == 0 ? null : context.MinigameLog.Find(id);
+                if (id != 0 && (entity == null || entity.CharacterId != minigameLog.CharacterId))
+                    return SaveResult.Error;
+                bool inserting = entity == null;
+                if (inserting)
+                {
+                    entity = new MinigameLog();
+                    context.MinigameLog.Add(entity);
+                }
+                if (!MinigameLogMapper.ToMinigameLog(minigameLog, entity)) return SaveResult.Error;
+                context.SaveChanges();
+                transaction.Commit();
+                MinigameLogMapper.ToMinigameLogDTO(entity, minigameLog);
+                return inserting ? SaveResult.Inserted : SaveResult.Updated;
+            }
+            catch (Exception e) { Logger.Error(e); return SaveResult.Error; }
+        }
+
+        public IEnumerable<MinigameLogDTO> LoadByCharacterId(long characterId)
+        {
+            using var context = CreateContext();
+            var result = new List<MinigameLogDTO>();
+            foreach (var entity in context.MinigameLog.Where(x => x.CharacterId == characterId))
+            {
+                var dto = new MinigameLogDTO();
+                MinigameLogMapper.ToMinigameLogDTO(entity, dto);
+                result.Add(dto);
+            }
+            return result;
+        }
+
+        public MinigameLogDTO LoadById(long minigameLogId)
+        {
+            using var context = CreateContext();
+            var dto = new MinigameLogDTO();
+            return MinigameLogMapper.ToMinigameLogDTO(context.MinigameLog.Find(minigameLogId), dto) ? dto : null;
+        }
+#else
         #region Methods
 
         public SaveResult InsertOrUpdate(ref MinigameLogDTO minigameLog)
@@ -118,5 +176,6 @@ namespace NosGm.DAL.DAO
         }
 
         #endregion
+#endif
     }
 }

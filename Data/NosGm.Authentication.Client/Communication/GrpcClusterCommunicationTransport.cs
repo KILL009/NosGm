@@ -174,6 +174,76 @@ namespace NosGm.Communication.Client
             return ToTransportResult(response.Result);
         }
 
+        public async Task<CommunicationTransportResultCode> AdmitWorldAccountAsync(
+            Guid worldId, long accountId, int sessionId, string peerAddress, Guid admissionId,
+            CancellationToken cancellationToken)
+        {
+            ThrowIfDisposed();
+            DateTime deadline = CreateDeadline(out WireV1.RequestContext context);
+            var response = await _client.AdmitWorldAccountAsync(new WireV1.AdmitWorldAccountRequest
+            {
+                Context = context,
+                WorldId = worldId.ToString("D"),
+                AccountId = accountId,
+                SessionId = sessionId,
+                IpAddress = peerAddress ?? string.Empty,
+                AdmissionId = admissionId.ToString("D")
+            }, deadline: deadline, cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
+            return ToTransportResult(response.Result);
+        }
+
+        public async Task<CommunicationTransportResultCode> ReleaseWorldAccountAsync(
+            Guid worldId, long accountId, int sessionId, Guid admissionId, bool preserveSessionRegistration,
+            CancellationToken cancellationToken)
+        {
+            ThrowIfDisposed();
+            DateTime deadline = CreateDeadline(out WireV1.RequestContext context);
+            var response = await _client.ReleaseWorldAccountAsync(new WireV1.ReleaseWorldAccountRequest
+            {
+                Context = context,
+                WorldId = worldId.ToString("D"),
+                AccountId = accountId,
+                SessionId = sessionId,
+                AdmissionId = admissionId.ToString("D"),
+                PreserveSessionRegistration = preserveSessionRegistration
+            }, deadline: deadline, cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
+            return ToTransportResult(response.Result);
+        }
+
+        public async Task<CommunicationTransportResultCode> PulseWorldAdmissionAsync(
+            Guid worldId, long accountId, int sessionId, Guid admissionId, CancellationToken cancellationToken)
+        {
+            ThrowIfDisposed();
+            DateTime deadline = CreateDeadline(out WireV1.RequestContext context);
+            var response = await _client.PulseWorldAdmissionAsync(new WireV1.WorldAdmissionRequest
+            {
+                Context = context,
+                WorldId = worldId.ToString("D"),
+                AccountId = accountId,
+                SessionId = sessionId,
+                AdmissionId = admissionId.ToString("D")
+            }, deadline: deadline, cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
+            return ToTransportResult(response.Result);
+        }
+
+        public async Task<CommunicationTransportResultCode> BindWorldAdmissionCharacterAsync(
+            Guid worldId, long accountId, int sessionId, Guid admissionId, long characterId,
+            CancellationToken cancellationToken)
+        {
+            ThrowIfDisposed();
+            DateTime deadline = CreateDeadline(out WireV1.RequestContext context);
+            var response = await _client.BindWorldAdmissionCharacterAsync(new WireV1.WorldAdmissionCharacterRequest
+            {
+                Context = context,
+                WorldId = worldId.ToString("D"),
+                AccountId = accountId,
+                SessionId = sessionId,
+                AdmissionId = admissionId.ToString("D"),
+                CharacterId = characterId
+            }, deadline: deadline, cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
+            return ToTransportResult(response.Result);
+        }
+
         public async Task<CommunicationTransportResultCode>
             DisconnectAccountAsync(
                 long accountId,

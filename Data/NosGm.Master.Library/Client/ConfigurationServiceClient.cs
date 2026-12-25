@@ -13,7 +13,9 @@ namespace NosGm.Master.Library.Client
     public sealed class ConfigurationServiceClient : IDisposable
     {
         private static readonly object MutationRoot = new object();
+#if !NET11_0_OR_GREATER
         private static ConfigurationServiceClient _instance;
+#endif
 
         private readonly GrpcClusterConfigurationTransport _transport;
         private readonly ConfigurationGrpcSubscriber _subscriber;
@@ -21,10 +23,21 @@ namespace NosGm.Master.Library.Client
         private readonly Task _subscriberTask;
         private int _disposed;
 
+#if !NET11_0_OR_GREATER
         private ConfigurationServiceClient()
+            : this(AuthenticationGrpcClientOptions.Load(ClusterNodeRole.World))
         {
-            AuthenticationGrpcClientOptions options =
-                AuthenticationGrpcClientOptions.Load(ClusterNodeRole.World);
+        }
+#else
+        // A modern host owns this facade and its subscriber lifetime.
+        // The transport still validates the World role and mTLS configuration.
+        public static ConfigurationServiceClient Create(
+            AuthenticationGrpcClientOptions options) =>
+            new ConfigurationServiceClient(options);
+#endif
+
+        private ConfigurationServiceClient(AuthenticationGrpcClientOptions options)
+        {
             _transport = new GrpcClusterConfigurationTransport(options);
             _subscriber = new ConfigurationGrpcSubscriber(
                 _transport,
@@ -61,8 +74,10 @@ namespace NosGm.Master.Library.Client
 
         public event EventHandler ConfigurationUpdate;
 
+#if !NET11_0_OR_GREATER
         public static ConfigurationServiceClient Instance =>
             _instance ?? (_instance = new ConfigurationServiceClient());
+#endif
 
         // Compatibility façade for the existing World startup sequence. The
         // key is deliberately not used: caller identity and authorization are

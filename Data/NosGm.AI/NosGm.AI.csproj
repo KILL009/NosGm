@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <TargetFramework>net481</TargetFramework>
+    <TargetFramework Condition="'$(NosGmNet11Pilot)' == 'true' And '$(NosGmLegacyBuild)' != 'true'">net11.0</TargetFramework>
     <RootNamespace>NosGm.AI</RootNamespace>
     <AssemblyName>NosGm.AI</AssemblyName>
   </PropertyGroup>

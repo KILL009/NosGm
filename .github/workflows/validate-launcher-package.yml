@@ -15,34 +15,55 @@ permissions:
 
 jobs:
   package-smoke-test:
+    name: Package smoke test (.NET ${{ matrix.version }})
     runs-on: windows-2022
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['10', '11']
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
 
       - name: Set up .NET 10
+        if: matrix.version == '10'
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
+
+      - name: Set up pinned .NET 11
+        if: matrix.version == '11'
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: eng/dotnet11/global.json
 
       - name: Generate ephemeral release key
         shell: pwsh
         run: |
           $root = Join-Path $env:RUNNER_TEMP "nosgm-launcher-package"
           New-Item -ItemType Directory -Path $root -Force | Out-Null
-          dotnet run --project Launcher/src/NosGM.ManifestBuilder --configuration Release -- keygen `
-            --private-key (Join-Path $root "private.pem") `
-            --public-key (Join-Path $root "public.pem")
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $builder = Join-Path $PWD "Launcher/src/NosGM.ManifestBuilder/NosGM.ManifestBuilder.csproj"
+          $pilot = if ('${{ matrix.version }}' -eq '11') { 'true' } else { 'false' }
+          if ($pilot -eq 'true') { Push-Location eng/dotnet11 }
+          try {
+            dotnet run --project $builder --configuration Release "-p:NosGmNet11Pilot=$pilot" -p:NuGetAudit=true -- keygen `
+              --private-key (Join-Path $root "private.pem") `
+              --public-key (Join-Path $root "public.pem")
+            if ($LASTEXITCODE -ne 0) { throw "Ephemeral key generation failed." }
+          } finally {
+            if ($pilot -eq 'true') { Pop-Location }
+          }
 
       - name: Publish and verify clean launcher package
         shell: pwsh
         run: |
           $root = Join-Path $env:RUNNER_TEMP "nosgm-launcher-package"
           $package = Join-Path $root "output"
+          $pilot = '${{ matrix.version }}' -eq '11'
           ./Launcher/scripts/publish-launcher.ps1 `
+            -Net11Pilot:$pilot `
             -Version "0.0.0-ci" `
             -ManifestUri "https://updates.example.test/nosgm/release-manifest.json" `
             -ContentBaseUri "https://updates.example.test/nosgm/content/" `

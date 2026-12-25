@@ -70,7 +70,7 @@ static string ReadRequiredEnvironment(string variableName)
 
 static AuthenticationGrpcClientOptions LoadLiveClientOptions(
     ClusterNodeRole role,
-    string roleName)
+    string roleName, string instanceId = null)
 {
     string prefix =
         "NOSGM_AUTH_GRPC_LIVE_" + roleName.ToUpperInvariant();
@@ -92,7 +92,7 @@ static AuthenticationGrpcClientOptions LoadLiveClientOptions(
                     AuthenticationGrpcClientOptions
                         .TrustedRootCertificatePathVariable),
             AuthenticationGrpcClientOptions.CallerInstanceIdVariable =>
-                "acceptance-" + roleName.ToLowerInvariant() + "-1",
+                instanceId ?? ("acceptance-" + roleName.ToLowerInvariant() + "-1"),
             AuthenticationGrpcClientOptions.DeadlineVariable => "10000",
             AuthenticationGrpcClientOptions.WireModeVariable =>
                 Environment.GetEnvironmentVariable(
@@ -289,8 +289,254 @@ static async Task RunLiveGrpcAcceptanceAsync()
             timeout.Token),
         "A revoked live World permit cannot be consumed");
 
+    await RunWorldPermitAdmissionAcceptanceAsync(login, timeout.Token);
+    await RunAtomicWorldAdmissionAcceptanceAsync(login, timeout.Token);
     Console.WriteLine(
         "Live NosGM authentication gRPC acceptance completed successfully.");
+}
+
+// Exercise the production admission client against both actual authoritative
+// gRPC services, not a permissive mock or alternate ticket store.
+static async Task RunWorldPermitAdmissionAcceptanceAsync(
+    GrpcGameforgeAuthenticationTransport login, CancellationToken token)
+{
+    var options = LoadLiveClientOptions(ClusterNodeRole.World, "World");
+    using var admission = new WorldPermitAdmissionClient(options);
+    using var communication = new NosGm.Communication.Client.GrpcClusterCommunicationTransport(
+        LoadLiveClientOptions(ClusterNodeRole.Login, "Login"));
+    AssertThrows<InvalidOperationException>(() =>
+        new WorldPermitAdmissionClient(LoadLiveClientOptions(ClusterNodeRole.Login, "Login")),
+        "World admission rejects the Login identity");
+
+    const long account = 9100451;
+    const int session = 61991;
+    var peer = System.Net.IPAddress.Loopback;
+
+    async Task IssueAsync()
+    {
+        AssertEqual(AuthenticationTransportResultCode.Success,
+            await login.IssueWorldPermitAsync(account, session, peer.ToString(), token),
+            "Live admission test issues a new permit");
+    }
+
+    try
+    {
+        await IssueAsync();
+        AssertEqual(false, await admission.VerifyAsync(account, session, peer, token),
+            "Permit alone cannot authorize an unregistered account");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Success,
+            await communication.RegisterAccountLoginAsync(account, session, peer.ToString(), token),
+            "Live admission test registers exact account/session");
+        AssertEqual(false, await admission.VerifyAsync(account, session + 1, peer, token),
+            "Admission rejects a different session");
+        AssertEqual(false, await admission.VerifyAsync(account, session, System.Net.IPAddress.Any, token),
+            "Admission rejects an unspecified peer address");
+        // The invalid/unregistered requests must not have consumed the permit.
+        using (var cancelled = new CancellationTokenSource())
+        {
+            cancelled.Cancel();
+            try
+            {
+                await admission.VerifyAsync(account, session, peer, cancelled.Token);
+                throw new InvalidOperationException("Cancelled admission was unexpectedly accepted.");
+            }
+            catch (OperationCanceledException) { }
+        }
+        AssertEqual(true, await admission.VerifyAsync(account, session, peer, token),
+            "Registered account/session and peer-bound permit authorize the entry");
+        AssertEqual(false, await admission.VerifyAsync(account, session, peer, token),
+            "Admission rejects replay of a consumed permit");
+
+        await IssueAsync();
+        bool[] contenders = await Task.WhenAll(
+            admission.VerifyAsync(account, session, peer, token),
+            admission.VerifyAsync(account, session, peer, token));
+        AssertEqual(1, contenders.Count(accepted => accepted),
+            "Concurrent live permit admission has exactly one winner");
+
+        await IssueAsync();
+        AssertEqual(false, await admission.VerifyAsync(account, session,
+            System.Net.IPAddress.Parse("127.0.0.2"), token),
+            "Admission rejects wrong peer address");
+        AssertEqual(false, await admission.VerifyAsync(account, session, peer, token),
+            "Existing authority invalidates mismatched-IP permits; fresh entry required");
+
+        await IssueAsync();
+        AssertEqual(AuthenticationTransportResultCode.Success,
+            await login.RevokeWorldPermitAsync(account, session, token), "Live admission permit revoked");
+        AssertEqual(false, await admission.VerifyAsync(account, session, peer, token),
+            "Admission rejects revoked permit");
+        Console.WriteLine("[PASS] Foundation 19.0 live World permit admission, registration, peer identity, cancellation, replay and concurrency.");
+    }
+    finally
+    {
+        await login.RevokeWorldPermitAsync(account, session, token);
+        await communication.DisconnectAccountAsync(account, session, false, token);
+    }
+}
+
+// Exercise the additive authority RPC in both real gRPC wire modes.
+// No live accounts, credentials or client assets are used.
+static async Task RunAtomicWorldAdmissionAcceptanceAsync(
+    GrpcGameforgeAuthenticationTransport login, CancellationToken token)
+{
+    var worldOptions = LoadLiveClientOptions(ClusterNodeRole.World, "World");
+    var loginOptions = LoadLiveClientOptions(ClusterNodeRole.Login, "Login");
+    using var admission = new WorldPermitAdmissionClient(worldOptions);
+    using var world = new NosGm.Communication.Client.GrpcClusterCommunicationTransport(worldOptions);
+    using var other = new WorldPermitAdmissionClient(LoadLiveClientOptions(
+        ClusterNodeRole.World, "World", "foundation20-other-world"));
+    using var wrongOwner = new NosGm.Communication.Client.GrpcClusterCommunicationTransport(
+        LoadLiveClientOptions(ClusterNodeRole.World, "World", "foundation20-other-world"));
+    using var communication = new NosGm.Communication.Client.GrpcClusterCommunicationTransport(loginOptions);
+    var worldId = Guid.NewGuid();
+    const long account = 9100471;
+    const int session = 61993;
+    var peer = System.Net.IPAddress.Loopback;
+    var firstLease = Guid.NewGuid();
+    var secondLease = Guid.NewGuid();
+    var nextLease = Guid.NewGuid();
+    var attemptedLeases = new[] { firstLease, secondLease, nextLease };
+
+    async Task IssueAsync()
+    {
+        AssertEqual(AuthenticationTransportResultCode.Success,
+            await login.IssueWorldPermitAsync(account, session, peer.ToString(), token), "Atomic test issues permit");
+    }
+
+    try
+    {
+        await IssueAsync();
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.NotFound,
+            await admission.AdmitAsync(worldId, account, session, peer, firstLease, token),
+            "Unregistered World/account cannot consume permit");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Success,
+            (await world.RegisterWorldServerAsync(worldId, peer.ToString(), 16401, 1, "foundation20", token)).Result,
+            "World identity registers an isolated channel");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.NotFound,
+            await admission.AdmitAsync(worldId, account, session, peer, firstLease, token),
+            "Registered World without account still cannot consume permit");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Success,
+            await communication.RegisterAccountLoginAsync(account, session, peer.ToString(), token),
+            "Login registers exact account before atomic admission");
+
+        await AssertPermissionDeniedAsync(async () =>
+        {
+            await communication.AdmitWorldAccountAsync(worldId, account, session, peer.ToString(), firstLease, token);
+        }, "Login certificate cannot invoke atomic World admission");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.InvalidRequest,
+            await world.AdmitWorldAccountAsync(worldId, account, session, peer.ToString(), Guid.Empty, token),
+            "Authority rejects empty admission identifier");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Unauthorized,
+            await other.AdmitAsync(worldId, account, session, peer, firstLease, token),
+            "Different World instance cannot acquire registered World lease");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.NotFound,
+            await admission.AdmitAsync(worldId, account, session + 1, peer, firstLease, token),
+            "Mismatched session cannot consume permit");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Unauthorized,
+            await admission.AdmitAsync(worldId, account, session, System.Net.IPAddress.Parse("127.0.0.2"), firstLease, token),
+            "Registered peer mismatch cannot consume permit");
+
+        var outcomes = await Task.WhenAll(
+            admission.AdmitAsync(worldId, account, session, peer, firstLease, token),
+            admission.AdmitAsync(worldId, account, session, peer, secondLease, token));
+        var success = NosGm.Communication.Client.CommunicationTransportResultCode.Success;
+        var conflict = NosGm.Communication.Client.CommunicationTransportResultCode.Conflict;
+        AssertEqual(1, outcomes.Count(result => result == success), "Exactly one concurrent atomic account binding");
+        AssertEqual(1, outcomes.Count(result => result == conflict), "Losing concurrent binding fails closed");
+        Guid winner = outcomes[0] == success ? firstLease : secondLease;
+        Guid loser = winner == firstLease ? secondLease : firstLease;
+        AssertEqual(true, (await world.IsAccountConnectedAsync(account, token)).Value,
+            "Authority reports the bound account connected");
+        AssertEqual(conflict, await world.ConnectAccountAsync(worldId, account, session, token),
+            "Legacy connect cannot adopt a modern bound account");
+        AssertEqual(conflict, await world.DisconnectAccountAsync(account, session, true, token),
+            "Legacy release cannot clear a modern admission");
+        AssertEqual(conflict, await world.ConnectCharacterAsync(worldId, account, session, 9100472, token),
+            "Legacy character selection cannot bypass modern lease");
+        AssertEqual(conflict, await admission.ReleaseAsync(worldId, account, session, loser, true, token),
+            "Losing lease cannot release the winner");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Unauthorized,
+            await other.ReleaseAsync(worldId, account, session, winner, true, token),
+            "Different World instance cannot release the winner");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Unauthorized,
+            await wrongOwner.UnregisterWorldServerAsync(worldId, token),
+            "Different World instance cannot unregister a World with active modern lease");
+
+        AssertEqual(conflict, await world.PulseAccountAsync(account, session, token),
+            "Legacy heartbeat cannot renew modern admission");
+        await AssertPermissionDeniedAsync(async () =>
+        {
+            await communication.PulseWorldAdmissionAsync(worldId, account, session, winner, token);
+        }, "Login certificate cannot pulse World admission");
+        await AssertPermissionDeniedAsync(async () =>
+        {
+            await communication.BindWorldAdmissionCharacterAsync(worldId, account, session, winner, 9100472, token);
+        }, "Login certificate cannot bind World character");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.InvalidRequest,
+            await world.PulseWorldAdmissionAsync(worldId, account, session, Guid.Empty, token),
+            "Authority rejects empty heartbeat lease");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.InvalidRequest,
+            await world.BindWorldAdmissionCharacterAsync(worldId, account, session, winner, 0, token),
+            "Authority rejects invalid character");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Unauthorized,
+            await other.PulseAsync(worldId, account, session, winner, token),
+            "Different World instance cannot renew lease");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Unauthorized,
+            await other.BindCharacterAsync(worldId, account, session, winner, 9100472, token),
+            "Different World instance cannot bind character");
+        AssertEqual(conflict, await admission.PulseAsync(worldId, account, session, loser, token),
+            "Losing lease cannot renew winner");
+        AssertEqual(conflict, await admission.BindCharacterAsync(worldId, account, session, loser, 9100472, token),
+            "Losing lease cannot bind character");
+        AssertEqual(success, await admission.PulseAsync(worldId, account, session, winner, token), "Exact lease heartbeat");
+        var selections = await Task.WhenAll(
+            admission.BindCharacterAsync(worldId, account, session, winner, 9100472, token),
+            admission.BindCharacterAsync(worldId, account, session, winner, 9100473, token));
+        AssertEqual(1, selections.Count(result => result == success), "Exactly one concurrent character reservation");
+        AssertEqual(1, selections.Count(result => result == conflict), "Competing character reservation rejected");
+        long selected = selections[0] == success ? 9100472 : 9100473;
+        AssertEqual(success, await admission.BindCharacterAsync(worldId, account, session, winner, selected, token),
+            "Exact character bind is idempotent");
+
+        await IssueAsync();
+        AssertEqual(conflict, await admission.AdmitAsync(worldId, account, session, peer, nextLease, token),
+            "A new permit cannot replace an active lease");
+        AssertEqual(success, await admission.ReleaseAsync(worldId, account, session, winner, true, token),
+            "Exact lease release preserves login registration");
+        AssertEqual(success, await admission.AdmitAsync(worldId, account, session, peer, nextLease, token),
+            "Rejected occupied attempt did not consume the next permit");
+        AssertEqual(conflict, await admission.ReleaseAsync(worldId, account, session, winner, false, token),
+            "Stale release cannot clear replacement lease");
+        AssertEqual(true, (await world.IsAccountConnectedAsync(account, token)).Value,
+            "Replacement lease survives stale teardown");
+        AssertEqual(conflict, await admission.PulseAsync(worldId, account, session, winner, token),
+            "Old heartbeat cannot renew replacement lease");
+        AssertEqual(conflict, await admission.BindCharacterAsync(worldId, account, session, winner, selected, token),
+            "Old character bind cannot affect replacement lease");
+        AssertEqual(success, await admission.BindCharacterAsync(worldId, account, session, nextLease, selected, token),
+            "Replacement lease can reserve character after exact release");
+        AssertEqual(success, await admission.PulseAsync(worldId, account, session, nextLease, token),
+            "Replacement lease has its own heartbeat");
+        AssertEqual(success, await admission.ReleaseAsync(worldId, account, session, nextLease, false, token),
+            "Exact final release deletes login registration");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.NotFound,
+            await admission.PulseAsync(worldId, account, session, nextLease, token),
+            "Deleted lease cannot be renewed");
+        Console.WriteLine("[PASS] Foundation 21.0 live lease-aware renewal and exclusive character reservation.");
+        AssertEqual(false, (await communication.IsAccountSessionRegisteredAsync(account, session, token)).Value,
+            "Released account registration is absent");
+        Console.WriteLine("[PASS] Foundation 20.0 live atomic World permit and account binding, owner scope, concurrent claims and exact lease release.");
+    }
+    finally
+    {
+        // Use exact attempted lease ids; never clean up an unrelated newer lease.
+        foreach (Guid lease in attemptedLeases)
+            await admission.ReleaseAsync(worldId, account, session, lease, false, token);
+        await communication.DisconnectAccountAsync(account, session, false, token);
+        await login.RevokeWorldPermitAsync(account, session, token);
+        await world.UnregisterWorldServerAsync(worldId, token);
+    }
 }
 
 AssertEqual(

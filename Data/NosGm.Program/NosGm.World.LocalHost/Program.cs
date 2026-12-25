@@ -1,0 +1,356 @@
+using System.Data.Entity.Infrastructure;
+using System.Net;
+using Microsoft.Data.SqlClient;
+using NosGm.Cluster.Contracts.V1;
+using NosGm.Communication.Client;
+using NosGm.Core.Networking.Modern;
+using NosGm.DAL;
+using NosGm.DAL.EF;
+using NosGm.Data;
+using NosGm.Domain;
+using NosGm.Master.Library.Client;
+using NosGm.World.Runtime;
+using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
+
+if (args.Length != 3 || args[0] != "--isolated" || !Guid.TryParseExact(args[1], "N", out var run) ||
+    run == Guid.Empty || !int.TryParse(args[2], out int limit) || limit is < 1 or > 250 ||
+    !Console.IsInputRedirected || !Console.IsOutputRedirected || !OperatingSystem.IsWindows())
+{
+    Console.Error.WriteLine("Explicit private Windows session and connection limit required.");
+    return 2;
+}
+
+string stage = "configuration";
+try
+{
+    var options = LocalIdentity.For(ClusterNodeRole.World);
+    using var world = new GrpcClusterCommunicationTransport(options);
+    using var authority = new ModernWorldPermitAdmission(options);
+    string channelText = Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL");
+    int channel = channelText == null ? 0 : int.Parse(channelText);
+    if (channel is < 0 or > 2) throw new InvalidOperationException();
+    bool shared = Environment.GetEnvironmentVariable("NOSGM_SHARED_LAB") == "1";
+    bool owner = !shared || channel == 0;
+    string Marker(string name) => Path.Combine(Path.GetTempPath(), $"NosGM401_{run:N}", "barrier", name);
+    async Task WaitFor(string name)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        while (!File.Exists(Marker(name))) await Task.Delay(100, deadline.Token);
+    }
+    if (shared && (Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNELS") != "3" ||
+        channelText == null || limit is not (10 or 84) || Environment.GetEnvironmentVariable("NOSGM_MEASURE_WORLD") != "1" ||
+        !Directory.Exists(Path.GetDirectoryName(Marker("seeded"))))) throw new InvalidOperationException();
+    if (!owner) await WaitFor("seeded");
+    Guid catalog = shared ? run : Guid.NewGuid();
+    // The caller cannot supply a connection string, database name or attach path.
+    var builder = new SqlConnectionStringBuilder(
+        $@"Data Source=(localdb)\NosGM401_{run:N};Initial Catalog=NosGM401_{catalog:N};" +
+        "Integrated Security=True;Pooling=False;Connect Timeout=20;Encrypt=True;TrustServerCertificate=True");
+    NosGmContext Open() => new(new SqlConnection(builder.ConnectionString));
+    // This private instance belongs exclusively to this run. Never reset its counters.
+    (long Log, long Locks, long Io) Waits()
+    {
+        using var monitor = new SqlConnection(builder.ConnectionString);
+        monitor.Open();
+        using var cmd = monitor.CreateCommand();
+        cmd.CommandTimeout = 5;
+        cmd.CommandText = @"SELECT
+            SUM(CASE WHEN wait_type = 'WRITELOG' THEN wait_time_ms ELSE 0 END),
+            SUM(CASE WHEN wait_type LIKE 'LCK[_]M[_]%' THEN wait_time_ms ELSE 0 END),
+            SUM(CASE WHEN wait_type LIKE 'PAGEIOLATCH[_]%' THEN wait_time_ms ELSE 0 END)
+            FROM sys.dm_os_wait_stats";
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) throw new InvalidOperationException("Missing SQL wait counters");
+        return (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
+    }
+    long Deadlocks()
+    {
+        using var db = Open();
+        return db.Database.SqlQuery<long>(@"SELECT COALESCE(MAX(cntr_value), CONVERT(bigint,-1))
+            FROM sys.dm_os_performance_counters WHERE counter_name='Number of Deadlocks/sec'
+            AND instance_name='_Total' AND object_name LIKE '%:Locks'").Single();
+    }
+    Dictionary<int, (string Kind, string Drive, long Writes, long Bytes, long Stall, long Pages)> FileCounters()
+    {
+        using var db = new SqlConnection(builder.ConnectionString);
+        db.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandTimeout = 5;
+        cmd.CommandText = @"SELECT f.file_id, f.type_desc,
+            CASE WHEN LEFT(f.physical_name,2) LIKE '[A-Za-z]:' THEN LEFT(f.physical_name,2) ELSE '?' END,
+            v.num_of_writes, v.num_of_bytes_written, v.io_stall_write_ms, CONVERT(bigint,f.size)
+            FROM sys.database_files AS f
+            JOIN sys.dm_io_virtual_file_stats(DB_ID(), NULL) AS v ON v.file_id=f.file_id
+            WHERE f.type IN (0,1)";
+        using var reader = cmd.ExecuteReader();
+        var result = new Dictionary<int, (string, string, long, long, long, long)>();
+        while (reader.Read())
+            result.Add(reader.GetInt32(0), (reader.GetString(1), reader.GetString(2), reader.GetInt64(3),
+                reader.GetInt64(4), reader.GetInt64(5), reader.GetInt64(6)));
+        return result;
+    }
+    stage = "fresh schema";
+    using var schema = Open();
+    if (!builder.EquivalentTo(new SqlConnectionStringBuilder(schema.Database.Connection.ConnectionString)) ||
+        schema.Database.Exists() == owner) throw new InvalidOperationException();
+    var model = ((IObjectContextAdapter)schema).ObjectContext;
+    bool measure = Environment.GetEnvironmentVariable("NOSGM_MEASURE_WORLD") == "1";
+    bool pooling = Environment.GetEnvironmentVariable("NOSGM_LAB_SQL_POOLING") != "0";
+    string runtimeSql = new SqlConnectionStringBuilder(builder.ConnectionString) { Pooling = pooling }.ConnectionString;
+    if (owner) model.CreateDatabase();
+    try
+    {
+        // Lab A/B switch. Only runtime operations pool; schema creation, fixtures
+        // and readback keep the unpooled string so nothing else changes.
+        using var fixtures = new RuntimePersistenceScope(Open);
+        stage = "isolated fixtures";
+        if (owner)
+        {
+            var grid = new byte[4 + 32 * 32];
+            grid[0] = grid[2] = 32;
+            if (fixtures.Definitions.Maps.Insert(new MapDTO { MapId = 20001, GridMapId = 20001,
+                Name = "Private401", Data = grid }) == null) throw new InvalidOperationException();
+            // Channels share one authority, so account names and ids must not collide.
+            for (int seed = 0; seed < (shared ? 3 : 1); seed++)
+            using (var db = Open())
+            {
+                // Never-used identity on a fresh table: the first row takes this value.
+                if (!shared && channel > 0)
+                {
+                    // Fixed statements only, on the new private catalog. The shared
+                    // authority checks character uniqueness across all worlds too.
+                    db.Database.ExecuteSqlCommand(channel == 1
+                        ? "DBCC CHECKIDENT ('dbo.Account', RESEED, 1001); DBCC CHECKIDENT ('dbo.Character', RESEED, 1001);"
+                        : "DBCC CHECKIDENT ('dbo.Account', RESEED, 2001); DBCC CHECKIDENT ('dbo.Character', RESEED, 2001);");
+                }
+                string suffix = shared ? seed.ToString() : channelText;
+                for (int i = 0; i < limit; i++)
+                {
+                    var account = new Account { Name = $"Lab{run.ToString("N")[..8]}{suffix}{i:D3}",
+                        Authority = AuthorityType.User, Language = "en" };
+                    db.Account.Add(account);
+                    db.Character.Add(new Character { Account = account, Name = $"LabHero{suffix}{i:D3}",
+                        Slot = 0, State = (byte)CharacterState.Active, MapId = 20001, Level = 1, Hp = 100, Mp = 100 });
+                }
+                db.SaveChanges();
+            }
+            if (shared)
+            {
+                stage = "private deadlock counter";
+                // Fresh run-owned LocalDB only. Synchronous counts, no event payloads.
+                using var monitor = new SqlConnection(builder.ConnectionString);
+                monitor.Open();
+                using var cmd = monitor.CreateCommand();
+                cmd.CommandText = @"CREATE EVENT SESSION [NosGM401Counts] ON SERVER
+                    ADD EVENT sqlserver.xml_deadlock_report,
+                    ADD EVENT sqlserver.sql_batch_starting(WHERE ([sqlserver].[client_app_name]=N'NosGM401Monitor'))
+                    ADD TARGET package0.event_counter";
+                cmd.ExecuteNonQuery();
+                cmd.CommandText = "ALTER EVENT SESSION [NosGM401Counts] ON SERVER STATE=START";
+                cmd.ExecuteNonQuery();
+                File.WriteAllText(Marker("seeded"), "");
+            }
+        }
+        var accounts = new Dictionary<string, long>(StringComparer.Ordinal);
+        string prefix = $"Lab{run.ToString("N")[..8]}{channelText}";
+        using (var db = Open())
+        {
+            var all = db.Account.ToList();
+            if (all.Count != limit * (shared ? 3 : 1)) throw new InvalidOperationException("Fixture count");
+            foreach (var row in all.Where(r => r.Name.StartsWith(prefix, StringComparison.Ordinal)))
+                accounts.Add(row.Name, row.AccountId);
+            if (accounts.Count != limit) throw new InvalidOperationException("Fixture ownership");
+        }
+        var owned = accounts.Values.ToHashSet();
+        if (measure)
+        {
+            using var db = Open();
+            int sqlPid = db.Database.SqlQuery<int>("SELECT CAST(SERVERPROPERTY('ProcessID') AS int)").Single();
+            Console.WriteLine($"SQLPID {sqlPid}");
+            foreach (var row in db.Character.ToList().Where(r => owned.Contains(r.AccountId)))
+                Console.WriteLine($"CHAR {row.AccountId} {row.CharacterId}");
+        }
+        using var scope = new RuntimePersistenceScope(() => new NosGmContext(ReadCommittedConnection.Create(runtimeSql)));
+        var id = Guid.NewGuid();
+        if (measure) ModernWorldSessionAdmission.EnableLabCheckpointPacing(scope);
+        var timing = new WorldAdmissionIngressOptions(2, TimeSpan.FromSeconds(30),
+            // Leave room for logins, confirmations and release in the shared replay window.
+            TimeSpan.FromMilliseconds(channelText == null ? 1000 : 1750), TimeSpan.FromSeconds(300));
+        stage = "loopback registration";
+        await using var server = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0), true,
+            limit, measure && limit >= 84 ? 128 : 64, 65536, TimeSpan.FromSeconds(30), socket =>
+                ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts), timing));
+        if ((await world.RegisterWorldServerAsync(id, "127.0.0.1", server.LocalEndPoint.Port,
+            limit, "local401", CancellationToken.None)).Result != Result.Success) throw new InvalidOperationException();
+        try
+        {
+            stage = "serving";
+            if (shared) File.WriteAllText(Marker($"world-{channel}"), id.ToString("N"));
+            foreach (var pair in accounts) Console.WriteLine($"ROW {pair.Key} {pair.Value}");
+            Console.WriteLine($"READY {server.LocalEndPoint.Port}");
+            Console.Out.Flush();
+            // EOF from the supervising process also drains all live connections.
+            var command = await Console.In.ReadLineAsync();
+            if (shared)
+            {
+                stage = "foreign World admission and checkpoint rejection";
+                // The live session arrives on the private stdin pipe only.
+                if (command?.Split(' ') is not ["verify", var key, var value] ||
+                    !long.TryParse(key, out long accountId) || !owned.Contains(accountId) ||
+                    !int.TryParse(value, out int session)) throw new InvalidOperationException();
+                var other = Guid.ParseExact(File.ReadAllText(Marker($"world-{(channel+1)%3}")), "N");
+                if (other == id) throw new InvalidOperationException();
+                using var verifier = new NosGm.Authentication.Client.WorldPermitAdmissionClient(options);
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                var attempt = Guid.NewGuid();
+                if (await verifier.AdmitAsync(other, accountId, session, IPAddress.Loopback, attempt, deadline.Token)
+                    != Result.Conflict) throw new InvalidOperationException("Duplicate admission");
+                using var check = Open();
+                var character = check.Character.Single(c => c.AccountId == accountId);
+                bool rejected = false;
+                bool written = await scope.WorldPositionCheckpoint.SaveAsync(accountId, character.CharacterId,
+                    20001, 0, 0, 1, 0, async ct =>
+                    {
+                        var result = await verifier.PulseAsync(other, accountId, session, attempt, ct);
+                        rejected = result == Result.Conflict;
+                        return result == Result.Success;
+                    }, deadline.Token);
+                using var readback = Open();
+                if (written || !rejected || !readback.Character.Any(c => c.AccountId == accountId && c.MapX == 0 && c.MapY == 0) ||
+                    await verifier.ReleaseAsync(other, accountId, session, attempt, false, deadline.Token) != Result.Conflict)
+                    throw new InvalidOperationException("Foreign lease");
+                Console.WriteLine("OWNERSHIP_OK");
+                Console.Out.Flush();
+                command = await Console.In.ReadLineAsync();
+            }
+            if (measure && command == "begin")
+            {
+                var beforeIo = FileCounters();
+                var initialWaits = Waits();
+                long initialDeadlocks = shared ? Deadlocks() : -1;
+                WorldTiming.Begin(limit, Environment.GetEnvironmentVariable("NOSGM_LOAD_SECONDS") == "1800");
+                var before = Enumerable.Range(0, 3).Select(GC.CollectionCount).ToArray();
+                long bytes = GC.GetTotalAllocatedBytes(true);
+                Console.WriteLine(pooling ? "MEASURING POOLED" : "MEASURING");
+                Console.Out.Flush();
+                // A dedicated producer keeps measuring when pool workers are busy.
+                // Only one pending callback, joined before trace export.
+                using var stopSampler = new ManualResetEvent(false);
+                using var done = new AutoResetEvent(false);
+                var sampler = new Thread(() =>
+                {
+                    while (!stopSampler.WaitOne(100))
+                    {
+                        long queued = WorldTiming.Now();
+                        ThreadPool.QueueUserWorkItem(_ =>
+                        {
+                            WorldTiming.End(WorldTiming.Stage.WorkerDispatch, queued);
+                            done.Set();
+                        });
+                        done.WaitOne();
+                    }
+                }) { IsBackground = true };
+                sampler.Start();
+                try { command = await Console.In.ReadLineAsync(); }
+                finally
+                {
+                    stopSampler.Set();
+                    sampler.Join();
+                }
+                Console.WriteLine($"GC {GC.GetTotalAllocatedBytes(true) - bytes} " +
+                    string.Join(" ", Enumerable.Range(0, 3).Select(i => GC.CollectionCount(i) - before[i])));
+                var finalWaits = Waits();
+                if (shared)
+                {
+                    long current = Deadlocks();
+                    Console.WriteLine($"DEADLOCKS {(initialDeadlocks < 0 || current < initialDeadlocks ? -1 : current - initialDeadlocks)}");
+                }
+                var afterIo = FileCounters();
+                if (beforeIo.Count != afterIo.Count) throw new InvalidOperationException("File set changed");
+                foreach (var (fileId, current) in afterIo)
+                {
+                    var initial = beforeIo[fileId];
+                    if (initial.Kind != current.Kind || initial.Drive != current.Drive)
+                        throw new InvalidOperationException("File identity changed");
+                    Console.WriteLine($"FILEIO {fileId} {current.Kind} {current.Drive} {current.Writes-initial.Writes} {current.Bytes-initial.Bytes} {current.Stall-initial.Stall} {initial.Pages} {current.Pages}");
+                }
+
+                Console.WriteLine($"WAITS {finalWaits.Log-initialWaits.Log} {finalWaits.Locks-initialWaits.Locks} {finalWaits.Io-initialWaits.Io}");
+            }
+            if (command != null && command != "stop") throw new InvalidOperationException();
+        }
+        finally
+        {
+            stage = "drain";
+            try
+            {
+                await server.StopAsync().WaitAsync(TimeSpan.FromSeconds(40));
+                if (server.ActiveConnections != 0 || WorldMapPresence.For(scope).Read(id, 20001).Occupants.Count != 0)
+                    throw new InvalidOperationException();
+                if (measure)
+                {
+                    using var trace = File.Open(Path.Combine(AppContext.BaseDirectory, "timings.bin"), FileMode.CreateNew, FileAccess.Write);
+                    WorldTiming.Export(trace);
+                }
+                using var db = Open();
+                foreach (var row in db.Character.ToList().Where(r => owned.Contains(r.AccountId)))
+                    Console.WriteLine($"SAVED {row.AccountId} {row.MapX} {row.MapY}");
+            }
+            finally
+            {
+                if (await world.UnregisterWorldServerAsync(id, CancellationToken.None) != Result.Success)
+                    throw new InvalidOperationException();
+            }
+        }
+    }
+    finally
+    {
+        // Followers finish readback and clear pools before the creator drops the catalog.
+        if (pooling)
+        {
+            using var poolKey = new SqlConnection(runtimeSql);
+            SqlConnection.ClearPool(poolKey);
+        }
+        if (!owner) File.WriteAllText(Marker($"closed-{channel}"), "");
+        else
+        {
+            if (shared)
+            {
+                await WaitFor("closed-1");
+                await WaitFor("closed-2");
+                stage = "deadlock count after drain";
+                using var monitor = new SqlConnection(new SqlConnectionStringBuilder(builder.ConnectionString)
+                    { ApplicationName = "NosGM401Monitor" }.ConnectionString);
+                monitor.Open();
+                using var cmd = monitor.CreateCommand();
+                try
+                {
+                    // Require a positive control before interpreting a missing event as zero.
+                    cmd.CommandText = "SELECT 1";
+                    cmd.ExecuteScalar();
+                    cmd.CommandText = @"SELECT t.target_data FROM sys.dm_xe_sessions s
+                        JOIN sys.dm_xe_session_targets t ON s.address=t.event_session_address
+                        WHERE s.name='NosGM401Counts' AND t.target_name='event_counter'
+                        AND s.dropped_event_count=0";
+                    var events = System.Xml.Linq.XElement.Parse((string)cmd.ExecuteScalar()).Descendants("Event")
+                        .ToDictionary(e => (string)e.Attribute("name"), e => (long)e.Attribute("count"));
+                    if (events.GetValueOrDefault("sql_batch_starting") < 1)
+                        throw new InvalidOperationException("No monitor control");
+                    Console.WriteLine($"XEDEADLOCKS {events.GetValueOrDefault("xml_deadlock_report")}");
+                }
+                finally
+                {
+                    cmd.CommandText = "DROP EVENT SESSION [NosGM401Counts] ON SERVER";
+                    cmd.ExecuteNonQuery();
+                }
+            }
+            model.DeleteDatabase();
+        }
+    }
+    return 0;
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine($"Local World failed during {stage} ({ex.GetType().Name}).");
+    return 1;
+}

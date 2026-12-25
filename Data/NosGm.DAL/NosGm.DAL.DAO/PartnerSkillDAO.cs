@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -13,13 +15,26 @@ namespace NosGm.DAL.DAO
 {
     public class PartnerSkillDAO : IPartnerSkillDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public PartnerSkillDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public PartnerSkillDTO Insert(PartnerSkillDTO partnerSkillDTO)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var partnerSkill = new PartnerSkill();
 
@@ -48,7 +63,7 @@ namespace NosGm.DAL.DAO
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     context.PartnerSkill.Where(s => s.EquipmentSerialId == equipmentSerialId).ToList()
                         .ForEach(partnerSkill =>
@@ -63,6 +78,9 @@ namespace NosGm.DAL.DAO
             catch (Exception e)
             {
                 Logger.Error(e);
+#if NET11_0_OR_GREATER
+                throw;
+#endif
             }
 
             return partnerSkillDTOs;
@@ -72,7 +90,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var partnerSkill = context.PartnerSkill.FirstOrDefault(s => s.PartnerSkillId == partnerSkillId);
 

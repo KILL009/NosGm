@@ -81,6 +81,10 @@ jobs:
       - name: Run Steam client patcher self-test
         run: dotnet run --project Launcher/tests/NosGM.SteamClient.SelfTest/NosGM.SteamClient.SelfTest.csproj --configuration Release
 
+      - name: Verify restored NativeAOT servicing and embedded x86 payload
+        shell: pwsh
+        run: ./Launcher/scripts/verify-nativeaot-security.ps1 -AlreadyBuilt
+
       - name: Run launcher safety and attribution checks
         id: launcher_guard
         shell: pwsh

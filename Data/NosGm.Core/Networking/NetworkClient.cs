@@ -5,7 +5,6 @@ using NosGm.Core.Networking.Communication.Scs.Communication.Messages;
 using NosGm.Core.Networking.Communication.Scs.Server;
 using System;
 using System.Collections.Generic;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace NosGm.Core
@@ -24,7 +23,7 @@ namespace NosGm.Core
 
         #region Members
 
-        private const int MaximumInitialCustomParameterBytes = 4096;
+        private const int MaximumInitialCustomParameterBytes = InitialWorldFrameBuffer.MaximumInitialCustomParameterBytes;
 
         private static readonly HashSet<string> ModernFourArgumentWopenTypes =
             new HashSet<string>(StringComparer.Ordinal)
@@ -40,10 +39,7 @@ namespace NosGm.Core
 
         private CryptographyBase _encryptor;
         private object _session;
-        private readonly object _initialCustomParameterSync = new object();
-        private byte[] _pendingInitialCustomParameterBytes = Array.Empty<byte>();
-        private int _initialCustomParameterFrameSplit;
-        private int _initialCustomParameterFragments;
+        private readonly InitialWorldFrameBuffer _initialWorldFrame = new InitialWorldFrameBuffer();
 
         #endregion
 
@@ -185,108 +181,48 @@ namespace NosGm.Core
         {
             if (!(message is ScsRawDataMessage rawMessage) ||
                 _encryptor?.HasCustomParameter != true ||
-                Volatile.Read(ref _initialCustomParameterFrameSplit) != 0 ||
                 rawMessage.MessageData == null)
             {
                 yield return message;
                 yield break;
             }
 
-            byte[] customParameterFrame = null;
-            byte[] remainder = null;
-            bool waitingForTerminator = false;
-            bool frameTooLarge = false;
+            InitialWorldFrameResult result = _initialWorldFrame.Append(rawMessage.MessageData);
 
-            lock (_initialCustomParameterSync)
+            switch (result.Status)
             {
-                int pendingLength = _pendingInitialCustomParameterBytes.Length;
-                int incomingLength = rawMessage.MessageData.Length;
-                _initialCustomParameterFragments++;
-                if (pendingLength + incomingLength > MaximumInitialCustomParameterBytes)
-                {
-                    _pendingInitialCustomParameterBytes = Array.Empty<byte>();
-                    frameTooLarge = true;
-                }
-                else
-                {
-                    var candidate = new byte[pendingLength + incomingLength];
-                    if (pendingLength > 0)
-                    {
-                        Buffer.BlockCopy(_pendingInitialCustomParameterBytes, 0, candidate, 0, pendingLength);
-                    }
-                    Buffer.BlockCopy(rawMessage.MessageData, 0, candidate, pendingLength, incomingLength);
-
-                    if (!TrySplitInitialCustomParameterFrame(candidate, out customParameterFrame, out remainder))
-                    {
-                        _pendingInitialCustomParameterBytes = candidate;
-                        waitingForTerminator = true;
-                    }
-                    else
-                    {
-                        _pendingInitialCustomParameterBytes = Array.Empty<byte>();
-                        Interlocked.Exchange(ref _initialCustomParameterFrameSplit, 1);
-                    }
-                }
-            }
-
-            if (frameTooLarge)
-            {
-                Logger.Warn(
-                    $"[WORLD_HANDSHAKE] Stage=REJECTED Code=INITIAL_FRAME_TOO_LARGE ClientId={ClientId} " +
-                    $"LimitBytes={MaximumInitialCustomParameterBytes} Fragments={_initialCustomParameterFragments}");
-                Disconnect();
-                yield break;
-            }
-
-            if (waitingForTerminator)
-            {
-                Logger.Info(
-                    $"[WORLD_HANDSHAKE] Stage=INITIAL_FRAME_BUFFERED ClientId={ClientId} " +
-                    $"PendingBytes={_pendingInitialCustomParameterBytes.Length} Fragments={_initialCustomParameterFragments}");
-                yield break;
+                case InitialWorldFrameStatus.PassThrough:
+                    yield return message;
+                    yield break;
+                case InitialWorldFrameStatus.Rejected:
+                    Logger.Warn(
+                        $"[WORLD_HANDSHAKE] Stage=REJECTED Code=INITIAL_FRAME_TOO_LARGE ClientId={ClientId} " +
+                        $"LimitBytes={MaximumInitialCustomParameterBytes} Fragments={result.Fragments}");
+                    Disconnect();
+                    yield break;
+                case InitialWorldFrameStatus.Buffered:
+                    Logger.Info(
+                        $"[WORLD_HANDSHAKE] Stage=INITIAL_FRAME_BUFFERED ClientId={ClientId} " +
+                        $"PendingBytes={result.PendingBytes} Fragments={result.Fragments}");
+                    yield break;
             }
 
             Logger.Info(
                 $"[WORLD_HANDSHAKE] Stage=INITIAL_FRAME_SPLIT ClientId={ClientId} " +
-                $"CustomBytes={customParameterFrame.Length} TailBytes={remainder.Length} " +
-                $"Fragments={_initialCustomParameterFragments}");
-            yield return new ScsRawDataMessage(customParameterFrame);
-            if (remainder.Length > 0)
+                $"CustomBytes={result.Frame.Length} TailBytes={result.Remainder.Length} " +
+                $"Fragments={result.Fragments}");
+            yield return new ScsRawDataMessage(result.Frame);
+            if (result.Remainder.Length > 0)
             {
-                yield return new ScsRawDataMessage(remainder);
+                yield return new ScsRawDataMessage(result.Remainder);
             }
         }
 
+        // Keep the legacy reflection regression entry point; the modern and
+        // legacy transports now call the same splitter.
         private static bool TrySplitInitialCustomParameterFrame(
-            byte[] data,
-            out byte[] customParameterFrame,
-            out byte[] remainder)
-        {
-            customParameterFrame = null;
-            remainder = null;
-            if (data == null || data.Length < 2)
-            {
-                return false;
-            }
-
-            int terminatorIndex = Array.IndexOf(data, (byte)0x0E, 1);
-            if (terminatorIndex < 1)
-            {
-                return false;
-            }
-
-            int customLength = terminatorIndex + 1;
-            customParameterFrame = new byte[customLength];
-            Buffer.BlockCopy(data, 0, customParameterFrame, 0, customLength);
-
-            int remainingLength = data.Length - customLength;
-            remainder = new byte[remainingLength];
-            if (remainingLength > 0)
-            {
-                Buffer.BlockCopy(data, customLength, remainder, 0, remainingLength);
-            }
-            return true;
-        }
+            byte[] data, out byte[] customParameterFrame, out byte[] remainder) =>
+            InitialWorldFrameBuffer.TrySplit(data, out customParameterFrame, out remainder);
 
         private static void RecordReceivedMessage(object sender, MessageEventArgs eventArgs)
         {

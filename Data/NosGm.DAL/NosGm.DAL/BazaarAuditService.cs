@@ -7,8 +7,10 @@ namespace NosGm.DAL
 {
     public sealed class BazaarAuditService
     {
+#if !NET11_0_OR_GREATER
         private static readonly Lazy<BazaarAuditService> LazyInstance =
             new Lazy<BazaarAuditService>(() => new BazaarAuditService(new BazaarAuditDAO()));
+#endif
 
         private readonly BazaarAuditDAO _dao;
 
@@ -17,7 +19,9 @@ namespace NosGm.DAL
             _dao = dao ?? throw new ArgumentNullException(nameof(dao));
         }
 
+#if !NET11_0_OR_GREATER
         public static BazaarAuditService Instance => LazyInstance.Value;
+#endif
 
         public bool IsAvailable() => _dao.IsAvailable();
 

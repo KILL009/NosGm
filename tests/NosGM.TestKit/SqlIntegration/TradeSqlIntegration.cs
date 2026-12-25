@@ -1,22 +1,29 @@
 using System;
 using System.Collections.Generic;
+#if NET11_0_OR_GREATER
+using Microsoft.Data.SqlClient;
+using NosGm.DAL;
+using System.Reflection;
+using System.Runtime.Versioning;
+#else
 using System.Configuration;
+using System.Data.SqlClient;
+using NosGm.DAL.EF.Helpers;
+#endif
 using System.Data;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
-using System.Data.SqlClient;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NosGm.DAL.DAO;
 using NosGm.DAL.EF;
-using NosGm.DAL.EF.Helpers;
 using NosGm.Data;
 using NosGm.Domain;
 using NosGm.Mapper.Mappers;
 
-internal static class TradeSqlIntegration
+internal static partial class TradeSqlIntegration
 {
     private static string connection;
     private static string database;
@@ -34,10 +41,22 @@ internal static class TradeSqlIntegration
                 token == Guid.Empty) throw new InvalidOperationException("Expected isolated run token.");
             string suffix = token.ToString("N");
             database = "NosGMTrade_" + suffix;
+#if NET11_0_OR_GREATER
+            // No external connection string, secret, machine trust change, or production config.
+            // TrustServerCertificate applies ONLY to this newly created private LocalDB instance.
+            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+                Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted")
+                throw new InvalidOperationException("SQL integration requires a hosted ephemeral runner.");
+            AssertModernAssemblies();
+            var builder = new SqlConnectionStringBuilder(
+                @"Data Source=(localdb)\NosGMTestKit_" + suffix + ";Initial Catalog=" + database +
+                ";Integrated Security=True;Pooling=False;Connect Timeout=30;Encrypt=True;TrustServerCertificate=True");
+#else
             var entry = ConfigurationManager.ConnectionStrings["NosGmContext"];
             if (entry == null || entry.ProviderName != "System.Data.SqlClient")
                 throw new InvalidOperationException("Missing isolated SQL configuration.");
             var builder = new SqlConnectionStringBuilder(entry.ConnectionString);
+#endif
             if (builder.DataSource != @"(localdb)\NosGMTestKit_" + suffix ||
                 builder.InitialCatalog != database || !builder.IntegratedSecurity ||
                 builder.UserID.Length != 0 || builder.Password.Length != 0 ||
@@ -47,9 +66,20 @@ internal static class TradeSqlIntegration
             connection = builder.ConnectionString;
 
             if (args[0] == "cleanup") { Cleanup(); return 0; }
+#if !NET11_0_OR_GREATER
             Database.SetInitializer<NosGmContext>(null);
+#endif
             if (args[0] == "run") Run();
             else if (args[0] == "verify") VerifyRecovery();
+#if NET11_0_OR_GREATER
+            else if (args[0] == "live-world")
+            {
+                RunFoundation25LiveWorldScenarios();
+                CheckHost40Async(suffix).GetAwaiter().GetResult();
+                FinalState();
+            }
+            else if (args[0] == "host40") Host40Async().GetAwaiter().GetResult();
+#endif
             else throw new InvalidOperationException("Unknown test mode.");
             return 0;
         }
@@ -99,23 +129,38 @@ internal static class TradeSqlIntegration
 
     private static void Cleanup()
     {
+#if NET11_0_OR_GREATER
+        try { DropTestDatabase(DefinitionDatabase); }
+        finally { DropTestDatabase(database); }
+#else
+        DropTestDatabase(database);
+#endif
+    }
+
+    private static void DropTestDatabase(string name)
+    {
         // Database and instance names are constructed from the validated run token.
+        if (name != database
+#if NET11_0_OR_GREATER
+            && name != DefinitionDatabase
+#endif
+            ) throw new InvalidOperationException("Refusing to drop an unrelated database.");
         var master = new SqlConnectionStringBuilder(connection) { InitialCatalog = "master" };
         using (var c = new SqlConnection(master.ConnectionString))
         using (var cmd = c.CreateCommand())
         {
             c.Open();
             cmd.CommandTimeout = 30;
-            cmd.CommandText = "IF DB_ID(@name) IS NOT NULL BEGIN ALTER DATABASE [" + database +
-                "] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [" + database + "]; END";
-            cmd.Parameters.AddWithValue("@name", database);
+            cmd.CommandText = "IF DB_ID(@name) IS NOT NULL BEGIN ALTER DATABASE [" + name +
+                "] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [" + name + "]; END";
+            cmd.Parameters.AddWithValue("@name", name);
             cmd.ExecuteNonQuery();
         }
     }
 
     private static void Seed()
     {
-        using (var ctx = DataAccessHelper.CreateContext())
+        using (var ctx = CreateContext())
         {
             // Uses the real EF model, not a hand-built approximation of the item table.
             Check(!ctx.Database.Exists(), "fresh database must not exist");
@@ -216,7 +261,43 @@ internal static class TradeSqlIntegration
             new[] {Row(5,2,0,40),Row(6,3,0,60)});
     }
 
-    private static TradeCommitResult Commit(TradeCommitDTO r) { return new TradeCommitDAO().Commit(r); }
+    private static NosGmContext CreateContext()
+    {
+#if NET11_0_OR_GREATER
+        return new NosGmContext(new SqlConnection(connection));
+#else
+        return DataAccessHelper.CreateContext();
+#endif
+    }
+
+#if NET11_0_OR_GREATER
+    private static void AssertModernAssemblies()
+    {
+        foreach (var type in new[] { typeof(NosGmContext), typeof(TradeCommitDAO),
+            typeof(ItemInstanceMapper), typeof(NosGm.DAL.Interface.IAccountDAO), typeof(ItemInstanceDTO),
+            typeof(RuntimePersistenceScope) })
+        {
+            var assembly = type.Assembly;
+            Check(assembly.GetCustomAttribute<TargetFrameworkAttribute>()?.FrameworkName == ".NETCoreApp,Version=v11.0",
+                "actual modern assembly " + assembly.GetName().Name);
+            Check(!assembly.GetReferencedAssemblies().Any(a => a.Name == "NosGm.LogServer" ||
+                a.Name == "System.Data.SqlClient" || a.Name == "Microsoft.EntityFrameworkCore"),
+                "no legacy persistence references " + assembly.GetName().Name);
+        }
+        Check(typeof(SqlConnection).Assembly.GetName().Name == "Microsoft.Data.SqlClient", "modern SQL provider");
+        Console.WriteLine("[PASS] Actual .NET 11 DAL/EF/mapper/DAO/DTO assemblies and Microsoft.Data.SqlClient.");
+    }
+#endif
+
+    private static TradeCommitResult Commit(TradeCommitDTO r)
+    {
+#if NET11_0_OR_GREATER
+        using var runtime = new RuntimePersistenceScope(CreateContext);
+        return runtime.Trade.Commit(r);
+#else
+        return new TradeCommitDAO().Commit(r);
+#endif
+    }
 
     private static int CountLedger(int operation)
     {
@@ -297,7 +378,7 @@ internal static class TradeSqlIntegration
             new SqlParameter("@id",Op(1)))), "insert/update/delete ledger cardinality");
     }
 
-    private static TradeCommitResult[] Race(params Func<TradeCommitResult>[] actions)
+    private static T[] Race<T>(params Func<T>[] actions)
     {
         using (var ready = new CountdownEvent(actions.Length))
         using (var go = new ManualResetEventSlim(false))
@@ -379,6 +460,40 @@ internal static class TradeSqlIntegration
         FinalState();
         File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"serial.txt"), Serial(8).ToString("D"));
         Pass("concurrent disjoint exchanges and final conserved state");
+#if NET11_0_OR_GREATER
+        RunFoundation5DaoScenarios();
+        FinalState();
+        RunFoundation6DefinitionScenarios();
+        FinalState();
+        RunFoundation7WorldScenarios();
+        FinalState();
+        RunFoundation8PlayerScenarios();
+        FinalState();
+        RunFoundation9CommerceScenarios();
+        FinalState();
+        RunFoundation10SocialEquipmentScenarios();
+        FinalState();
+        RunFoundation11ActivityScenarios();
+        FinalState();
+        RunFoundation12ProgressScenarios();
+        FinalState();
+        RunFoundation13BazaarScenarios();
+        FinalState();
+        RunFoundation14StaffScenarios();
+        FinalState();
+        RunFoundation15ServiceScenarios();
+        FinalState();
+        RunFoundation22IdentityScenarios();
+        FinalState();
+        RunFoundation26BootstrapScenarios();
+        FinalState();
+        RunFoundation23SessionScenarios();
+        FinalState();
+        RunFoundation24IngressScenarios();
+        RunFoundation35EntityScenarios();
+        RunFoundation27CreationScenarios();
+        FinalState();
+#endif
     }
 
     private static void VerifyRecovery()
@@ -390,5 +505,48 @@ internal static class TradeSqlIntegration
         Equal(TradeCommitResult.AlreadyCommitted, Commit(Second()), "old retry after restart");
         FinalState();
         Pass("durability after LocalDB stop/start and fresh process; old operation remains idempotent");
+#if NET11_0_OR_GREATER
+        VerifyFoundation5DaoScenarios();
+        FinalState();
+        Pass("Foundation 5 recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation6DefinitionScenarios();
+        FinalState();
+        Pass("Foundation 6 definition recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation7WorldScenarios();
+        FinalState();
+        Pass("Foundation 7 world recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation8PlayerScenarios();
+        FinalState();
+        Pass("Foundation 8 player recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation9CommerceScenarios();
+        FinalState();
+        Pass("Foundation 9 commerce definition recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation10SocialEquipmentScenarios();
+        FinalState();
+        Pass("Foundation 10 social/equipment recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation11ActivityScenarios();
+        FinalState();
+        Pass("Foundation 11 activity recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation12ProgressScenarios();
+        FinalState();
+        Pass("Foundation 12 progress recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation13BazaarScenarios();
+        FinalState();
+        Pass("Foundation 13 bazaar recovery after LocalDB stop/start with primary trade conservation intact");
+        VerifyFoundation14StaffScenarios();
+        VerifyFoundation13BazaarScenarios();
+        FinalState();
+        Pass("Foundation 14 staff persistence recovery after LocalDB stop/start with trade and bazaar conservation intact");
+        VerifyFoundation15ServiceScenarios();
+        FinalState();
+        Pass("Foundation 15 service composition recovery after LocalDB stop/start with trade and bazaar conservation intact");
+        VerifyFoundation22IdentityScenarios();
+        FinalState();
+        Pass("Foundation 22 identity eligibility and ownership after LocalDB stop/start");
+        VerifyFoundation26BootstrapScenarios();
+        VerifyFoundation27CreationScenarios();
+        FinalState();
+        Pass("Foundation 26 prepared character manifest recovery after LocalDB stop/start with trade conservation intact");
+#endif
     }
 }

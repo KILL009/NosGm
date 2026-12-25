@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -13,11 +15,24 @@ namespace NosGm.DAL.DAO
 {
     public class CharacterTitleDAO : ICharacterTitleDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public CharacterTitleDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public IEnumerable<CharacterTitleDTO> LoadByCharacterId(long characterId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<CharacterTitleDTO>();
                 foreach (var charQuest in context.CharacterTitle.Where(s => s.CharacterId == characterId))
@@ -35,7 +50,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var relation =
                         context.CharacterTitle.SingleOrDefault(c => c.CharacterTitleId.Equals(CharacterTitleId));
@@ -45,6 +60,9 @@ namespace NosGm.DAL.DAO
                         context.CharacterTitle.Remove(relation);
                         context.SaveChanges();
                     }
+#if NET11_0_OR_GREATER
+                    else return DeleteResult.NotFound;
+#endif
 
                     return DeleteResult.Deleted;
                 }
@@ -62,7 +80,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var characterId = CharacterTitle.CharacterTitleId;
                     var entity = context.CharacterTitle.FirstOrDefault(c => c.CharacterTitleId.Equals(characterId));
@@ -70,10 +88,19 @@ namespace NosGm.DAL.DAO
                     if (entity == null)
                     {
                         CharacterTitle = insert(CharacterTitle, context);
+#if NET11_0_OR_GREATER
+                        if (CharacterTitle == null) return SaveResult.Error;
+#endif
                         return SaveResult.Inserted;
                     }
 
+#if NET11_0_OR_GREATER
+                    if (entity.CharacterId != CharacterTitle.CharacterId) return SaveResult.Error;
+#endif
                     CharacterTitle = update(entity, CharacterTitle, context);
+#if NET11_0_OR_GREATER
+                    if (CharacterTitle == null) return SaveResult.Error;
+#endif
                     return SaveResult.Updated;
                 }
             }
@@ -115,7 +142,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var characterId = characterTitle.CharacterTitleId;
                     CharacterTitle entity = context.CharacterTitle.FirstOrDefault(c => c.CharacterTitleId.Equals(characterId));
@@ -123,13 +150,20 @@ namespace NosGm.DAL.DAO
                     {
                         return await InsertAsync(characterTitle, context);
                     }
+#if NET11_0_OR_GREATER
+                    if (entity.CharacterId != characterTitle.CharacterId) return null;
+#endif
                     return await UpdateAsync(entity, characterTitle, context);
                 }
             }
             catch (Exception e)
             {
                 Logger.Error(string.Format(Language.Instance.GetMessageFromKey("UPDATE_CHARACTERTITLE_ERROR"), characterTitle.CharacterTitleId, e.Message), e);
+#if NET11_0_OR_GREATER
+                return null;
+#else
                 return characterTitle;
+#endif
             }
         }
 

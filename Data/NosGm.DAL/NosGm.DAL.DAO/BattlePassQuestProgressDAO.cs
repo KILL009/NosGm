@@ -1,4 +1,96 @@
-﻿using NosGm.Core;
+#if NET11_0_OR_GREATER
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using NosGm.Core;
+using NosGm.DAL.EF;
+using NosGm.DAL.Interface;
+using NosGm.Data;
+using NosGm.Data.Enums;
+using NosGm.Domain;
+using NosGm.Mapper.Mappers;
+
+namespace NosGm.DAL.DAO
+{
+    public class BattlePassQuestProgressDAO : IBattlePassQuestProgressDAO
+    {
+        private readonly Func<NosGmContext> _createContext;
+
+        public BattlePassQuestProgressDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private SaveResult Save(IEnumerable<BattlePassQuestProgressDTO> values, SaveResult result)
+        {
+            try
+            {
+                ActivityDaoBatch.Write<BattlePassQuestProgressDTO, BattlePassQuestProgress>(_createContext, c => c.BattlePassQuestProgress, values, dto => dto.BpQuestProgressId, entity => entity.BpQuestProgressId,
+                BattlePassQuestProgressMapper.ToBpQuestProgress, (dto, id) => dto.BpQuestProgressId = id, (dto, entity) => entity.AccountId == dto.AccountId && entity.BpQuestId == dto.BpQuestId);
+                return result;
+            }
+            catch (Exception e) { Logger.Error(e); return SaveResult.Error; }
+        }
+
+        public IEnumerable<BattlePassQuestProgressDTO> LoadAll()
+        {
+            using var context = _createContext();
+            var result = new List<BattlePassQuestProgressDTO>();
+            foreach (var entity in context.BattlePassQuestProgress)
+            {
+                var dto = new BattlePassQuestProgressDTO();
+                if (BattlePassQuestProgressMapper.ToBpQuestProgressDTO(entity, dto)) result.Add(dto);
+            }
+            return result;
+        }
+
+        public SaveResult InsertOrUpdateFromList(IEnumerable<BattlePassQuestProgressDTO> values) => Save(values, SaveResult.Updated);
+
+        public DeleteResult Delete(long id)
+        {
+            try
+            {
+                using var context = _createContext();
+                using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
+                var rows = context.BattlePassQuestProgress.Where(x => x.BpQuestProgressId == id).Take(2).ToList();
+                if (rows.Count == 0) return DeleteResult.NotFound;
+                if (rows.Count != 1) return DeleteResult.Error;
+                context.BattlePassQuestProgress.Remove(rows[0]);
+                context.SaveChanges();
+                transaction.Commit();
+                return DeleteResult.Deleted;
+            }
+            catch (Exception e) { Logger.Error(e); return DeleteResult.Error; }
+        }
+
+        public IEnumerable<BattlePassQuestProgressDTO> LoadByAccountId(long id)
+        {
+            using var context = _createContext();
+            var result = new List<BattlePassQuestProgressDTO>();
+            foreach (var entity in context.BattlePassQuestProgress.Where(x => x.AccountId == id))
+            {
+                var dto = new BattlePassQuestProgressDTO();
+                if (BattlePassQuestProgressMapper.ToBpQuestProgressDTO(entity, dto)) result.Add(dto);
+            }
+            return result;
+        }
+
+        public IEnumerable<BattlePassQuestProgressDTO> LoadByType(BpTimeType type)
+        {
+            using var context = _createContext();
+            var result = new List<BattlePassQuestProgressDTO>();
+            foreach (var entity in context.BattlePassQuestProgress.Where(x => x.BattlePassQuest.BpTimeType == type))
+            {
+                var dto = new BattlePassQuestProgressDTO();
+                if (BattlePassQuestProgressMapper.ToBpQuestProgressDTO(entity, dto)) result.Add(dto);
+            }
+            return result;
+        }
+    }
+}
+#else
+using NosGm.Core;
 using NosGm.DAL.EF;
 using NosGm.DAL.EF.Helpers;
 using NosGm.DAL.Interface;
@@ -134,3 +226,4 @@ namespace NosGm.DAL.DAO
         }
     }
 }
+#endif

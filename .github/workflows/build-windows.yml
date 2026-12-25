@@ -26,6 +26,7 @@ jobs:
       SOLUTION: NosGm.sln
       CONFIGURATION: Release
       PLATFORM: x64
+      NosGmLegacyBuild: "true"
       ARTIFACTS: artifacts
 
     steps:
@@ -36,10 +37,24 @@ jobs:
       # MSBuild 17.14, which cannot load the repository-wide .NET 10 SDK.
       # Keep global.json on .NET 10, select only the SDK imports from .NET 9,
       # and disable the unused workload resolver exactly as local startup does.
-      - name: Install .NET 9 compatibility SDK
+      - name: Install repository .NET 10 and legacy compatibility SDK
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: |
+            10.0.x
+            9.0.x
+
+      - name: Verify selected repository SDK and initialize diagnostics
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:ARTIFACTS" | Out-Null
+          $minimum = [version]((Get-Content global.json -Raw | ConvertFrom-Json).sdk.version)
+          $selected = & dotnet --version
+          $code = $LASTEXITCODE
+          "Selected SDK: $selected; required: $minimum; exit: $code" | Set-Content "$env:ARTIFACTS/sdk-preflight.log"
+          if ($code -ne 0 -or $selected -notmatch '^10\.0\.[0-9]+$' -or [version]$selected -lt $minimum) {
+            throw "Repository .NET 10 SDK not installed."
+          }
 
       - name: Select compatible SDK imports for legacy MSBuild
         shell: pwsh
@@ -80,6 +95,39 @@ jobs:
           msbuild -version
           nuget help | Select-Object -First 1
 
+      - name: Verify legacy bridge and Foundation 3.0 target evaluation before restore
+        shell: pwsh
+        run: |
+          $bridges = @(
+            "Data/NosGm.Domain/NosGm.Domain.csproj",
+            "Data/NosGm.Algorithm/NosGm.Algorithm.csproj",
+            "Data/NosGm.ChickenAPI/ChickenAPI.DAL/ChickenAPI.DAL.csproj",
+            "Data/NosGm.Configuration/NosGm.Configuration.csproj",
+            "Data/NosGm.DAL/NosGm.Data/NosGm.Data.csproj",
+            "Data/NosGm.XMLModel/NosGm.XMLModel.csproj",
+            "Data/NosGm.Authentication.Client/NosGm.Authentication.Client.csproj",
+            "Data/NosGm.Cluster.Contracts/NosGm.Cluster.Contracts.csproj",
+            "Data/NosGm.Core/NosGm.Core.csproj",
+            "Data/NosGm.Packets/NosGm.Packets.csproj",
+            "Data/NosGm.PathFinder/NosGm.PathFinder.csproj",
+            "Data/NosGm.AI/NosGm.AI.csproj",
+            "Data/NosGm.PathFinder.Benchmark/PathFinderBenchmark.csproj"
+          )
+          if ($env:NosGmLegacyBuild -ne "true") { throw "Legacy mode must be inherited by NuGet." }
+          foreach ($project in $bridges) {
+            # No /p:NosGmLegacyBuild here: exercise the environment-only
+            # evaluation path used by NuGet's project graph discovery.
+            $result = & msbuild $project /nologo /nr:false /getProperty:TargetFramework,TargetFrameworks,NosGmLegacyBuild
+            if ($LASTEXITCODE -ne 0) { throw "Bridge evaluation failed: $project" }
+            $properties = ($result -join [Environment]::NewLine | ConvertFrom-Json).Properties
+            if ($properties.TargetFramework -ne "net481" -or
+                -not [string]::IsNullOrEmpty($properties.TargetFrameworks) -or
+                $properties.NosGmLegacyBuild -ne "true") {
+              throw "Unexpected legacy target evaluation: $project"
+            }
+            Write-Host "[PASS] $project -> net481 (inherited legacy mode)"
+          }
+
       - name: Validate MSBuild packages.config restore fallback
         shell: powershell
         run: |
@@ -91,12 +139,42 @@ jobs:
             /v:minimal `
             /p:RestorePackagesConfig=true `
             /p:NosGmLegacyBuild=true `
-            /p:Configuration="$env:CONFIGURATION"
+            /p:Configuration="$env:CONFIGURATION" `
+            /p:Platform="$env:PLATFORM"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Restore NuGet packages
         shell: pwsh
-        run: nuget restore "$env:SOLUTION" -NonInteractive -Verbosity normal
+        run: |
+          # The previous invocation omitted the legacy property during
+          # NuGet's MSBuild discovery, causing NETSDK1045 even with /p
+          # supplied in the separate MSBuild restore step.
+          $output = & nuget restore "$env:SOLUTION" -NonInteractive -Verbosity normal 2>&1
+          $exitCode = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($exitCode -ne 0) { exit $exitCode }
+          if (($output -join [Environment]::NewLine) -match 'NETSDK1045|Error reading msbuild project information') {
+            throw "NuGet failed to evaluate the SDK project graph."
+          }
+
+      - name: Final authoritative restore with build configuration
+        shell: pwsh
+        run: |
+          # NuGet.exe can re-evaluate projects with its own defaults. Restore
+          # once more using exactly the same solution platform as the build,
+          # and force fresh SDK asset generation after that discovery pass.
+          msbuild "$env:SOLUTION" `
+            /t:Restore `
+            /m `
+            /nologo `
+            /nr:false `
+            /v:minimal `
+            /p:RestorePackagesConfig=true `
+            /p:RestoreForce=true `
+            /p:NosGmLegacyBuild=true `
+            /p:Configuration="$env:CONFIGURATION" `
+            /p:Platform="$env:PLATFORM"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Validate World x64 runtime settings
         shell: pwsh

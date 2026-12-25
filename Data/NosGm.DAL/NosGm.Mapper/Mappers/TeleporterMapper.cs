@@ -17,6 +17,9 @@ namespace NosGm.Mapper.Mappers
             output.MapX = input.MapX;
             output.MapY = input.MapY;
             output.TeleporterId = input.TeleporterId;
+#if NET11_0_OR_GREATER
+            output.Type = input.Type;
+#endif
 
             return true;
         }
@@ -31,6 +34,9 @@ namespace NosGm.Mapper.Mappers
             output.MapX = input.MapX;
             output.MapY = input.MapY;
             output.TeleporterId = input.TeleporterId;
+#if NET11_0_OR_GREATER
+            output.Type = input.Type;
+#endif
 
             return true;
         }

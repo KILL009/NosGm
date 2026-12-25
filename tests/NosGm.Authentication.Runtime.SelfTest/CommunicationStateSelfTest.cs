@@ -178,8 +178,95 @@ internal static class CommunicationStateSelfTest
             state.UnregisterWorldServer(worldOne),
             "Repeated World unregister fails closed");
 
+        CheckAtomicAdmission(options, time);
+        CheckAdmissionLifecycle(options, time);
         Console.WriteLine(
             "[PASS] Communication state runtime lifecycle self-test");
+    }
+
+    private static void CheckAtomicAdmission(CommunicationRuntimeOptions options, CommunicationMutableTimeProvider time)
+    {
+        var state = new ClusterCommunicationState(options, time);
+        var permits = new GameforgeAuthenticationState(time);
+        Guid world = Guid.NewGuid();
+        Guid first = Guid.NewGuid();
+        Guid next = Guid.NewGuid();
+        const string owner = "synthetic-world-owner";
+        const string ip = "127.0.0.1";
+        var ok = WireV1.CommunicationResultCode.Success;
+        var authOk = NosGm.Cluster.Contracts.Authentication.Runtime.AuthenticationTransportResultCode.Success;
+
+        AssertEqual(ok, state.RegisterWorldServer(world, ip, 1337, 1, "admission-test", owner).Result,
+            "Atomic state owns one-slot test World");
+        AssertEqual(ok, state.RegisterAccountLogin(101, 601, ip), "First synthetic account registered");
+        AssertEqual(ok, state.RegisterAccountLogin(102, 602, ip), "Second synthetic account registered");
+        AssertEqual(authOk, permits.TryIssuePermit(101, 601, ip, TimeSpan.FromSeconds(30)), "First permit");
+        AssertEqual(authOk, permits.TryIssuePermit(102, 602, ip, TimeSpan.FromSeconds(30)), "Second permit");
+        AssertEqual(ok, state.AdmitWorldAccount(world, 101, 601, ip, first, owner, permits), "First atomic state binding");
+        AssertEqual(WireV1.CommunicationResultCode.CapacityExceeded,
+            state.AdmitWorldAccount(world, 102, 602, ip, next, owner, permits), "Bounded World capacity denies second account");
+        AssertEqual(1, permits.PermitCount, "Capacity denial did not consume second permit");
+        AssertEqual(ok, state.ReleaseWorldAccount(world, 101, 601, first, owner, false), "Slot released");
+        AssertEqual(ok, state.AdmitWorldAccount(world, 102, 602, ip, next, owner, permits), "Second account claims freed slot");
+        time.Advance(TimeSpan.FromSeconds(61));
+        AssertEqual(false, state.IsAccountConnected(102), "Unpulsed modern account lease expires using existing TTL");
+        AssertEqual(WireV1.CommunicationResultCode.NotFound,
+            state.ReleaseWorldAccount(world, 102, 602, next, owner, false), "Expired lease cannot mutate authority");
+        Console.WriteLine("[PASS] Foundation 20.0 atomic admission state capacity, permit conservation and expiry.");
+    }
+
+    private static void CheckAdmissionLifecycle(CommunicationRuntimeOptions options, CommunicationMutableTimeProvider time)
+    {
+        var state = new ClusterCommunicationState(options, time);
+        var permits = new GameforgeAuthenticationState(time);
+        Guid world = Guid.NewGuid();
+        Guid lease = Guid.NewGuid();
+        Guid otherLease = Guid.NewGuid();
+        Guid stale = Guid.NewGuid();
+        const string owner = "synthetic-lifecycle-owner";
+        const string ip = "127.0.0.1";
+        var ok = WireV1.CommunicationResultCode.Success;
+        var conflict = WireV1.CommunicationResultCode.Conflict;
+        var unauthorized = WireV1.CommunicationResultCode.Unauthorized;
+        var missing = WireV1.CommunicationResultCode.NotFound;
+        var authOk = NosGm.Cluster.Contracts.Authentication.Runtime.AuthenticationTransportResultCode.Success;
+
+        AssertEqual(ok, state.RegisterWorldServer(world, ip, 1337, 2, "lifecycle", owner).Result, "Register lifecycle World");
+        AssertEqual(ok, state.RegisterAccountLogin(201, 701, ip), "Register first lifecycle account");
+        AssertEqual(ok, state.RegisterAccountLogin(202, 702, ip), "Register second lifecycle account");
+        AssertEqual(authOk, permits.TryIssuePermit(201, 701, ip, TimeSpan.FromSeconds(30)), "Issue first lifecycle permit");
+        AssertEqual(authOk, permits.TryIssuePermit(202, 702, ip, TimeSpan.FromSeconds(30)), "Issue second lifecycle permit");
+        AssertEqual(ok, state.AdmitWorldAccount(world, 201, 701, ip, lease, owner, permits), "Admit first lifecycle account");
+        AssertEqual(ok, state.BindWorldAdmissionCharacter(world, 201, 701, lease, owner, 301), "Reserve character");
+        AssertEqual(ok, state.BindWorldAdmissionCharacter(world, 201, 701, lease, owner, 301), "Exact character bind is idempotent");
+        AssertEqual(conflict, state.BindWorldAdmissionCharacter(world, 201, 701, lease, owner, 302), "No character replacement in same lease");
+        AssertEqual(conflict, state.BindWorldAdmissionCharacter(world, 201, 701, stale, owner, 301), "Stale character bind rejected");
+        AssertEqual(unauthorized, state.BindWorldAdmissionCharacter(world, 201, 701, lease, "wrong-owner", 301), "Wrong owner cannot bind");
+        AssertEqual(WireV1.CommunicationResultCode.InvalidRequest,
+            state.BindWorldAdmissionCharacter(world, 201, 701, lease, owner, 0), "Invalid character denied");
+        AssertEqual(ok, state.ConnectAccount(world, 202, 702), "Legacy account on same World");
+        AssertEqual(conflict, state.ConnectCharacter(world, 202, 702, 301), "Legacy path cannot duplicate reserved character");
+        AssertEqual(ok, state.DisconnectAccount(202, 702, true), "Detach legacy account without deleting login");
+        AssertEqual(ok, state.AdmitWorldAccount(world, 202, 702, ip, otherLease, owner, permits), "Admit second lifecycle account");
+        AssertEqual(conflict, state.BindWorldAdmissionCharacter(world, 202, 702, otherLease, owner, 301), "Modern path cannot duplicate reserved character");
+        AssertEqual(ok, state.ReleaseWorldAccount(world, 201, 701, lease, owner, true), "Exact release frees reserved character and keeps login");
+        AssertEqual(ok, state.BindWorldAdmissionCharacter(world, 202, 702, otherLease, owner, 301), "Released character is available to authorized caller");
+        AssertEqual(conflict, state.BindWorldAdmissionCharacter(world, 201, 701, lease, owner, 302), "Released lease cannot bind again");
+
+        time.Advance(TimeSpan.FromSeconds(40));
+        AssertEqual(conflict, state.PulseAccount(202, 702), "Legacy heartbeat cannot pulse modern lease");
+        AssertEqual(conflict, state.PulseWorldAdmission(world, 202, 702, stale, owner), "Stale heartbeat rejected");
+        AssertEqual(ok, state.PulseWorldAdmission(world, 202, 702, otherLease, owner), "Exact heartbeat extends lease using existing TTL");
+        time.Advance(TimeSpan.FromSeconds(59));
+        AssertEqual(true, state.IsAccountConnected(202), "Lease survives original TTL after valid heartbeat");
+        AssertEqual(unauthorized, state.PulseWorldAdmission(world, 202, 702, otherLease, "wrong-owner"), "Wrong owner heartbeat denied near expiry");
+        AssertEqual(conflict, state.PulseWorldAdmission(world, 202, 702, stale, owner), "Stale heartbeat denied near expiry");
+        AssertEqual(missing, state.PulseWorldAdmission(world, 202, 703, otherLease, owner), "Wrong session heartbeat rejected");
+        time.Advance(TimeSpan.FromSeconds(1));
+        AssertEqual(false, state.IsAccountConnected(202), "Failed heartbeats did not postpone exact TTL boundary");
+        AssertEqual(missing, state.PulseWorldAdmission(world, 202, 702, otherLease, owner), "Expired lease cannot be resurrected");
+        AssertEqual(missing, state.BindWorldAdmissionCharacter(world, 202, 702, otherLease, owner, 301), "Expired lease cannot bind");
+        Console.WriteLine("[PASS] Foundation 21.0 exact lease heartbeat, character reservation, duplicate prevention and expiry.");
     }
 
     private static void AssertEqual<T>(T expected, T actual, string name)

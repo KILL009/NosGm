@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\TradeSqlIntegration.cs" Link="TradeSqlIntegration.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation5DaoScenarios.cs" Link="Foundation5DaoScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation6DefinitionScenarios.cs" Link="Foundation6DefinitionScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation7WorldScenarios.cs" Link="Foundation7WorldScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation8PlayerScenarios.cs" Link="Foundation8PlayerScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation9CommerceScenarios.cs" Link="Foundation9CommerceScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation10SocialEquipmentScenarios.cs" Link="Foundation10SocialEquipmentScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation11ActivityScenarios.cs" Link="Foundation11ActivityScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation12ProgressScenarios.cs" Link="Foundation12ProgressScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation13BazaarScenarios.cs" Link="Foundation13BazaarScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation14StaffScenarios.cs" Link="Foundation14StaffScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation15ServiceScenarios.cs" Link="Foundation15ServiceScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation22IdentityScenarios.cs" Link="Foundation22IdentityScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation23SessionScenarios.cs" Link="Foundation23SessionScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation24IngressScenarios.cs" Link="Foundation24IngressScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation34NavigationScenarios.cs" Link="Foundation34NavigationScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation35EntityScenarios.cs" Link="Foundation35EntityScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation36CombatScenarios.cs" Link="Foundation36CombatScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation37CombatStatsScenarios.cs" Link="Foundation37CombatStatsScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation38SkillScenarios.cs" Link="Foundation38SkillScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation39MonsterAiScenarios.cs" Link="Foundation39MonsterAiScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation40HostScenarios.cs" Link="Foundation40HostScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation25LiveWorldScenarios.cs" Link="Foundation25LiveWorldScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation26BootstrapScenarios.cs" Link="Foundation26BootstrapScenarios.cs" />
+    <Compile Include="..\NosGM.TestKit\SqlIntegration\Foundation27CreationScenarios.cs" Link="Foundation27CreationScenarios.cs" />
+    <Compile Include="..\NosGM.CoreRuntime.SelfTest\SyntheticWorldFrames.cs" Link="SyntheticWorldFrames.cs" />
+    <None Include="..\..\Database\Migrations\20260720_GmCase.sql" Link="GmCase.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_GmSanctionAction.sql" Link="GmSanctionAction.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_ItemTrace.sql" Link="ItemTrace.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_ItemTraceInventoryTypeWidth.sql" Link="ItemTraceInventoryTypeWidth.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_GmCommandAudit.sql" Link="GmCommandAudit.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_StaffPermissionProfile.sql" Link="StaffPermissionProfile.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_BazaarListingOperation.sql" Link="BazaarListingOperation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_BazaarPurchaseOperation.sql" Link="BazaarPurchaseOperation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_BazaarPriceChangeOperation.sql" Link="BazaarPriceChangeOperation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_BazaarRecollectOperation.sql" Link="BazaarRecollectOperation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260724_AccountDailyAction.sql" Link="AccountDailyAction.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_MailDeliveryOperation.sql" Link="MailDeliveryOperation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Database\Migrations\20260720_TradeOperation.sql" Link="TradeOperation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="..\..\Data\NosGm.DAL\Modern\NosGm.DAL.DAO\NosGm.DAL.DAO.csproj" />
+    <ProjectReference Include="..\..\Data\NosGm.DAL\Modern\NosGm.DAL\NosGm.DAL.csproj" />
+    <ProjectReference Include="..\..\Data\NosGm.Program\NosGm.World.Runtime\NosGm.World.Runtime.csproj" />
+  </ItemGroup>
+</Project>

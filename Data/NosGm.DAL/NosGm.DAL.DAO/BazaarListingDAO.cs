@@ -1,13 +1,19 @@
 using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.Data;
 using NosGm.Domain;
 using NosGm.Mapper.Mappers;
 using System;
 using System.Collections.Generic;
 using System.Data;
+#if NET11_0_OR_GREATER
+using Microsoft.Data.SqlClient;
+#else
 using System.Data.SqlClient;
+#endif
 using System.Linq;
 using EfItemInstance = NosGm.DAL.EF.ItemInstance;
 
@@ -20,6 +26,19 @@ namespace NosGm.DAL.DAO
     /// </summary>
     public sealed class BazaarListingDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public BazaarListingDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGm.DAL.EF.NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         private const int MaximumBazaarSlots = 9999;
         private const long MaximumStandardUnitPrice = 1000000;
         private const int StandardListingLimit = 20;
@@ -34,7 +53,7 @@ namespace NosGm.DAL.DAO
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     if (!HasSchema(context))
                     {
@@ -50,11 +69,25 @@ namespace NosGm.DAL.DAO
                             return BazaarListingResult.Error;
                         }
 
+#if NET11_0_OR_GREATER
+                        var replay = ReadReplay(context, request);
+                        if (replay != null && replay.Matches != 1)
+                            return BazaarListingResult.StateChanged;
+                        long completedListingId = replay?.BazaarItemId ?? 0;
+#else
                         long completedListingId = LoadCompletedListingId(context, request.OperationId);
+#endif
                         if (completedListingId > 0)
                         {
+#if NET11_0_OR_GREATER
+                            transaction.Commit();
+                            request.Listing.BazaarItemId = completedListingId;
+                            request.Tax = replay.Tax;
+                            request.GoldAfter = replay.GoldAfter;
+#else
                             request.Listing.BazaarItemId = completedListingId;
                             transaction.Commit();
+#endif
                             return BazaarListingResult.AlreadyCommitted;
                         }
 
@@ -173,9 +206,15 @@ namespace NosGm.DAL.DAO
                         seller.Gold = request.GoldAfter;
                         context.SaveChanges();
 
-                        request.Listing.BazaarItemId = listingEntity.BazaarItemId;
-                        InsertOperation(context, request, fullTransfer);
+#if NET11_0_OR_GREATER
+                        InsertOperation(context, request, fullTransfer, listingEntity.BazaarItemId);
                         transaction.Commit();
+                        request.Listing.BazaarItemId = listingEntity.BazaarItemId;
+#else
+                        request.Listing.BazaarItemId = listingEntity.BazaarItemId;
+                        InsertOperation(context, request, fullTransfer, listingEntity.BazaarItemId);
+                        transaction.Commit();
+#endif
                         return BazaarListingResult.Success;
                     }
                 }
@@ -187,7 +226,13 @@ namespace NosGm.DAL.DAO
             }
             catch (SqlException exception) when (exception.Number == 2601 || exception.Number == 2627)
             {
+#if NET11_0_OR_GREATER
+                // A constraint collision does not prove that this operation committed.
+                // A subsequent retry may read and verify its durable ledger.
+                return BazaarListingResult.StateChanged;
+#else
                 return BazaarListingResult.AlreadyCommitted;
+#endif
             }
             catch (Exception exception)
             {
@@ -308,6 +353,9 @@ namespace NosGm.DAL.DAO
                 return false;
             }
 
+#if NET11_0_OR_GREATER
+            if (bazaarAfter.EquipmentSerialId == Guid.Empty) return false;
+#endif
             if (fullTransfer)
             {
                 return sourceAfter == null &&
@@ -367,6 +415,39 @@ SELECT @Result;";
             return context.Database.SqlQuery<int>(sql).Single() == 1;
         }
 
+#if NET11_0_OR_GREATER
+        private sealed class ListingReplay
+        {
+            public ListingReplay() { }
+            public int Matches { get; set; }
+            public long BazaarItemId { get; set; }
+            public long Tax { get; set; }
+            public long GoldAfter { get; set; }
+        }
+
+        private static ListingReplay ReadReplay(NosGmContext context, BazaarListingDTO request)
+        {
+            const string sql = @"SELECT CASE WHEN SellerAccountId=@Account AND SellerCharacterId=@Seller
+                AND SourceItemInstanceId=@Source AND BazaarItemInstanceId=@Item AND ItemVNum=@Vnum
+                AND AmountBefore=@Before AND ListedAmount=@Listed AND AmountAfter=@After
+                AND UnitPrice=@Price AND GoldBefore=@Gold AND FullTransfer=@Full
+                THEN 1 ELSE 0 END AS Matches, BazaarItemId, Tax, GoldAfter
+                FROM dbo.BazaarListingOperation WITH (UPDLOCK,HOLDLOCK) WHERE OperationId=@Operation;";
+            return context.Database.SqlQuery<ListingReplay>(sql,
+                new SqlParameter("@Operation", request.OperationId),
+                new SqlParameter("@Account", request.SellerAccountId),
+                new SqlParameter("@Seller", request.SellerCharacterId),
+                new SqlParameter("@Source", request.SourceBefore.Id),
+                new SqlParameter("@Item", request.BazaarItemAfter.Id),
+                new SqlParameter("@Vnum", request.SourceBefore.ItemVNum),
+                new SqlParameter("@Before", request.SourceBefore.Amount),
+                new SqlParameter("@Listed", request.BazaarItemAfter.Amount),
+                new SqlParameter("@After", request.SourceAfter?.Amount ?? (short)0),
+                new SqlParameter("@Price", request.Listing.Price),
+                new SqlParameter("@Gold", request.GoldBefore),
+                new SqlParameter("@Full", request.SourceAfter == null)).SingleOrDefault();
+        }
+#else
         private static long LoadCompletedListingId(NosGmContext context, Guid operationId)
         {
             const string sql = @"SELECT BazaarItemId
@@ -377,7 +458,9 @@ WHERE OperationId = @OperationId;";
                 new SqlParameter("@OperationId", operationId)).SingleOrDefault();
         }
 
-        private static void InsertOperation(NosGmContext context, BazaarListingDTO request, bool fullTransfer)
+#endif
+
+        private static void InsertOperation(NosGmContext context, BazaarListingDTO request, bool fullTransfer, long listingId)
         {
             const string sql = @"
 INSERT INTO dbo.BazaarListingOperation
@@ -391,7 +474,7 @@ VALUES
 
             context.Database.ExecuteSqlCommand(sql,
                 new SqlParameter("@OperationId", request.OperationId),
-                new SqlParameter("@BazaarItemId", request.Listing.BazaarItemId),
+                new SqlParameter("@BazaarItemId", listingId),
                 new SqlParameter("@SellerAccountId", request.SellerAccountId),
                 new SqlParameter("@SellerCharacterId", request.SellerCharacterId),
                 new SqlParameter("@SourceItemInstanceId", request.SourceBefore.Id),

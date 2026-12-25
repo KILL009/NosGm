@@ -572,22 +572,7 @@ namespace NosGm.GameObject
 
         private bool TryAdvancePacketSequence(string rawPacketId, out int packetId, out int expectedPacketId)
         {
-            packetId = 0;
-            expectedPacketId = _lastPacketId >= ushort.MaxValue ? 0 : _lastPacketId + 1;
-
-            if (!ushort.TryParse(rawPacketId, out ushort parsedPacketId))
-            {
-                return false;
-            }
-
-            packetId = parsedPacketId;
-            if (packetId != expectedPacketId)
-            {
-                return false;
-            }
-
-            _lastPacketId = packetId;
-            return true;
+            return WorldPacketSequence.TryAdvance(ref _lastPacketId, rawPacketId, out packetId, out expectedPacketId);
         }
 
         /// <summary>

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>NosGm.World.Runtime</AssemblyName>
+    <RootNamespace>NosGm.World.Runtime</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+  <Target Name="RequireModernWorldRuntimePilot" BeforeTargets="PrepareForBuild"
+          Condition="'$(NosGmNet11Pilot)' != 'true' Or '$(NosGmLegacyBuild)' == 'true'">
+    <Error Text="The modern World runtime requires NosGmNet11Pilot=true and legacy mode disabled." />
+  </Target>
+  <ItemGroup>
+    <ProjectReference Include="../../NosGm.PathFinder/NosGm.PathFinder.csproj" />
+    <ProjectReference Include="../../NosGm.Core/NosGm.Core.csproj" />
+    <ProjectReference Include="../../NosGm.Master.Library/Modern/NosGm.Master.Library.csproj" />
+    <ProjectReference Include="../../NosGm.DAL/Modern/NosGm.DAL/NosGm.DAL.csproj" />
+    <InternalsVisibleTo Include="NosGM.Persistence.Sql.SelfTest" />
+  </ItemGroup>
+</Project>

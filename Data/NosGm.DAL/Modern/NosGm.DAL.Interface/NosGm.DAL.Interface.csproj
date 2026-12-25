@@ -1,0 +1,98 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>NosGm.DAL.Interface</AssemblyName>
+    <RootNamespace>NosGm.DAL.Interface</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <LangVersion>latest</LangVersion>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+  <!-- Deliberately separate from the net481 solution/outputs. No fallback to legacy DLLs. -->
+  <Target Name="RequireModernPersistencePilot" BeforeTargets="PrepareForBuild"
+          Condition="'$(NosGmNet11Pilot)' != 'true' Or '$(NosGmLegacyBuild)' == 'true'">
+    <Error Text="The modern persistence profile requires NosGmNet11Pilot=true and legacy mode disabled." />
+  </Target>
+  <ItemGroup>
+    <Compile Include="..\..\NosGm.DAL.Interface\IAccountDailyActionDAO.cs" Link="IAccountDailyActionDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IBattlePassAccountLogDAO.cs" Link="IBattlePassAccountLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IBattlePassPrizeDAO.cs" Link="IBattlePassPrizeDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IBattlePassQuestDAO.cs" Link="IBattlePassQuestDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IBattlePassQuestProgressDAO.cs" Link="IBattlePassQuestProgressDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\ICharacterFishDao.cs" Link="ICharacterFishDao.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\ICharacterTimespaceLogDAO.cs" Link="ICharacterTimespaceLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IFairyEnchantmentDAO.cs" Link="IFairyEnchantmentDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IFamilySkillMissionDAO.cs" Link="IFamilySkillMissionDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IFishingInformationsDao.cs" Link="IFishingInformationsDao.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IFishingPositionDao.cs" Link="IFishingPositionDao.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IBazaarItemDAO.cs" Link="IBazaarItemDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IBCardDAO.cs" Link="IBCardDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\ICardDAO.cs" Link="ICardDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\ICharacterQuestDAO.cs" Link="ICharacterQuestDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\ICharacterTitleDAO.cs" Link="ICharacterTitleDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IGmCaseDAO.cs" Link="IGmCaseDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IGmSanctionDAO.cs" Link="IGmSanctionDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IItemTraceDAO.cs" Link="IItemTraceDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IMultiAccountExceptionDAO.cs" Link="IMultiAccountExceptionDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IRaidboxDAO.cs" Link="IRaidboxDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IRuneEffectDAO.cs" Link="IRuneEffectDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IFamilyCharacterDAO.cs" Link="IFamilyCharacterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IFamilyDAO.cs" Link="IFamilyDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IFamilyLogDAO.cs" Link="IFamilyLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\ICellonOptionDAO.cs" Link="ICellonOptionDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\ICharacterRelationDAO.cs" Link="ICharacterRelationDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IComboDAO.cs" Link="IComboDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IDropDAO.cs" Link="IDropDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IMaintenanceLogDAO.cs" Link="IMaintenanceLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IMateDAO.cs" Link="IMateDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IMinilandObjectDAO.cs" Link="IMinilandObjectDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IGeneralLogDAO.cs" Link="IGeneralLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IAccountDAO.cs" Link="IAccountDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\ICharacterDAO.cs" Link="ICharacterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IMailDAO.cs" Link="IMailDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IMapMonsterDAO.cs" Link="IMapMonsterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IMapNpcDAO.cs" Link="IMapNpcDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IMapTypeDAO.cs" Link="IMapTypeDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IMapTypeMapDAO.cs" Link="IMapTypeMapDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\INpcMonsterSkillDAO.cs" Link="INpcMonsterSkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IPartnerSkillDAO.cs" Link="IPartnerSkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IPenaltyLogDAO.cs" Link="IPenaltyLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IQuestLogDAO.cs" Link="IQuestLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IQuestObjectiveDAO.cs" Link="IQuestObjectiveDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IQuestRewardDAO.cs" Link="IQuestRewardDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IQuicklistEntryDAO.cs" Link="IQuicklistEntryDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IRecipeListDAO.cs" Link="IRecipeListDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IRecipeDAO.cs" Link="IRecipeDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IRecipeItemDAO.cs" Link="IRecipeItemDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IRespawnDAO.cs" Link="IRespawnDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IRespawnMapTypeDAO.cs" Link="IRespawnMapTypeDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IQuestDAO.cs" Link="IQuestDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IShellEffectDAO.cs" Link="IShellEffectDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IShopDAO.cs" Link="IShopDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IShopItemDAO.cs" Link="IShopItemDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IItemInstanceDAO.cs" Link="IItemInstanceDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IItemDAO.cs" Link="IItemDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IMapDAO.cs" Link="IMapDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\INpcMonsterDAO.cs" Link="INpcMonsterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IPortalDAO.cs" Link="IPortalDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\ISkillDAO.cs" Link="ISkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IShopSkillDAO.cs" Link="IShopSkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\ICharacterSkillDAO.cs" Link="ICharacterSkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IStaticBonusDAO.cs" Link="IStaticBonusDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IStaticBuffDAO.cs" Link="IStaticBuffDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\ITeleporterDAO.cs" Link="ITeleporterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IScriptedInstanceDAO.cs" Link="IScriptedInstanceDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\PropertiesMapping\IModuleMapper.cs" Link="PropertiesMapping\IModuleMapper.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\Properties\AssemblyInfo.cs" Link="Properties\AssemblyInfo.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\IMinigameLogDAO.cs" Link="IMinigameLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.Interface\ICacheService.cs" Link="ICacheService.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\NosGm.Domain\NosGm.Domain.csproj" />
+    <ProjectReference Include="..\..\NosGm.Data\NosGm.Data.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+  </ItemGroup>
+</Project>

@@ -8,8 +8,10 @@ namespace NosGm.DAL
 {
     public sealed class GmSanctionService
     {
+#if !NET11_0_OR_GREATER
         private static readonly Lazy<GmSanctionService> LazyInstance =
             new Lazy<GmSanctionService>(() => new GmSanctionService(new GmSanctionDAO()));
+#endif
 
         private readonly IGmSanctionDAO _dao;
 
@@ -18,7 +20,9 @@ namespace NosGm.DAL
             _dao = dao ?? throw new ArgumentNullException(nameof(dao));
         }
 
+#if !NET11_0_OR_GREATER
         public static GmSanctionService Instance => LazyInstance.Value;
+#endif
 
         public bool IsAvailable() => _dao.IsAvailable();
 
@@ -34,9 +38,17 @@ namespace NosGm.DAL
             request.SubjectName = Limit(request.SubjectName, 64);
             request.ActorName = Limit(request.ActorName, 64);
             request.IpAddress = Limit(request.IpAddress, 64);
+#if NET11_0_OR_GREATER
+            // The modern command boundary must supply stable identity and times before dispatch.
+            // Never synthesize a different operation on retry after an uncertain outcome.
+            if (request.OperationId == Guid.Empty) return Failed("An operation ID is required.");
+            if (request.OccurredAtUtc == default(DateTime) || request.PenaltyStart == default(DateTime))
+                return Failed("Explicit sanction timestamps are required.");
+#else
             if (request.OperationId == Guid.Empty) request.OperationId = Guid.NewGuid();
             if (request.OccurredAtUtc == default(DateTime)) request.OccurredAtUtc = DateTime.UtcNow;
             if (request.PenaltyStart == default(DateTime)) request.PenaltyStart = DateTime.Now;
+#endif
 
             return _dao.Execute(request);
         }

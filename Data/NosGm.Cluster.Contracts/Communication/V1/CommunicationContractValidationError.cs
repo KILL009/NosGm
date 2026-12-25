@@ -15,6 +15,7 @@ namespace NosGm.Cluster.Contracts.Communication.V1
         InvalidAccountLimit = 10,
         InvalidWorldGroup = 11,
         InvalidPreserveSessionRequest = 12,
-        MissingWorldRegistration = 13
+        MissingWorldRegistration = 13,
+        InvalidAdmissionId = 14
     }
 }

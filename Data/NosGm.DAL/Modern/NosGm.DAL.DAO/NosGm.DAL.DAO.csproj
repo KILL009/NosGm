@@ -1,0 +1,109 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>NosGm.DAL.DAO</AssemblyName>
+    <RootNamespace>NosGm.DAL.DAO</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <LangVersion>latest</LangVersion>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+  <!-- Deliberately separate from the net481 solution/outputs. No fallback to legacy DLLs. -->
+  <Target Name="RequireModernPersistencePilot" BeforeTargets="PrepareForBuild"
+          Condition="'$(NosGmNet11Pilot)' != 'true' Or '$(NosGmLegacyBuild)' == 'true'">
+    <Error Text="The modern persistence profile requires NosGmNet11Pilot=true and legacy mode disabled." />
+  </Target>
+  <ItemGroup>
+    <Compile Include="..\..\NosGm.DAL.DAO\MapDAO.cs" Link="MapDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ItemDAO.cs" Link="ItemDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\SkillDAO.cs" Link="SkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CardDAO.cs" Link="CardDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\NpcMonsterDAO.cs" Link="NpcMonsterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MapMonsterDAO.cs" Link="MapMonsterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MapNpcDAO.cs" Link="MapNpcDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\PortalDAO.cs" Link="PortalDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\DropDAO.cs" Link="DropDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\NpcMonsterSkillDAO.cs" Link="NpcMonsterSkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MapTypeDAO.cs" Link="MapTypeDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MapTypeMapDAO.cs" Link="MapTypeMapDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\TeleporterDAO.cs" Link="TeleporterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\RespawnDAO.cs" Link="RespawnDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\RespawnMapTypeDAO.cs" Link="RespawnMapTypeDAO.cs" />
+    <Compile Include="DefinitionCacheLifetime.cs" />
+    <Compile Include="DefinitionDaoScope.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ShopDAO.cs" Link="ShopDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ShopItemDAO.cs" Link="ShopItemDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ShopSkillDAO.cs" Link="ShopSkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\RecipeDAO.cs" Link="RecipeDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\RecipeItemDAO.cs" Link="RecipeItemDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\RecipeListDAO.cs" Link="RecipeListDAO.cs" />
+    <Compile Include="PlayerDaoScope.cs" />
+    <Compile Include="StaffDaoScope.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\GmCaseDAO.cs" Link="GmCaseDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\GmSanctionDAO.cs" Link="GmSanctionDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ItemTraceDAO.cs" Link="ItemTraceDAO.cs" />
+    <Compile Include="ActivityDaoBatch.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BazaarListingDAO.cs" Link="BazaarListingDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BazaarPurchaseDAO.cs" Link="BazaarPurchaseDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BazaarPriceChangeDAO.cs" Link="BazaarPriceChangeDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BazaarRecollectDAO.cs" Link="BazaarRecollectDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BazaarAuditDAO.cs" Link="BazaarAuditDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BattlePassAccountLogDAO.cs" Link="BattlePassAccountLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BattlePassQuestProgressDAO.cs" Link="BattlePassQuestProgressDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BattlePassQuestDAO.cs" Link="BattlePassQuestDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CharacterFishDao.cs" Link="CharacterFishDao.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\FishingInformationsDao.cs" Link="FishingInformationsDao.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\FishingPositionDao.cs" Link="FishingPositionDao.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BattlePassPrizeDAO.cs" Link="BattlePassPrizeDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\FamilySkillMissionDAO.cs" Link="FamilySkillMissionDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\AccountDailyActionDAO.cs" Link="AccountDailyActionDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MinilandObjectDAO.cs" Link="MinilandObjectDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MinigameLogDAO.cs" Link="MinigameLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ComboDAO.cs" Link="ComboDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ScriptedInstanceDAO.cs" Link="ScriptedInstanceDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CharacterTimespaceLogDAO.cs" Link="CharacterTimespaceLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\RaidboxDAO.cs" Link="RaidboxDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\FairyEnchantmentDAO.cs" Link="FairyEnchantmentDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\FamilyDAO.cs" Link="FamilyDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\FamilyCharacterDAO.cs" Link="FamilyCharacterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\FamilyLogDAO.cs" Link="FamilyLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BazaarItemDAO.cs" Link="BazaarItemDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MailDAO.cs" Link="MailDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ShellEffectDAO.cs" Link="ShellEffectDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CellonOptionDAO.cs" Link="CellonOptionDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\RuneEffectDAO.cs" Link="RuneEffectDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\MateDAO.cs" Link="MateDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\PartnerSkillDAO.cs" Link="PartnerSkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\QuestDAO.cs" Link="QuestDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\QuestObjectiveDAO.cs" Link="QuestObjectiveDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\QuestRewardDAO.cs" Link="QuestRewardDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CharacterQuestDAO.cs" Link="CharacterQuestDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\QuestLogDAO.cs" Link="QuestLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CharacterRelationDAO.cs" Link="CharacterRelationDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CharacterTitleDAO.cs" Link="CharacterTitleDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\StaticBuffDAO.cs" Link="StaticBuffDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\StaticBonusDAO.cs" Link="StaticBonusDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\AccountDAO.cs" Link="AccountDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CharacterDAO.cs" Link="CharacterDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\ItemInstanceDAO.cs" Link="ItemInstanceDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\CharacterSkillDAO.cs" Link="CharacterSkillDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\QuicklistEntryDAO.cs" Link="QuicklistEntryDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\BCardDAO.cs" Link="BCardDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\PenaltyLogDAO.cs" Link="PenaltyLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\GeneralLogDAO.cs" Link="GeneralLogDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\TradeCommitDAO.cs" Link="TradeCommitDAO.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\TradeTransaction.cs" Link="TradeTransaction.cs" />
+    <Compile Include="..\..\NosGm.DAL.DAO\Properties\AssemblyInfo.cs" Link="Properties\AssemblyInfo.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\NosGm.Domain\NosGm.Domain.csproj" />
+    <ProjectReference Include="..\..\NosGm.Data\NosGm.Data.csproj" />
+    <ProjectReference Include="..\NosGm.DAL.EF\NosGm.DAL.EF.csproj" />
+    <ProjectReference Include="..\NosGm.Mapper\NosGm.Mapper.csproj" />
+    <ProjectReference Include="..\..\..\NosGm.Core\NosGm.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+
+  </ItemGroup>
+</Project>

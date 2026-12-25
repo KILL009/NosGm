@@ -26,6 +26,8 @@ namespace NosGm.PathFinder
         }
 
         public bool Equals(PathNode other) => X == other.X && Y == other.Y;
+        public static bool operator ==(PathNode left, PathNode right) => left.Equals(right);
+        public static bool operator !=(PathNode left, PathNode right) => !left.Equals(right);
         public override bool Equals(object obj) => obj is PathNode other && Equals(other);
         public override int GetHashCode() => (X << 16) ^ Y;
         public int CompareTo(PathNode other) => F.CompareTo(other.F);

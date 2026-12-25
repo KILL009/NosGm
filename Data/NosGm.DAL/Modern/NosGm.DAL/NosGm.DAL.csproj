@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>NosGm.DAL</AssemblyName>
+    <RootNamespace>NosGm.DAL</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <LangVersion>latest</LangVersion>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+  <!-- Separate opt-in assembly. No legacy singleton DAOFactory or fallback. -->
+  <Target Name="RequireModernPersistencePilot" BeforeTargets="PrepareForBuild"
+          Condition="'$(NosGmNet11Pilot)' != 'true' Or '$(NosGmLegacyBuild)' == 'true'">
+    <Error Text="The modern service profile requires NosGmNet11Pilot=true and legacy mode disabled." />
+  </Target>
+  <ItemGroup>
+    <Compile Include="RuntimePersistenceScope.cs" />
+    <Compile Include="WorldEntryIdentityReader.cs" />
+    <Compile Include="WorldCharacterBootstrapReader.cs" />
+    <Compile Include="WorldCharacterCreationService.cs" />
+    <Compile Include="WorldPositionCheckpointWriter.cs" />
+    <Compile Include="WorldEntityReader.cs" />
+    <Compile Include="ReadCommittedConnection.cs" />
+    <Compile Include="..\..\NosGm.DAL\TradeCommitService.cs" Link="TradeCommitService.cs" />
+    <Compile Include="..\..\NosGm.DAL\BazaarAuditService.cs" Link="BazaarAuditService.cs" />
+    <Compile Include="..\..\NosGm.DAL\BazaarPriceChangeService.cs" Link="BazaarPriceChangeService.cs" />
+    <Compile Include="..\..\NosGm.DAL\BazaarPurchaseService.cs" Link="BazaarPurchaseService.cs" />
+    <Compile Include="..\..\NosGm.DAL\BazaarRecollectService.cs" Link="BazaarRecollectService.cs" />
+    <Compile Include="..\..\NosGm.DAL\GmCaseService.cs" Link="GmCaseService.cs" />
+    <Compile Include="..\..\NosGm.DAL\GmSanctionService.cs" Link="GmSanctionService.cs" />
+    <Compile Include="..\..\NosGm.DAL\ItemTraceService.cs" Link="ItemTraceService.cs" />
+    <Compile Include="..\..\NosGm.DAL\Properties\AssemblyInfo.cs" Link="Properties\AssemblyInfo.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NosGm.DAL.DAO\NosGm.DAL.DAO.csproj" />
+    <ProjectReference Include="..\NosGm.DAL.EF\NosGm.DAL.EF.csproj" />
+    <ProjectReference Include="..\NosGm.DAL.Interface\NosGm.DAL.Interface.csproj" />
+    <ProjectReference Include="..\..\NosGm.Data\NosGm.Data.csproj" />
+    <ProjectReference Include="..\..\..\NosGm.Domain\NosGm.Domain.csproj" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+  </ItemGroup>
+</Project>

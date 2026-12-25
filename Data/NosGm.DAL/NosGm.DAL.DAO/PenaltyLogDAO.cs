@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -13,13 +15,27 @@ namespace NosGm.DAL.DAO
 {
     public class PenaltyLogDAO : IPenaltyLogDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        // The caller owns configuration; each operation takes ownership of a fresh context.
+        public PenaltyLogDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public DeleteResult Delete(int penaltyLogId)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var PenaltyLog = context.PenaltyLog.FirstOrDefault(c => c.PenaltyLogId.Equals(penaltyLogId));
 
@@ -45,7 +61,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var id = log.PenaltyLogId;
                     var entity = context.PenaltyLog.FirstOrDefault(c => c.PenaltyLogId.Equals(id));
@@ -71,7 +87,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<PenaltyLogDTO> LoadAll()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<PenaltyLogDTO>();
                 foreach (var entity in context.PenaltyLog)
@@ -87,7 +103,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<PenaltyLogDTO> LoadByAccount(long accountId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<PenaltyLogDTO>();
                 foreach (var PenaltyLog in context.PenaltyLog.Where(s => s.AccountId.Equals(accountId)))
@@ -105,7 +121,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var dto = new PenaltyLogDTO();
                     if (PenaltyLogMapper.ToPenaltyLogDTO(
@@ -123,7 +139,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<PenaltyLogDTO> LoadByIp(string ip)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var cleanIp = ip.Replace("tcp://", "");
                 cleanIp = cleanIp.Substring(0,
