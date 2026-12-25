@@ -45,7 +45,7 @@ internal static class LoadRun
         int rounds = 0, moves = 0, deliveries = 0, saved = 0, releases = 0;
         int[] collections = null;
         long? allocated = null;
-        object sqlWaitMs = null;
+        object sqlWaitMs = null, sqlFiles = null;
         bool passed = false;
         string phase = "setup";
         string Position(int i) => $"{rows[i].Character},{x[i]},0";
@@ -225,6 +225,23 @@ internal static class LoadRun
                 .Split(' ').Skip(1).Select(long.Parse).ToArray();
             Check(waits.Length == 3 && waits.All(v => v >= 0), "private SQL wait counters");
             sqlWaitMs = new { writeLog = waits[0], locks = waits[1], pageIoLatch = waits[2] };
+            var files = output.Where(line => line.StartsWith("FILEIO ", StringComparison.Ordinal))
+                .Select(line =>
+                {
+                    var f = line.Split(' ');
+                    Check(f.Length == 9 && (f[2] is "ROWS" or "LOG") &&
+                        (f[3] == "?" || (f[3].Length == 2 && char.IsAsciiLetter(f[3][0]) && f[3][1] == ':')),
+                        "private file counter format");
+                    long writes = long.Parse(f[4]), bytes = long.Parse(f[5]), stall = long.Parse(f[6]);
+                    long initial = long.Parse(f[7]), final = long.Parse(f[8]);
+                    Check(writes >= 0 && bytes >= 0 && stall >= 0 && initial > 0 && final > 0, "SQL file counters");
+                    return new { fileId = int.Parse(f[1]), kind = f[2], drive = f[3], writes, bytes, stallMs = stall,
+                        meanWriteMs = writes == 0 ? (double?)null : Math.Round((double)stall / writes, 4),
+                        initialKiB = initial * 8, finalKiB = final * 8, growthKiB = (final-initial) * 8 };
+                }).ToArray();
+            Check(files.Any(f => f.kind == "LOG") && files.Any(f => f.kind == "ROWS") &&
+                files.Select(f => f.fileId).Distinct().Count() == files.Length, "SQL data and log coverage");
+            sqlFiles = files;
             var positions = output.Where(s => s.StartsWith("SAVED ", StringComparison.Ordinal)).ToArray();
             Check(positions.Length == count, "SQL count");
             for (int i = 0; i < count; i++)
@@ -238,6 +255,7 @@ internal static class LoadRun
             Check(recovery.Count == 4 && rounds >= 270 && releases == count + 4, "load completion");
             phase = "diagnostics";
             diagnostics.Export(report, rounds, count);
+            Console.WriteLine("[PASS] Foundation 40.2-G.1 per-file SQL and worker timing coverage");
             passed = true;
             phase = "complete";
         }
@@ -259,7 +277,7 @@ internal static class LoadRun
             }
             File.WriteAllLines(Path.Combine(report, "resources.csv"), csv);
             if (!passed) Console.Error.WriteLine($"Load failed during {phase} after {rounds} rounds");
-            var summary = new { passed, phase, diagnostics = diagnostics.Summary, startUtc, clients = count, channel = 1 + int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") ?? "0"), sqlPooling, sqlWaitMs, seconds = clock.Elapsed.TotalSeconds,
+            var summary = new { passed, phase, diagnostics = diagnostics.Summary, startUtc, clients = count, channel = 1 + int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") ?? "0"), sqlPooling, sqlWaitMs, sqlFiles, seconds = clock.Elapsed.TotalSeconds,
                 rounds, moves, deliveries, reconnects = recovery.Count, saved, releases,
                 loginMs = Stats(login), entryMs = Stats(entry), fullRoundMs = Stats(fanout),
                 reconnectMs = Stats(recovery), worldAllocatedBytes = allocated, worldGcCollections = collections, resources };

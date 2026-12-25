@@ -14,7 +14,7 @@ public static class WorldTiming
         Receive, InputQueue, RouteGate, Route, StepGate, MapLock, Fanout,
         FeedQueue, Encode, OutputQueue, Send, Checkpoint, Heartbeat,
         CheckpointConfirm, CheckpointSql,
-        CheckpointOpen, CheckpointCommit
+        CheckpointOpen, CheckpointCommit, WorkerDispatch
     }
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 1)]
     private readonly record struct Interval(Stage Kind, long Start, long End);

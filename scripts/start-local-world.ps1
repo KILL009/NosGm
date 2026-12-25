@@ -164,6 +164,58 @@ try {
         if (-not $probe.WaitForExit(330000)) { throw "Probe timeout" }
     } else { $probe.WaitForExit() }
     foreach ($p in $probes) { if ($p.ExitCode -ne 0) { throw "Local World probe failed" } }
+    if ($Mode -eq 'load') {
+        $drives = Get-ChildItem -LiteralPath $report -Recurse -Filter summary.json -File |
+            ForEach-Object { (Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json).sqlFiles } |
+            ForEach-Object { $_.drive } | Sort-Object -Unique
+        $storage = foreach ($drive in $drives) {
+            try {
+                if ($drive -notmatch '^[A-Za-z]: foreach ($n in 1..$Channels) {
+            $r = Get-Content -Raw -LiteralPath (Join-Path $report "channel-$n/summary.json") | ConvertFrom-Json
+            if (-not $r.passed -or $r.channel -ne $n -or $r.clients -ne $Connections -or
+                $r.saved -ne $Connections -or $r.releases -ne ($Connections + 4) -or
+                $r.deliveries -ne ($r.rounds * $Connections * $Connections)) { throw "Invalid channel $n result" }
+            $r
+        }
+        $starts = @($runs | ForEach-Object { ([datetimeoffset]$_.startUtc).ToUnixTimeMilliseconds() })
+        $ends = @($runs | ForEach-Object { ([datetimeoffset]$_.startUtc).ToUnixTimeMilliseconds() + 1000 * $_.seconds })
+        $overlap = (($ends | Measure-Object -Minimum).Minimum - ($starts | Measure-Object -Maximum).Maximum) / 1000
+        if ($overlap -lt 295) { throw "Insufficient simultaneous load" }
+        $total = [ordered]@{
+            channels = $Channels
+            clients = $Channels * $Connections
+            overlapSeconds = [math]::Round($overlap,3)
+            deliveries = ($runs | Measure-Object -Property deliveries -Sum).Sum
+            saved = ($runs | Measure-Object -Property saved -Sum).Sum
+            releases = ($runs | Measure-Object -Property releases -Sum).Sum
+        }
+        $total | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $report "cluster.json")
+        Write-Host "[PASS] Foundation 40.2-F $Channels channels, $($total.clients) clients, $($total.deliveries) deliveries, $($total.overlapSeconds)s overlap"
+    }
+} finally {
+    Pop-Location
+    try {
+        try { foreach ($p in $probes) { Stop-PrivateProcess $p } } finally { Stop-PrivateProcess $auth }
+    } finally {
+        try {
+            if ($created) {
+                try { Invoke-PrivateLocalDb @("stop",$instance,"-k") }
+                finally { Invoke-PrivateLocalDb @("delete",$instance) }
+            }
+        } finally { Remove-Item -LiteralPath $work -Recurse -Force }
+    }
+}
+) { throw "Unmapped volume" }
+                $disk = Get-Partition -DriveLetter $drive[0] -ErrorAction Stop | Get-Disk -ErrorAction Stop
+                if (@($disk).Count -ne 1) { throw "Ambiguous disk" }
+                [ordered]@{ drive=$drive; diskNumber=$disk.Number; model=$disk.FriendlyName; bus=[string]$disk.BusType }
+            } catch {
+                Write-Warning "Disk mapping unavailable for $drive"
+                [ordered]@{ drive=$drive; status="unavailable" }
+            }
+        }
+        ConvertTo-Json -InputObject @($storage) | Set-Content -LiteralPath (Join-Path $report "storage.json")
+    }
     if ($Channels -gt 1) {
         $runs = foreach ($n in 1..$Channels) {
             $r = Get-Content -Raw -LiteralPath (Join-Path $report "channel-$n/summary.json") | ConvertFrom-Json

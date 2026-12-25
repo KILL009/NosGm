@@ -47,6 +47,25 @@ try
         if (!reader.Read()) throw new InvalidOperationException("Missing SQL wait counters");
         return (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
     }
+    Dictionary<int, (string Kind, string Drive, long Writes, long Bytes, long Stall, long Pages)> FileCounters()
+    {
+        using var db = new SqlConnection(builder.ConnectionString);
+        db.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandTimeout = 5;
+        cmd.CommandText = @"SELECT f.file_id, f.type_desc,
+            CASE WHEN LEFT(f.physical_name,2) LIKE '[A-Za-z]:' THEN LEFT(f.physical_name,2) ELSE '?' END,
+            v.num_of_writes, v.num_of_bytes_written, v.io_stall_write_ms, CONVERT(bigint,f.size)
+            FROM sys.database_files AS f
+            JOIN sys.dm_io_virtual_file_stats(DB_ID(), NULL) AS v ON v.file_id=f.file_id
+            WHERE f.type IN (0,1)";
+        using var reader = cmd.ExecuteReader();
+        var result = new Dictionary<int, (string, string, long, long, long, long)>();
+        while (reader.Read())
+            result.Add(reader.GetInt32(0), (reader.GetString(1), reader.GetString(2), reader.GetInt64(3),
+                reader.GetInt64(4), reader.GetInt64(5), reader.GetInt64(6)));
+        return result;
+    }
     stage = "fresh schema";
     using var schema = Open();
     if (!builder.EquivalentTo(new SqlConnectionStringBuilder(schema.Database.Connection.ConnectionString)) ||
@@ -124,16 +143,50 @@ try
             var command = await Console.In.ReadLineAsync();
             if (measure && command == "begin")
             {
+                var beforeIo = FileCounters();
                 var initialWaits = Waits();
                 WorldTiming.Begin(limit);
                 var before = Enumerable.Range(0, 3).Select(GC.CollectionCount).ToArray();
                 long bytes = GC.GetTotalAllocatedBytes(true);
                 Console.WriteLine(pooling ? "MEASURING POOLED" : "MEASURING");
                 Console.Out.Flush();
-                command = await Console.In.ReadLineAsync();
+                // A dedicated producer keeps measuring when pool workers are busy.
+                // Only one pending callback, joined before trace export.
+                using var stopSampler = new ManualResetEvent(false);
+                using var done = new AutoResetEvent(false);
+                var sampler = new Thread(() =>
+                {
+                    while (!stopSampler.WaitOne(100))
+                    {
+                        long queued = WorldTiming.Now();
+                        ThreadPool.QueueUserWorkItem(_ =>
+                        {
+                            WorldTiming.End(WorldTiming.Stage.WorkerDispatch, queued);
+                            done.Set();
+                        });
+                        done.WaitOne();
+                    }
+                }) { IsBackground = true };
+                sampler.Start();
+                try { command = await Console.In.ReadLineAsync(); }
+                finally
+                {
+                    stopSampler.Set();
+                    sampler.Join();
+                }
                 Console.WriteLine($"GC {GC.GetTotalAllocatedBytes(true) - bytes} " +
                     string.Join(" ", Enumerable.Range(0, 3).Select(i => GC.CollectionCount(i) - before[i])));
                 var finalWaits = Waits();
+                var afterIo = FileCounters();
+                if (beforeIo.Count != afterIo.Count) throw new InvalidOperationException("File set changed");
+                foreach (var (fileId, current) in afterIo)
+                {
+                    var initial = beforeIo[fileId];
+                    if (initial.Kind != current.Kind || initial.Drive != current.Drive)
+                        throw new InvalidOperationException("File identity changed");
+                    Console.WriteLine($"FILEIO {fileId} {current.Kind} {current.Drive} {current.Writes-initial.Writes} {current.Bytes-initial.Bytes} {current.Stall-initial.Stall} {initial.Pages} {current.Pages}");
+                }
+
                 Console.WriteLine($"WAITS {finalWaits.Log-initialWaits.Log} {finalWaits.Locks-initialWaits.Locks} {finalWaits.Io-initialWaits.Io}");
             }
             if (command != null && command != "stop") throw new InvalidOperationException();

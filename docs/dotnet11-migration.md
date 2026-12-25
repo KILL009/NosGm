@@ -1008,3 +1008,28 @@ the former 1 s cadence alone would require 10080 entries per 40 s replay
 window before checkpoint confirmations and logins. The authority retains
 its 10000-entry bound and all validation. Checkpoint eligibility is still
 evaluated on pulses so save cadence can differ from a single channel.
+
+## Foundation 40.2-G.1 — local storage and worker diagnostics
+
+Repeat the 3 x 84 load command from 40.2-F. Keep cluster.json plus
+summary.json, rounds.csv, resources.csv and timeline.csv from each channel.
+Only load mode measures these signals. Gameplay, SQL isolation, commit
+durability and heartbeat timing are unchanged.
+
+* sqlFiles uses database-local deltas from sys.dm_io_virtual_file_stats
+  around measurement before drain. Each entry reports the drive prefix
+  (or ?), type, writes, bytes, stallMs, meanWriteMs (null if no writes)
+  and net size change in KiB. The drive letter does not identify hardware.
+  A net size change does not count individual file growth events.
+  sqlWaitMs remains instance-wide. Never sum it across channels.
+* A dedicated thread submits one worker callback 100 ms after the previous
+  callback completes. workerDispatchMs measures enqueue to callback, including
+  scheduling effects. It can miss short stalls. An overlap does not prove cause.
+* timeline.csv lists full intervals starting within the measured rounds,
+  relative to the first round of that channel. CheckpointCommit is nested in
+  Checkpoint. peakCheckpointStarts100ms uses fixed bins from the same origin.
+  Per-round maxima are clipped to round boundaries. Zero dispatch overlaps
+  means no sample intersected that round. firstWorldReceiveMs includes client
+  scheduling and transport. The probe rejects missing worker, data or log
+  coverage. No SQL counters are cleared and no full paths are exported.
+* storage.json maps drive letters to Windows disk number, model and bus when available, without serial numbers.

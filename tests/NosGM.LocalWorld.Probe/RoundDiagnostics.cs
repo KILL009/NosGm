@@ -26,6 +26,10 @@ internal sealed class RoundDiagnostics
         var available = Enumerable.Repeat(int.MaxValue, rounds).ToArray();
         var pauses = new double[rounds];
         var checkpoints = new int[rounds];
+        var commits = new int[rounds];
+        var dispatches = new int[rounds];
+        var bursts = new Dictionary<long, int>();
+        var timeline = new List<(long Start, long End, Stage Kind)>();
         var firstReceive = Enumerable.Repeat(long.MaxValue, rounds).ToArray();
         var lastReceive = new long[rounds];
         var lastSend = new long[rounds];
@@ -35,7 +39,7 @@ internal sealed class RoundDiagnostics
         var durations = new Dictionary<Stage, List<double>>
         {
             [Stage.Checkpoint] = new(), [Stage.CheckpointConfirm] = new(), [Stage.CheckpointSql] = new(),
-            [Stage.CheckpointOpen] = new(), [Stage.CheckpointCommit] = new()
+            [Stage.CheckpointOpen] = new(), [Stage.CheckpointCommit] = new(), [Stage.WorkerDispatch] = new()
         };
         using var input = new BinaryReader(File.OpenRead(Path.Combine(AppContext.BaseDirectory, "World", "timings.bin")));
         if (input.ReadInt64() != Stopwatch.Frequency) throw new InvalidDataException();
@@ -52,7 +56,17 @@ internal sealed class RoundDiagnostics
             if (kind >= stages.Length || start > end) throw new InvalidDataException();
             totals[kind]++;
             if (durations.TryGetValue((Stage)kind, out var measured) &&
-                start >= windows[0].Start && start <= windows[^1].End) measured.Add(Ms(end - start));
+                start >= windows[0].Start && start <= windows[^1].End)
+            {
+                measured.Add(Ms(end - start));
+                if ((Stage)kind is Stage.Checkpoint or Stage.CheckpointCommit or Stage.WorkerDispatch)
+                    timeline.Add((start, end, (Stage)kind));
+                if ((Stage)kind == Stage.Checkpoint)
+                {
+                    long bin = (start - windows[0].Start) * 10 / Stopwatch.Frequency;
+                    bursts[bin] = bursts.GetValueOrDefault(bin) + 1;
+                }
+            }
             if ((Stage)kind == Stage.CheckpointSql) continue;
             if (pause >= 0) gc.Add((end, pause));
             // First window whose end falls on or after the event start.
@@ -70,6 +84,8 @@ internal sealed class RoundDiagnostics
                 available[i] = Math.Min(available[i], workers);
                 pending[i] = Math.Max(pending[i], backlog);
                 if ((Stage)kind == Stage.Checkpoint) checkpoints[i]++;
+                if ((Stage)kind == Stage.CheckpointCommit) commits[i]++;
+                if ((Stage)kind == Stage.WorkerDispatch) dispatches[i]++;
                 if ((Stage)kind == Stage.Receive)
                 {
                     firstReceive[i] = Math.Min(firstReceive[i], start);
@@ -82,6 +98,8 @@ internal sealed class RoundDiagnostics
             durations[Stage.CheckpointOpen].Count == 0 || durations[Stage.CheckpointCommit].Count == 0 ||
             durations[Stage.Checkpoint].Count == 0 || durations[Stage.CheckpointConfirm].Count == 0)
             throw new InvalidDataException("Missing checkpoint timings");
+        if (durations[Stage.WorkerDispatch].Count == 0 || bursts.Values.Sum() != durations[Stage.Checkpoint].Count)
+            throw new InvalidDataException("Missing dispatch or checkpoint coverage");
         if (input.BaseStream.Position != input.BaseStream.Length ||
             totals[(int)Stage.Fanout] != rounds * peers || totals[(int)Stage.InputQueue] != rounds * peers ||
             totals[(int)Stage.Send] < rounds * peers * peers || totals[(int)Stage.FeedQueue] < rounds * peers * peers)
@@ -89,7 +107,7 @@ internal sealed class RoundDiagnostics
         gc.Sort((a,b) => a.At.CompareTo(b.At));
         var csv = new List<string> {
             "round,start_s,total_ms,write_ms,first_read_ms,last_read_ms,validate_ms,reset_before_ms,probe_gc_ms," +
-            "world_first_rx_ms,world_last_rx_ms,world_last_send_ms,world_gc_observed_ms,pending_max,workers_available_min,checkpoints," +
+            "world_first_rx_ms,world_last_rx_ms,world_last_send_ms,world_gc_observed_ms,pending_max,workers_available_min,checkpoints,commits_overlapping,dispatches_overlapping," +
             string.Join(",", stages.Skip(1).Where(s => s != Stage.CheckpointSql).Select(s => s + "_ms"))
         };
         int cursor = 0;
@@ -112,13 +130,17 @@ internal sealed class RoundDiagnostics
                 F(Ms(w.End-w.Last)), F(w.ResetMs), F(w.Pause / 10000d),
                 F(Ms(firstReceive[i]-w.Start)), F(Ms(lastReceive[i]-w.Start)),
                 lastSend[i] == 0 ? "" : F(Ms(lastSend[i]-w.Start)), F(pauses[i]),
-                pending[i].ToString(), available[i].ToString(), checkpoints[i].ToString()
+                pending[i].ToString(), available[i].ToString(), checkpoints[i].ToString(), commits[i].ToString(), dispatches[i].ToString()
             };
             for (int j = 1; j < stages.Length; j++) if ((Stage)j != Stage.CheckpointSql) fields.Add(F(maxima[i,j]));
             lines.Add(string.Join(",", fields));
         }
         csv.AddRange(lines);
         File.WriteAllLines(Path.Combine(report, "rounds.csv"), csv);
+        File.WriteAllLines(Path.Combine(report, "timeline.csv"),
+            timeline.OrderBy(e => e.Start).Select(e =>
+                $"{e.Kind},{F(Ms(e.Start-windows[0].Start))},{F(Ms(e.End-e.Start))}")
+                .Prepend("stage,start_ms,duration_ms"));
         var slowest = Enumerable.Range(0, rounds).OrderByDescending(i => windows[i].Total).ToArray();
         int[] slow = slowest.Where(i => windows[i].Total >= 100).ToArray();
         int[] withSave = slowest.Where(i => checkpoints[i] > 0).ToArray();
@@ -131,6 +153,11 @@ internal sealed class RoundDiagnostics
             checkpointSqlMs = LoadRun.Stats(durations[Stage.CheckpointSql]),
             checkpointOpenMs = LoadRun.Stats(durations[Stage.CheckpointOpen]),
             checkpointCommitMs = LoadRun.Stats(durations[Stage.CheckpointCommit]),
+            workerDispatchMs = LoadRun.Stats(durations[Stage.WorkerDispatch]),
+            peakCheckpointStarts100ms = bursts.Values.Max(),
+            firstWorldReceiveMs = LoadRun.Stats(windows.Select((w,i) => Ms(firstReceive[i]-w.Start)).ToList()),
+            slowWithCommit = slow.Count(i => commits[i] > 0),
+            slowWithDispatchWait25ms = slow.Count(i => maxima[i,(int)Stage.WorkerDispatch] >= 25),
             slow100ms = slow.Length, withCheckpoint = withSave.Length,
             slowWithCheckpoint = slow.Count(i => checkpoints[i] > 0),
             slowWithGateWait100ms = slow.Count(i => Math.Max(maxima[i,(int)Stage.RouteGate], maxima[i,(int)Stage.StepGate]) >= 100),
