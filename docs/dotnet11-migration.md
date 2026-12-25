@@ -1088,3 +1088,36 @@ are checked independently for every frame. Last send, GC observations and
 delivery stage maxima are sampled in soak mode. InputQueue is fully recorded.
 Overflow fails the run. Short runs retain all events. This is synthetic
 loopback traffic with separate catalogs, not a production capacity test.
+
+## Foundation 40.2-H — opt-in shared catalog
+
+Run on Windows with the same private LocalDB prerequisites. Start with
+the smoke test, then repeat with 84 peers per channel before adding -Soak.
+
+```powershell
+pwsh -NoProfile -File .\scripts\start-local-world.ps1 -Mode load -Channels 3 -Connections 10 -SharedCatalog
+pwsh -NoProfile -File .\scripts\start-local-world.ps1 -Mode load -Channels 3 -Connections 84 -SharedCatalog
+```
+
+The switch requires three channels. The first host creates a fresh catalog
+in the run-specific LocalDB instance and seeds all three disjoint account
+and character batches. Followers wait for completed fixtures and require
+the same catalog and row counts. Each host reads back only its own final
+positions. The creator waits for both follower pools to clear before drop.
+Without the switch the databases remain separate. No external SQL target
+or database name is accepted.
+
+Before measurement each host uses the authenticated World client against
+another registered World ID and a live session. Require Conflict on a second
+admission, a foreign lease confirmation inside the production row-locked
+writer, and a foreign release. Verify unchanged SQL coordinates and then
+exercise the original session. Only the local redirected pipe carries the
+session to the checker. This probes ownership of an existing registration,
+not replacement login policy or live channel transfer.
+
+Check sharedCatalog in cluster.json and every summary. File I/O, wait deltas,
+deadlocks and LocalDB metrics now cover a shared database or instance. Do
+not sum them across hosts. Lock waits are cumulative worker time. A positive
+deadlock delta fails the load. Null means the SQL performance counter was
+unavailable or reset, so absence of deadlocks cannot be certified. These
+snapshots cover measurement before drain. CI adds a five-minute 3 x 10 run.

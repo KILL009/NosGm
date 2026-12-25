@@ -25,6 +25,8 @@ internal static class LoadRun
         Func<int, Task<int>> authenticate, Func<int, int, Task> permit,
         Func<TcpClient, int, int, Task> connect, Func<int, int, Task> released, CancellationToken token)
     {
+        bool sharedCatalog = Environment.GetEnvironmentVariable("NOSGM_SHARED_LAB") == "1";
+        long? deadlocks = null;
         int count = rows.Length;
         if (count == 10) RoundDiagnostics.CheckCompactTrace();
         int targetSeconds = Environment.GetEnvironmentVariable("NOSGM_LOAD_SECONDS") == "1800" ? 1800 : 300;
@@ -160,12 +162,16 @@ internal static class LoadRun
             for (int i = 0; i < count; i++) await Join(i);
             phase = "channel barrier";
             var barrier = Environment.GetEnvironmentVariable("NOSGM_LAB_BARRIER");
+            if (sharedCatalog) Check(barrier != null, "shared barrier");
             if (barrier != null)
             {
                 int channels = int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNELS"));
                 int index = int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL"));
                 Check(channels is 2 or 3 && index >= 0 && index < channels, "channel configuration");
-                Check(rows.All(row => row.Account > index * 1000 && row.Account < (index + 1) * 1000 &&
+                if (sharedCatalog)
+                    Check(channels == 3 && rows.All(row => row.Account > index * count && row.Account <= (index+1) * count &&
+                        row.Character > index * count && row.Character <= (index+1) * count), "shared fixture partition");
+                else Check(rows.All(row => row.Account > index * 1000 && row.Account < (index + 1) * 1000 &&
                     row.Character > index * 1000 && row.Character < (index + 1) * 1000), "distinct channel identities");
                 File.WriteAllText(Path.Combine(barrier, "ready-" + index), "");
                 var waiting = Stopwatch.StartNew();
@@ -175,6 +181,14 @@ internal static class LoadRun
                     await Task.Delay(100, token);
                 }
 
+            }
+            if (sharedCatalog)
+            {
+                phase = "cross-channel ownership";
+                await host.StandardInput.WriteLineAsync($"verify {rows[0].Account} {peers[0].Session}");
+                await host.StandardInput.FlushAsync(token);
+                Check(await host.StandardOutput.ReadLineAsync(token) == "OWNERSHIP_OK", "duplicate, write and release denied");
+                Console.WriteLine("[PASS] Foundation 40.2-H foreign admission, checkpoint and release denied");
             }
             await host.StandardInput.WriteLineAsync("begin");
             await host.StandardInput.FlushAsync(token);
@@ -224,6 +238,12 @@ internal static class LoadRun
             var gc = output.Single(s => s.StartsWith("GC ", StringComparison.Ordinal)).Split(' ');
             allocated = long.Parse(gc[1]);
             collections = gc.Skip(2).Select(int.Parse).ToArray();
+            if (sharedCatalog)
+            {
+                long delta = long.Parse(output.Single(line => line.StartsWith("DEADLOCKS ", StringComparison.Ordinal)).Split(' ')[1]);
+                if (delta >= 0) deadlocks = delta;
+                Check(delta is -1 or 0, "SQL deadlock detected");
+            }
             var waits = output.Single(s => s.StartsWith("WAITS ", StringComparison.Ordinal))
                 .Split(' ').Skip(1).Select(long.Parse).ToArray();
             Check(waits.Length == 3 && waits.All(v => v >= 0), "private SQL wait counters");
@@ -288,7 +308,7 @@ internal static class LoadRun
             }
             File.WriteAllLines(Path.Combine(report, "resources.csv"), csv);
             if (!passed) Console.Error.WriteLine($"Load failed during {phase} after {rounds} rounds");
-            var summary = new { passed, phase, targetSeconds, diagnostics = diagnostics.Summary, startUtc, clients = count, channel = 1 + int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") ?? "0"), sqlPooling, sqlWaitMs, sqlFiles, seconds = clock.Elapsed.TotalSeconds,
+            var summary = new { passed, phase, targetSeconds, sharedCatalog, deadlocks, diagnostics = diagnostics.Summary, startUtc, clients = count, channel = 1 + int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") ?? "0"), sqlPooling, sqlWaitMs, sqlFiles, seconds = clock.Elapsed.TotalSeconds,
                 rounds, moves, deliveries, reconnects = recovery.Count, saved, releases,
                 loginMs = Stats(login), entryMs = Stats(entry), fullRoundMs = Stats(fanout),
                 reconnectMs = Stats(recovery), worldAllocatedBytes = allocated, worldGcCollections = collections, resources };

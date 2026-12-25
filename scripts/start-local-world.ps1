@@ -7,10 +7,14 @@ param(
     [switch]$SqlPooling,
     [switch]$NoSqlPooling,
     [ValidateRange(1,3)][int]$Channels = 1,
+    [switch]$SharedCatalog,
     [switch]$Soak
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+if ($SharedCatalog -and ($Mode -ne 'load' -or $Channels -ne 3 -or $Connections -notin 10,84)) {
+    throw "SharedCatalog requires load with three channels of 10 or 84"
+}
 if ($Soak -and ($Mode -ne 'load' -or $Channels -ne 3 -or $Connections -ne 84)) { throw "Soak requires load with three channels of 84" }
 $duration = if ($Soak) { 1800 } else { 300 }
 if ($SqlPooling -and $NoSqlPooling) { throw "Choose only one SQL pooling option." }
@@ -119,6 +123,7 @@ try {
         New-Item -ItemType Directory -Path $report | Out-Null
         Write-Host "Reports: $report"
         $client.Environment["NOSGM_REPORT_DIR"] = $report
+        $client.Environment["NOSGM_SHARED_LAB"] = if ($SharedCatalog) { "1" } else { "0" }
         $client.Environment["NOSGM_LOAD_SECONDS"] = [string]$duration
     }
     $auth = [Diagnostics.Process]::Start($server)
@@ -188,7 +193,7 @@ try {
     if ($Channels -gt 1) {
         $runs = foreach ($n in 1..$Channels) {
             $r = Get-Content -Raw -LiteralPath (Join-Path $report "channel-$n/summary.json") | ConvertFrom-Json
-            if (-not $r.passed -or $r.channel -ne $n -or $r.clients -ne $Connections -or
+            if ($r.sharedCatalog -ne $SharedCatalog.IsPresent -or -not $r.passed -or $r.channel -ne $n -or $r.clients -ne $Connections -or
                 $r.saved -ne $Connections -or $r.targetSeconds -ne $duration -or $r.reconnects -ne ($duration / 60 - 1) -or
                 $r.releases -ne ($Connections + $r.reconnects) -or
                 $r.deliveries -ne ($r.rounds * $Connections * $Connections)) { throw "Invalid channel $n result" }
@@ -201,11 +206,16 @@ try {
         $total = [ordered]@{
             channels = $Channels
             clients = $Channels * $Connections
+            sharedCatalog = $SharedCatalog.IsPresent
             targetSeconds = $duration
             overlapSeconds = [math]::Round($overlap,3)
             deliveries = ($runs | Measure-Object -Property deliveries -Sum).Sum
             saved = ($runs | Measure-Object -Property saved -Sum).Sum
             releases = ($runs | Measure-Object -Property releases -Sum).Sum
+        }
+        if ($SharedCatalog) {
+            if (($runs | Where-Object { $null -eq $_.deadlocks })) { Write-Warning "SQL deadlock counter unavailable" }
+            Write-Host "[PASS] Foundation 40.2-H shared catalog, cross-world ownership and SQL drain"
         }
         $total | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $report "cluster.json")
         Write-Host "[PASS] Foundation 40.2-F $Channels channels, $($total.clients) clients, $($total.deliveries) deliveries, $($total.overlapSeconds)s overlap"
