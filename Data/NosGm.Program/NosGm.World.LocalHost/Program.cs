@@ -146,7 +146,7 @@ try
             {
                 var beforeIo = FileCounters();
                 var initialWaits = Waits();
-                WorldTiming.Begin(limit);
+                WorldTiming.Begin(limit, Environment.GetEnvironmentVariable("NOSGM_LOAD_SECONDS") == "1800");
                 var before = Enumerable.Range(0, 3).Select(GC.CollectionCount).ToArray();
                 long bytes = GC.GetTotalAllocatedBytes(true);
                 Console.WriteLine(pooling ? "MEASURING POOLED" : "MEASURING");

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using Timing = NosGm.Core.Networking.Modern.WorldTiming;
 using Stage = NosGm.Core.Networking.Modern.WorldTiming.Stage;
 
 // Windows loopback only. All processes share the same performance counter.
@@ -11,13 +12,52 @@ internal sealed class RoundDiagnostics
     private readonly List<Round> windows = new();
     public object Summary { get; private set; }
 
+    // Probe process only. Exercise the long-run writer in the short CI load.
+    internal static void CheckCompactTrace()
+    {
+        Timing.Begin(10, true);
+        for (int i = 0; i < 64; i++) Timing.End(Stage.Send, Timing.Now());
+        Timing.End(Stage.Send, Timing.Now() - Stopwatch.Frequency);
+        Timing.End(Stage.InputQueue, Timing.Now());
+        using var stream = new MemoryStream();
+        Timing.Export(stream);
+        stream.Position = 0;
+        using var reader = new BinaryReader(stream);
+        if (reader.ReadInt64() != Stopwatch.Frequency) throw new InvalidDataException();
+        int records = reader.ReadInt32(), sends = 0, inputs = 0, slow = 0;
+        for (int i = 0; i < records; i++)
+        {
+            Stage stage = (Stage)reader.ReadByte();
+            long start = reader.ReadInt64(), end = reader.ReadInt64();
+            if (stage == Stage.Send)
+            {
+                sends++;
+                if (end - start >= Stopwatch.Frequency) slow++;
+            }
+            if (stage == Stage.InputQueue) inputs++;
+            if (Timing.Detailed(stage)) stream.Position += 20;
+        }
+        if (!reader.ReadBoolean()) throw new InvalidDataException();
+        int skipped = 0;
+        foreach (Stage stage in Enum.GetValues<Stage>())
+        {
+            int value = reader.ReadInt32();
+            if (stage == Stage.Send) skipped = value;
+            else if (value != 0) throw new InvalidDataException();
+        }
+        if (sends + skipped != 65 || skipped == 0 || slow == 0 || inputs != 1 ||
+            reader.ReadInt32() != 0 || stream.Position != stream.Length)
+            throw new InvalidDataException("Compact timing coverage");
+        Console.WriteLine("[PASS] Foundation 40.2-G.3 compact trace counts and slow send retention");
+    }
+
     public void Add(long start, long written, long first, long last, long end, double resetMs, long pause, double total)
         => windows.Add(new(start, written, first, last, end, resetMs, pause, total));
 
     private static double Ms(long ticks) => ticks * 1000d / Stopwatch.Frequency;
     private static string F(double value) => value.ToString("F4", CultureInfo.InvariantCulture);
 
-    public void Export(string report, int rounds, int peers)
+    public void Export(string report, int rounds, int peers, int targetSeconds)
     {
         if (windows.Count != rounds || rounds == 0) throw new InvalidDataException();
         var stages = Enum.GetValues<Stage>();
@@ -101,6 +141,44 @@ internal sealed class RoundDiagnostics
         if (durations[Stage.CheckpointQueue].Count == 0) throw new InvalidOperationException("Missing periodic queue coverage");
         if (durations[Stage.WorkerDispatch].Count == 0 || bursts.Values.Sum() != durations[Stage.Checkpoint].Count)
             throw new InvalidDataException("Missing dispatch or checkpoint coverage");
+        bool sampled = input.ReadBoolean();
+        if (sampled != (targetSeconds == 1800)) throw new InvalidDataException("Trace mode mismatch");
+        var omitted = new int[stages.Length];
+        foreach (var stage in stages)
+        {
+            int n = omitted[(int)stage] = input.ReadInt32();
+            if (n < 0 || (n > 0 && (!sampled || stage is not (Stage.Send or Stage.Encode or Stage.FeedQueue or Stage.OutputQueue))))
+                throw new InvalidDataException("Invalid sample accounting");
+            totals[(int)stage] = checked(totals[(int)stage] + n);
+        }
+        if (sampled && omitted[(int)Stage.Send] == 0) throw new InvalidDataException("Soak sampling inactive");
+        int characters = input.ReadInt32();
+        if (characters != peers) throw new InvalidDataException("Missing character saves");
+        var gaps = new List<double>();
+        var savedRows = new List<string> { "peer,at_ms,gap_ms" };
+        for (int peer = 1; peer <= characters; peer++)
+        {
+            int count = input.ReadInt32();
+            long previous = 0;
+            int captured = 0;
+            for (int j = 0; j < count; j++)
+            {
+                long at = input.ReadInt64();
+                if (at < previous) throw new InvalidDataException("Unordered saves");
+                if (at < windows[0].Start || at > windows[^1].End) continue;
+                string gap = "";
+                if (previous != 0)
+                {
+                    gaps.Add(Ms(at - previous));
+                    gap = F(gaps[^1]);
+                }
+                savedRows.Add($"{peer},{F(Ms(at - windows[0].Start))},{gap}");
+                previous = at;
+                captured++;
+            }
+            if (captured < 2) throw new InvalidDataException("Insufficient per-character saves");
+        }
+        File.WriteAllLines(Path.Combine(report, "saves.csv"), savedRows);
         if (input.BaseStream.Position != input.BaseStream.Length ||
             totals[(int)Stage.Fanout] != rounds * peers || totals[(int)Stage.InputQueue] != rounds * peers ||
             totals[(int)Stage.Send] < rounds * peers * peers || totals[(int)Stage.FeedQueue] < rounds * peers * peers)
@@ -145,7 +223,23 @@ internal sealed class RoundDiagnostics
         var slowest = Enumerable.Range(0, rounds).OrderByDescending(i => windows[i].Total).ToArray();
         int[] slow = slowest.Where(i => windows[i].Total >= 100).ToArray();
         int[] withSave = slowest.Where(i => checkpoints[i] > 0).ToArray();
+        var periods = Enumerable.Range(0, targetSeconds / 300).Select(k =>
+        {
+            var indices = Enumerable.Range(0, rounds).Where(i =>
+                Math.Min(targetSeconds / 300 - 1, (int)((windows[i].Start - windows[0].Start) / Stopwatch.Frequency / 300)) == k).ToArray();
+            if (indices.Length == 0) throw new InvalidDataException("Empty load window");
+            return new { minute = k * 5, rounds = indices.Length,
+                fullRoundMs = LoadRun.Stats(indices.Select(i => windows[i].Total).ToList()),
+                slow100ms = indices.Count(i => windows[i].Total >= 100),
+                inputQueueMaxPerRoundMs = LoadRun.Stats(indices.Select(i => maxima[i,(int)Stage.InputQueue]).ToList()),
+                peakPendingWorkItems = indices.Max(i => pending[i]),
+                minAvailableWorkers = indices.Min(i => available[i]),
+                checkpoints = timeline.Count(t => t.Kind == Stage.Checkpoint &&
+                    Math.Min(targetSeconds / 300 - 1, (int)((t.Start - windows[0].Start) / Stopwatch.Frequency / 300)) == k) };
+        }).ToArray();
         Summary = new {
+            periods, sampled, saveGapMs = LoadRun.Stats(gaps),
+            omittedFastEvents = stages.ToDictionary(s => s.ToString(), s => omitted[(int)s]),
             traceBytes = input.BaseStream.Length,
             traceCounts = stages.ToDictionary(s => s.ToString(), s => totals[(int)s]),
             samples, traceCapacity = NosGm.Core.Networking.Modern.WorldTiming.CapacityFor(peers),

@@ -15,6 +15,8 @@ if (args.Length != 4 || !Guid.TryParseExact(args[0], "N", out Guid run) || run =
     args[2] is not ("check" or "hold" or "load") || args[3] != "--private") return 2;
 
 bool load = args[2] == "load";
+bool soak = load && Environment.GetEnvironmentVariable("NOSGM_LOAD_SECONDS") == "1800";
+if (soak && (limit != 84 || Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNELS") != "3")) return 2;
 if (load && limit is not (10 or 50 or 84 or 100)) return 2;
 string stage = "start";
 void Require(bool ok, string label)
@@ -35,7 +37,7 @@ start.ArgumentList.Add("--isolated");
 start.ArgumentList.Add(run.ToString("N"));
 start.ArgumentList.Add(limit.ToString());
 using var child = Process.Start(start);
-using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(load ? 10 : 4));
+using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(soak ? 35 : load ? 10 : 4));
 var ct = timeout.Token;
 try
 {

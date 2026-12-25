@@ -26,6 +26,9 @@ internal static class LoadRun
         Func<TcpClient, int, int, Task> connect, Func<int, int, Task> released, CancellationToken token)
     {
         int count = rows.Length;
+        if (count == 10) RoundDiagnostics.CheckCompactTrace();
+        int targetSeconds = Environment.GetEnvironmentVariable("NOSGM_LOAD_SECONDS") == "1800" ? 1800 : 300;
+        int resets = targetSeconds / 60 - 1;
         bool sqlPooling = Environment.GetEnvironmentVariable("NOSGM_LAB_SQL_POOLING") != "0";
         var report = Environment.GetEnvironmentVariable("NOSGM_REPORT_DIR");
         using var auth = Process.GetProcessById(int.Parse(Environment.GetEnvironmentVariable("NOSGM_AUTH_PID")));
@@ -41,7 +44,7 @@ internal static class LoadRun
         var recovery = new List<double>();
         var clock = new Stopwatch();
         var startUtc = DateTime.UtcNow;
-        var samples = new List<(double Time, int Index, double Cpu, long Ws, long Private)>();
+        var samples = new List<(double Time, int Index, double Cpu, long Ws, long Private, int Threads)>();
         int rounds = 0, moves = 0, deliveries = 0, saved = 0, releases = 0;
         int[] collections = null;
         long? allocated = null;
@@ -147,7 +150,7 @@ internal static class LoadRun
             {
                 var p = processes[i];
                 p.Refresh();
-                samples.Add((clock.Elapsed.TotalSeconds, i, p.TotalProcessorTime.TotalSeconds, p.WorkingSet64, p.PrivateMemorySize64));
+                samples.Add((clock.Elapsed.TotalSeconds, i, p.TotalProcessorTime.TotalSeconds, p.WorkingSet64, p.PrivateMemorySize64, p.Threads.Count));
             }
         }
         try
@@ -180,10 +183,10 @@ internal static class LoadRun
             clock.Start();
             Sample();
             int nextReset = 60, nextProgress = 30;
-            while (clock.Elapsed.TotalSeconds < 300)
+            while (clock.Elapsed.TotalSeconds < targetSeconds)
             {
                 double begin = clock.Elapsed.TotalSeconds;
-                if (begin >= nextReset && nextReset <= 240)
+                if (begin >= nextReset && nextReset < targetSeconds)
                 {
                     if (x[0] == 0)
                     {
@@ -195,7 +198,7 @@ internal static class LoadRun
                     nextReset += 60;
                 }
                 await Round();
-                double wait = Math.Min(begin + 1, 300) - clock.Elapsed.TotalSeconds;
+                double wait = Math.Min(begin + 1, targetSeconds) - clock.Elapsed.TotalSeconds;
                 if (wait > 0) await Task.Delay(TimeSpan.FromSeconds(wait), token);
                 Sample();
                 if (clock.Elapsed.TotalSeconds >= nextProgress)
@@ -252,9 +255,10 @@ internal static class LoadRun
                 releases++;
             }
             Check(moves == rounds * count && deliveries == rounds * count * count, "exact movement and delivery totals");
-            Check(recovery.Count == 4 && rounds >= 270 && releases == count + 4, "load completion");
+            Check(recovery.Count == resets && rounds >= targetSeconds * 9 / 10 && releases == count + resets, "load completion");
             phase = "diagnostics";
-            diagnostics.Export(report, rounds, count);
+            diagnostics.Export(report, rounds, count, targetSeconds);
+            Console.WriteLine($"[PASS] Foundation 40.2-G.3 {targetSeconds / 300} windows, checkpoint gaps and input coverage");
             Console.WriteLine("[PASS] Foundation 40.2-G.1 per-file SQL and worker timing coverage");
             passed = true;
             phase = "complete";
@@ -263,7 +267,7 @@ internal static class LoadRun
         {
             clock.Stop();
             foreach (var peer in peers) peer?.Dispose();
-            var csv = new List<string> { "seconds,process,cpu_percent,working_set_bytes,private_bytes" };
+            var csv = new List<string> { "seconds,process,cpu_percent,working_set_bytes,private_bytes,threads" };
             var resources = new Dictionary<string, object>();
             for (int i = 0; i < names.Length; i++)
             {
@@ -271,13 +275,20 @@ internal static class LoadRun
                 if (s.Length < 2) continue;
                 double Cpu(int a, int b) => 100 * (s[b].Cpu - s[a].Cpu) / (s[b].Time - s[a].Time) / Environment.ProcessorCount;
                 for (int j = 1; j < s.Length; j++)
-                    csv.Add(FormattableString.Invariant($"{s[j].Time:F3},{names[i]},{Cpu(j-1,j):F4},{s[j].Ws},{s[j].Private}"));
+                    csv.Add(FormattableString.Invariant($"{s[j].Time:F3},{names[i]},{Cpu(j-1,j):F4},{s[j].Ws},{s[j].Private},{s[j].Threads}"));
                 resources[names[i]] = new { cpuPercent = Math.Round(Cpu(0, s.Length - 1), 4),
+                    windows = Enumerable.Range(0, targetSeconds / 300).Select(k =>
+                    {
+                        var span = s.Where(v => v.Time >= k * 300 && (k == targetSeconds / 300 - 1 || v.Time < (k+1)*300)).ToArray();
+                        return span.Length == 0 ? null : new { minute = 5*k, privateStart = span[0].Private,
+                            privateEnd = span[^1].Private, peakWorkingSet = span.Max(v => v.Ws),
+                            threadsStart = span[0].Threads, threadsEnd = span[^1].Threads, peakThreads = span.Max(v => v.Threads) };
+                    }).ToArray(),
                     peakSampledWorkingSetBytes = s.Max(v => v.Ws), peakSampledPrivateBytes = s.Max(v => v.Private) };
             }
             File.WriteAllLines(Path.Combine(report, "resources.csv"), csv);
             if (!passed) Console.Error.WriteLine($"Load failed during {phase} after {rounds} rounds");
-            var summary = new { passed, phase, diagnostics = diagnostics.Summary, startUtc, clients = count, channel = 1 + int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") ?? "0"), sqlPooling, sqlWaitMs, sqlFiles, seconds = clock.Elapsed.TotalSeconds,
+            var summary = new { passed, phase, targetSeconds, diagnostics = diagnostics.Summary, startUtc, clients = count, channel = 1 + int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") ?? "0"), sqlPooling, sqlWaitMs, sqlFiles, seconds = clock.Elapsed.TotalSeconds,
                 rounds, moves, deliveries, reconnects = recovery.Count, saved, releases,
                 loginMs = Stats(login), entryMs = Stats(entry), fullRoundMs = Stats(fanout),
                 reconnectMs = Stats(recovery), worldAllocatedBytes = allocated, worldGcCollections = collections, resources };

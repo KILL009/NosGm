@@ -6,10 +6,13 @@ param(
     [ValidateSet("GRPCWEB","HTTP2")][string]$Wire = "GRPCWEB",
     [switch]$SqlPooling,
     [switch]$NoSqlPooling,
-    [ValidateRange(1,3)][int]$Channels = 1
+    [ValidateRange(1,3)][int]$Channels = 1,
+    [switch]$Soak
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+if ($Soak -and ($Mode -ne 'load' -or $Channels -ne 3 -or $Connections -ne 84)) { throw "Soak requires load with three channels of 84" }
+$duration = if ($Soak) { 1800 } else { 300 }
 if ($SqlPooling -and $NoSqlPooling) { throw "Choose only one SQL pooling option." }
 if (-not $IsWindows) { throw "Windows and SQL Server LocalDB are required." }
 if ($Mode -eq 'load' -and $Connections -notin 10,50,84,100) { throw "Load mode supports -Connections 10, 50, 84 or 100" }
@@ -116,6 +119,7 @@ try {
         New-Item -ItemType Directory -Path $report | Out-Null
         Write-Host "Reports: $report"
         $client.Environment["NOSGM_REPORT_DIR"] = $report
+        $client.Environment["NOSGM_LOAD_SECONDS"] = [string]$duration
     }
     $auth = [Diagnostics.Process]::Start($server)
     $client.Environment["NOSGM_AUTH_PID"] = [string]$auth.Id
@@ -157,7 +161,7 @@ try {
                 if (-not $p.HasExited) { $running = $true }
                 elseif ($p.ExitCode -ne 0) { throw "Local World probe failed (PID $($p.Id))" }
             }
-            if ($timer.Elapsed.TotalSeconds -gt 660) { throw "Load timeout" }
+            if ($timer.Elapsed.TotalSeconds -gt ($duration + 360)) { throw "Load timeout" }
             if ($running) { Start-Sleep -Milliseconds 250 }
         } while ($running)
     } elseif ($Mode -eq 'check') {
@@ -185,17 +189,19 @@ try {
         $runs = foreach ($n in 1..$Channels) {
             $r = Get-Content -Raw -LiteralPath (Join-Path $report "channel-$n/summary.json") | ConvertFrom-Json
             if (-not $r.passed -or $r.channel -ne $n -or $r.clients -ne $Connections -or
-                $r.saved -ne $Connections -or $r.releases -ne ($Connections + 4) -or
+                $r.saved -ne $Connections -or $r.targetSeconds -ne $duration -or $r.reconnects -ne ($duration / 60 - 1) -or
+                $r.releases -ne ($Connections + $r.reconnects) -or
                 $r.deliveries -ne ($r.rounds * $Connections * $Connections)) { throw "Invalid channel $n result" }
             $r
         }
         $starts = @($runs | ForEach-Object { ([datetimeoffset]$_.startUtc).ToUnixTimeMilliseconds() })
         $ends = @($runs | ForEach-Object { ([datetimeoffset]$_.startUtc).ToUnixTimeMilliseconds() + 1000 * $_.seconds })
         $overlap = (($ends | Measure-Object -Minimum).Minimum - ($starts | Measure-Object -Maximum).Maximum) / 1000
-        if ($overlap -lt 295) { throw "Insufficient simultaneous load" }
+        if ($overlap -lt ($duration - 5)) { throw "Insufficient simultaneous load" }
         $total = [ordered]@{
             channels = $Channels
             clients = $Channels * $Connections
+            targetSeconds = $duration
             overlapSeconds = [math]::Round($overlap,3)
             deliveries = ($runs | Measure-Object -Property deliveries -Sum).Sum
             saved = ($runs | Measure-Object -Property saved -Sum).Sum

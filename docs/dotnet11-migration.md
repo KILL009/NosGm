@@ -1054,3 +1054,37 @@ Repeat the G.1 command and compare checkpointQueueMs (also CheckpointQueue in
 timeline.csv), checkpoint count, commit and dispatch tails, full rounds and
 successful drain. Queue time is separate from checkpointMs. A short run with
 fewer stalls does not establish causality or production capacity.
+
+## Foundation 40.2-G.3 — continuous local soak
+
+In PowerShell 7 on Windows with the same isolated LocalDB prerequisites:
+
+```powershell
+pwsh -NoProfile -File .\scripts\start-local-world.ps1 -Mode load -Channels 3 -Connections 84 -Soak
+```
+
+Only this topology accepts -Soak. Without it, load stays at five minutes.
+The lab keeps the same authority, private databases and hosts for 1800 s.
+Every minute except the last boundary, one peer per channel disconnects
+abruptly and reconnects. Expect 29 reconnects, 113 releases and 84 verified
+final SQL positions per channel. Require >=1795 s overlap and >=1620 rounds
+per channel. The probe has 35 minutes and the supervisor 36 including drain.
+CI keeps short runs and checks compact trace accounting in the 10-peer probe.
+
+Keep cluster.json, storage.json and all channel reports. diagnostics.periods
+groups rounds by start relative to the first round into six five-minute bins.
+Any final position round belongs to the last bin. Input queue figures use
+the maximum overlap per round. Pending work items are ThreadPool samples,
+not a count of all Tasks. resources windows use the probe clock and include
+private memory and OS thread changes. Shared processes must not be summed.
+saves.csv uses anonymous ordinals in first-save order across reconnects.
+Intervals span consecutive successful position saves inside the measured
+round range, excluding drain. Idle or unchanged positions can widen gaps.
+
+Soak retains the five-minute trace capacity. For Send, Encode, FeedQueue
+and OutputQueue only, keep all events >=5 ms and every sixteenth faster
+event. traceCounts includes omittedFastEvents. Delivery totals and ordering
+are checked independently for every frame. Last send, GC observations and
+delivery stage maxima are sampled in soak mode. InputQueue is fully recorded.
+Overflow fails the run. Short runs retain all events. This is synthetic
+loopback traffic with separate catalogs, not a production capacity test.

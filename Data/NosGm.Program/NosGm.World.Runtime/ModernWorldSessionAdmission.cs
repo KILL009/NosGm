@@ -394,6 +394,7 @@ namespace NosGm.World.Runtime
                 _positionFailure = true;
                 return false;
             }
+            if (save != 0) WorldTiming.Saved(_characterId);
             _savedX = x;
             _savedY = y;
             _lastCheckpoint = System.Diagnostics.Stopwatch.GetTimestamp();

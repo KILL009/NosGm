@@ -30,16 +30,38 @@ public static class WorldTiming
         ? 320 * (4 * peers * peers + 10 * peers) + 65536
         : throw new ArgumentOutOfRangeException(nameof(peers));
 
-    public static void Begin(int peers)
+    private static bool compactMode;
+    private static readonly int[] skipped = new int[Enum.GetValues<Stage>().Length];
+    private static readonly int[] seen = new int[skipped.Length];
+    private static readonly System.Collections.Generic.Dictionary<long, System.Collections.Generic.List<long>> commits = new();
+
+    // The key never leaves the process. Include successful saves across reconnects.
+    public static void Saved(long character)
+    {
+        if (Volatile.Read(ref samples) == null) return;
+        lock (commits)
+        {
+            if (!commits.TryGetValue(character, out var times)) commits.Add(character, times = new());
+            times.Add(Stopwatch.GetTimestamp());
+        }
+    }
+
+    public static void Begin(int peers) => Begin(peers, false);
+
+    public static void Begin(int peers, bool soak)
     {
         int total = CapacityFor(peers);
         int detailed = 320 * (peers * peers + 3 * peers) + 32768;
         if (samples != null) throw new InvalidOperationException("Timing already enabled");
+        compactMode = soak;
+        Array.Clear(seen);
+        Array.Clear(skipped);
+        lock (commits) commits.Clear();
         intervals = new Interval[total - detailed];
         Volatile.Write(ref samples, new Sample[detailed]);
     }
 
-    public static bool Detailed(Stage kind) => kind is Stage.Receive or Stage.Send or Stage.Checkpoint;
+    public static bool Detailed(Stage kind) => kind is Stage.Receive or Stage.Send or Stage.Checkpoint or Stage.InputQueue;
 
     public static void End(Stage kind, long start)
     {
@@ -60,6 +82,15 @@ public static class WorldTiming
         if (start == 0) return;
         var buffer = Volatile.Read(ref samples);
         if (buffer == null) return;
+        // In soak mode keep every slow delivery and one in sixteen fast events.
+        // Separate omitted counts preserve exact coverage checks after drain.
+        if (compactMode && (kind is Stage.Send or Stage.Encode or Stage.FeedQueue or Stage.OutputQueue)
+            && end - start < Stopwatch.Frequency / 200
+            && (Interlocked.Increment(ref seen[(int)kind]) & 15) != 0)
+        {
+            Interlocked.Increment(ref skipped[(int)kind]);
+            return;
+        }
         if (!Detailed(kind))
         {
             int slot = Interlocked.Increment(ref shortUsed) - 1;
@@ -97,6 +128,18 @@ public static class WorldTiming
             output.Write(buffer[i].Pause);
             output.Write(buffer[i].Pending);
             output.Write(buffer[i].Available);
+        }
+        output.Write(compactMode);
+        foreach (int omitted in skipped) output.Write(omitted);
+        lock (commits)
+        {
+            output.Write(commits.Count);
+            foreach (var times in commits.Values)
+            {
+                output.Write(times.Count);
+                foreach (long at in times) output.Write(at);
+            }
+            commits.Clear();
         }
     }
 }
