@@ -1119,5 +1119,9 @@ Check sharedCatalog in cluster.json and every summary. File I/O, wait deltas,
 deadlocks and LocalDB metrics now cover a shared database or instance. Do
 not sum them across hosts. Lock waits are cumulative worker time. A positive
 deadlock delta fails the load. Null means the SQL performance counter was
-unavailable or reset, so absence of deadlocks cannot be certified. These
-snapshots cover measurement before drain. CI adds a five-minute 3 x 10 run.
+unavailable or reset. These snapshots cover measurement before drain.
+Independently, the creator starts an event_counter target on the private
+instance before opening the fixture barrier. It checks a positive control
+batch and counts xml_deadlock_report through all drains. Missing coverage,
+dropped events or a nonzero cluster.json deadlocks count fail the run.
+No event payload is exported. CI adds a five-minute 3 x 10 run.

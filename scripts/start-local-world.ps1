@@ -214,7 +214,9 @@ try {
             releases = ($runs | Measure-Object -Property releases -Sum).Sum
         }
         if ($SharedCatalog) {
-            if (($runs | Where-Object { $null -eq $_.deadlocks })) { Write-Warning "SQL deadlock counter unavailable" }
+            if ($runs[0].clusterDeadlocks -ne 0) { throw "Missing clean shared deadlock count" }
+            $total['deadlocks'] = $runs[0].clusterDeadlocks
+            Write-Host "[PASS] Foundation 40.2-H verified Extended Events counter, zero deadlocks through drain"
             Write-Host "[PASS] Foundation 40.2-H shared catalog, cross-world ownership and SQL drain"
         }
         $total | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $report "cluster.json")

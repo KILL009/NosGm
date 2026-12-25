@@ -26,7 +26,7 @@ internal static class LoadRun
         Func<TcpClient, int, int, Task> connect, Func<int, int, Task> released, CancellationToken token)
     {
         bool sharedCatalog = Environment.GetEnvironmentVariable("NOSGM_SHARED_LAB") == "1";
-        long? deadlocks = null;
+        long? deadlocks = null, clusterDeadlocks = null;
         int count = rows.Length;
         if (count == 10) RoundDiagnostics.CheckCompactTrace();
         int targetSeconds = Environment.GetEnvironmentVariable("NOSGM_LOAD_SECONDS") == "1800" ? 1800 : 300;
@@ -243,6 +243,11 @@ internal static class LoadRun
                 long delta = long.Parse(output.Single(line => line.StartsWith("DEADLOCKS ", StringComparison.Ordinal)).Split(' ')[1]);
                 if (delta >= 0) deadlocks = delta;
                 Check(delta is -1 or 0, "SQL deadlock detected");
+                if (Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") == "0")
+                {
+                    clusterDeadlocks = long.Parse(output.Single(line => line.StartsWith("XEDEADLOCKS ", StringComparison.Ordinal)).Split(' ')[1]);
+                    Check(clusterDeadlocks == 0, "shared SQL deadlocks through drain");
+                }
             }
             var waits = output.Single(s => s.StartsWith("WAITS ", StringComparison.Ordinal))
                 .Split(' ').Skip(1).Select(long.Parse).ToArray();
@@ -308,7 +313,7 @@ internal static class LoadRun
             }
             File.WriteAllLines(Path.Combine(report, "resources.csv"), csv);
             if (!passed) Console.Error.WriteLine($"Load failed during {phase} after {rounds} rounds");
-            var summary = new { passed, phase, targetSeconds, sharedCatalog, deadlocks, diagnostics = diagnostics.Summary, startUtc, clients = count, channel = 1 + int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") ?? "0"), sqlPooling, sqlWaitMs, sqlFiles, seconds = clock.Elapsed.TotalSeconds,
+            var summary = new { passed, phase, targetSeconds, sharedCatalog, deadlocks, clusterDeadlocks, diagnostics = diagnostics.Summary, startUtc, clients = count, channel = 1 + int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") ?? "0"), sqlPooling, sqlWaitMs, sqlFiles, seconds = clock.Elapsed.TotalSeconds,
                 rounds, moves, deliveries, reconnects = recovery.Count, saved, releases,
                 loginMs = Stats(login), entryMs = Stats(entry), fullRoundMs = Stats(fanout),
                 reconnectMs = Stats(recovery), worldAllocatedBytes = allocated, worldGcCollections = collections, resources };

@@ -134,7 +134,22 @@ try
                 }
                 db.SaveChanges();
             }
-            if (shared) File.WriteAllText(Marker("seeded"), "");
+            if (shared)
+            {
+                stage = "private deadlock counter";
+                // Fresh run-owned LocalDB only. Synchronous counts, no event payloads.
+                using var monitor = new SqlConnection(builder.ConnectionString);
+                monitor.Open();
+                using var cmd = monitor.CreateCommand();
+                cmd.CommandText = @"CREATE EVENT SESSION [NosGM401Counts] ON SERVER
+                    ADD EVENT sqlserver.xml_deadlock_report,
+                    ADD EVENT sqlserver.sql_batch_starting(WHERE ([sqlserver].[client_app_name]=N'NosGM401Monitor'))
+                    ADD TARGET package0.event_counter";
+                cmd.ExecuteNonQuery();
+                cmd.CommandText = "ALTER EVENT SESSION [NosGM401Counts] ON SERVER STATE=START";
+                cmd.ExecuteNonQuery();
+                File.WriteAllText(Marker("seeded"), "");
+            }
         }
         var accounts = new Dictionary<string, long>(StringComparer.Ordinal);
         string prefix = $"Lab{run.ToString("N")[..8]}{channelText}";
@@ -303,6 +318,31 @@ try
             {
                 await WaitFor("closed-1");
                 await WaitFor("closed-2");
+                stage = "deadlock count after drain";
+                using var monitor = new SqlConnection(new SqlConnectionStringBuilder(builder.ConnectionString)
+                    { ApplicationName = "NosGM401Monitor" }.ConnectionString);
+                monitor.Open();
+                using var cmd = monitor.CreateCommand();
+                try
+                {
+                    // Require a positive control before interpreting a missing event as zero.
+                    cmd.CommandText = "SELECT 1";
+                    cmd.ExecuteScalar();
+                    cmd.CommandText = @"SELECT t.target_data FROM sys.dm_xe_sessions s
+                        JOIN sys.dm_xe_session_targets t ON s.address=t.event_session_address
+                        WHERE s.name='NosGM401Counts' AND t.target_name='event_counter'
+                        AND s.dropped_event_count=0";
+                    var events = System.Xml.Linq.XElement.Parse((string)cmd.ExecuteScalar()).Descendants("Event")
+                        .ToDictionary(e => (string)e.Attribute("name"), e => (long)e.Attribute("count"));
+                    if (events.GetValueOrDefault("sql_batch_starting") < 1)
+                        throw new InvalidOperationException("No monitor control");
+                    Console.WriteLine($"XEDEADLOCKS {events.GetValueOrDefault("xml_deadlock_report")}");
+                }
+                finally
+                {
+                    cmd.CommandText = "DROP EVENT SESSION [NosGM401Counts] ON SERVER";
+                    cmd.ExecuteNonQuery();
+                }
             }
             model.DeleteDatabase();
         }
