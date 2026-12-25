@@ -261,6 +261,10 @@ internal static partial class TradeSqlIntegration
         await CheckPositionCloseRaceAsync(scope, a, token);
         await CheckCheckpointOutsideGateAsync(scope, a, true, token);
         await CheckCheckpointOutsideGateAsync(scope, a, false, token);
+        await CheckPeriodicBudgetAsync(token);
+        ModernWorldSessionAdmission.EnableLabCheckpointPacing(scope);
+        await CheckCheckpointOutsideGateAsync(scope, a, true, token);
+        await CheckCheckpointOutsideGateAsync(scope, a, false, token);
         await CheckPooledIsolationResetAsync(token);
         await CheckRouteCacheAsync(a.Map, token);
         CheckRouteAlgorithms();
@@ -270,6 +274,32 @@ internal static partial class TradeSqlIntegration
         Pass("Foundation 32 TCP step synchronization, bounds, speed and corner rejection");
         CheckMapFanout(scope, a);
         Pass("Foundation 31 two loopback TCP peers, SQL identities, initial view, arrival and departure");
+    }
+
+    private static async Task CheckPeriodicBudgetAsync(CancellationToken token)
+    {
+        var budget = new ModernWorldSessionAdmission.PeriodicBudget();
+        int entered = 0;
+        var full = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int capacity = ModernWorldSessionAdmission.PeriodicBudget.Capacity;
+        var pending = Enumerable.Range(0, capacity + 2).Select(i => budget.RunAsync(async () =>
+        {
+            if (Interlocked.Increment(ref entered) == capacity) full.TrySetResult(true);
+            await release.Task;
+            return i != 0;
+        })).ToArray();
+        try
+        {
+            await full.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            Equal(capacity, Volatile.Read(ref entered), "only the configured writers entered");
+            Check(!pending[^1].IsCompleted, "excess periodic writes wait");
+        }
+        finally { release.TrySetResult(true); }
+        var outcomes = await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(5), token);
+        Equal(capacity + 2, entered, "all queued writes drained");
+        Check(!outcomes[0] && outcomes.Skip(1).All(ok => ok), "rejection propagated to its own caller");
+        Pass("Foundation 40.2-G.2 bounded periodic writes and drain");
     }
 
     private static async Task CheckCheckpointOutsideGateAsync(RuntimePersistenceScope scope, WorldCharacterBootstrap a,

@@ -39,7 +39,7 @@ internal sealed class RoundDiagnostics
         var durations = new Dictionary<Stage, List<double>>
         {
             [Stage.Checkpoint] = new(), [Stage.CheckpointConfirm] = new(), [Stage.CheckpointSql] = new(),
-            [Stage.CheckpointOpen] = new(), [Stage.CheckpointCommit] = new(), [Stage.WorkerDispatch] = new()
+            [Stage.CheckpointOpen] = new(), [Stage.CheckpointCommit] = new(), [Stage.WorkerDispatch] = new(), [Stage.CheckpointQueue] = new()
         };
         using var input = new BinaryReader(File.OpenRead(Path.Combine(AppContext.BaseDirectory, "World", "timings.bin")));
         if (input.ReadInt64() != Stopwatch.Frequency) throw new InvalidDataException();
@@ -59,7 +59,7 @@ internal sealed class RoundDiagnostics
                 start >= windows[0].Start && start <= windows[^1].End)
             {
                 measured.Add(Ms(end - start));
-                if ((Stage)kind is Stage.Checkpoint or Stage.CheckpointCommit or Stage.WorkerDispatch)
+                if ((Stage)kind is Stage.Checkpoint or Stage.CheckpointCommit or Stage.WorkerDispatch or Stage.CheckpointQueue)
                     timeline.Add((start, end, (Stage)kind));
                 if ((Stage)kind == Stage.Checkpoint)
                 {
@@ -98,6 +98,7 @@ internal sealed class RoundDiagnostics
             durations[Stage.CheckpointOpen].Count == 0 || durations[Stage.CheckpointCommit].Count == 0 ||
             durations[Stage.Checkpoint].Count == 0 || durations[Stage.CheckpointConfirm].Count == 0)
             throw new InvalidDataException("Missing checkpoint timings");
+        if (durations[Stage.CheckpointQueue].Count == 0) throw new InvalidOperationException("Missing periodic queue coverage");
         if (durations[Stage.WorkerDispatch].Count == 0 || bursts.Values.Sum() != durations[Stage.Checkpoint].Count)
             throw new InvalidDataException("Missing dispatch or checkpoint coverage");
         if (input.BaseStream.Position != input.BaseStream.Length ||
@@ -153,6 +154,7 @@ internal sealed class RoundDiagnostics
             checkpointSqlMs = LoadRun.Stats(durations[Stage.CheckpointSql]),
             checkpointOpenMs = LoadRun.Stats(durations[Stage.CheckpointOpen]),
             checkpointCommitMs = LoadRun.Stats(durations[Stage.CheckpointCommit]),
+            checkpointQueueMs = LoadRun.Stats(durations[Stage.CheckpointQueue]),
             workerDispatchMs = LoadRun.Stats(durations[Stage.WorkerDispatch]),
             peakCheckpointStarts100ms = bursts.Values.Max(),
             firstWorldReceiveMs = LoadRun.Stats(windows.Select((w,i) => Ms(firstReceive[i]-w.Start)).ToList()),

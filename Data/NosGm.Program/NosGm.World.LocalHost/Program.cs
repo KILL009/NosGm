@@ -124,6 +124,7 @@ try
         }
         using var scope = new RuntimePersistenceScope(() => new NosGmContext(ReadCommittedConnection.Create(runtimeSql)));
         var id = Guid.NewGuid();
+        if (measure) ModernWorldSessionAdmission.EnableLabCheckpointPacing(scope);
         var timing = new WorldAdmissionIngressOptions(2, TimeSpan.FromSeconds(30),
             // Leave room for logins, confirmations and release in the shared replay window.
             TimeSpan.FromMilliseconds(channelText == null ? 1000 : 1750), TimeSpan.FromSeconds(300));

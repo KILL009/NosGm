@@ -1033,3 +1033,24 @@ durability and heartbeat timing are unchanged.
   scheduling and transport. The probe rejects missing worker, data or log
   coverage. No SQL counters are cleared and no full paths are exported.
 * storage.json maps drive letters to Windows disk number, model and bus when available, without serial numbers.
+
+## Foundation 40.2-G.2 — paced periodic positions (load only)
+
+The private load host enables a budget per persistence scope before accepting
+connections. Six slots bound concurrent periodic writes including synchronous
+EF commits. A serialized starter targets an 8 ms gap between admissions
+(timer resolution varies). These are experimental settings. Three hosts
+can still have 18 periodic writes in progress against the same LocalDB.
+No transaction or SQL timeout starts while waiting for a slot.
+
+Each session still captures one position under its gate and owns the queued
+task through completion. Closing waits for that task before the final dirty
+write and exact release. Final saves bypass pacing. Row locks, lease checks,
+rollback, failure handling and durability are unchanged. Queueing can delay
+the next heartbeat and reduce checkpoint frequency. Monitor both before
+considering wider use.
+
+Repeat the G.1 command and compare checkpointQueueMs (also CheckpointQueue in
+timeline.csv), checkpoint count, commit and dispatch tails, full rounds and
+successful drain. Queue time is separate from checkpointMs. A short run with
+fewer stalls does not establish causality or production capacity.

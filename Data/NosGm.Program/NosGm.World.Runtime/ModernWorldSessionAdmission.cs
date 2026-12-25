@@ -39,6 +39,44 @@ namespace NosGm.World.Runtime
     public sealed class ModernWorldSessionAdmission
     {
         private readonly WorldCharacterCreationService _creation;
+        // Configure once before accepting sockets. Each private catalog has its own budget.
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<RuntimePersistenceScope, PeriodicBudget> Budgets = new();
+        public static void EnableLabCheckpointPacing(RuntimePersistenceScope scope) =>
+            Budgets.Add(scope, new PeriodicBudget());
+
+        internal sealed class PeriodicBudget
+        {
+            internal const int Capacity = 6;
+            private readonly SemaphoreSlim _slots = new(Capacity, Capacity);
+            private readonly SemaphoreSlim _starter = new(1, 1);
+            private long _lastStart;
+
+            internal async Task<bool> RunAsync(Func<Task<bool>> write)
+            {
+                long queued = WorldTiming.Now();
+                await _slots.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    // Space starts even after a stall. Never hold the starter during SQL.
+                    await _starter.WaitAsync().ConfigureAwait(false);
+                    try
+                    {
+                        if (_lastStart != 0)
+                        {
+                            double left = 8 - System.Diagnostics.Stopwatch.GetElapsedTime(_lastStart).TotalMilliseconds;
+                            if (left > 0) await Task.Delay((int)Math.Ceiling(left)).ConfigureAwait(false);
+                        }
+                        _lastStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                    }
+                    finally { _starter.Release(); }
+                    WorldTiming.End(WorldTiming.Stage.CheckpointQueue, queued);
+                    return await write().ConfigureAwait(false);
+                }
+                finally { _slots.Release(); }
+            }
+        }
+
+        private readonly PeriodicBudget _budget;
         private readonly WorldPositionCheckpointWriter _checkpoint;
         private short _mapId, _savedX, _savedY, _liveX, _liveY;
         private long _lastCheckpoint;
@@ -75,6 +113,7 @@ namespace NosGm.World.Runtime
             _presence = WorldMapPresence.For(persistence);
             _worldId = worldId ?? Guid.NewGuid();
             _creation = persistence.CharacterCreation;
+            Budgets.TryGetValue(persistence, out _budget);
             _checkpoint = persistence.WorldPositionCheckpoint;
             _identity = persistence.WorldEntryIdentity;
             _bootstrap = persistence.WorldCharacterBootstrap;
@@ -279,7 +318,10 @@ namespace NosGm.World.Runtime
                 if (!PositionDirty || System.Diagnostics.Stopwatch.GetElapsedTime(_lastCheckpoint) < CheckpointInterval)
                     return Result.Success;
                 // Coordinates are captured under the gate; SQL runs outside it.
-                save = _saving = SavePositionAsync(_liveX, _liveY, CancellationToken.None);
+                short x = _liveX, y = _liveY;
+                save = _saving = _budget == null
+                    ? SavePositionAsync(x, y, CancellationToken.None)
+                    : _budget.RunAsync(() => SavePositionAsync(x, y, CancellationToken.None));
             }
             catch (Exception)
             {
