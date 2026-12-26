@@ -1125,3 +1125,21 @@ instance before opening the fixture barrier. It checks a positive control
 batch and counts xml_deadlock_report through all drains. Missing coverage,
 dropped events or a nonzero cluster.json deadlocks count fail the run.
 No event payload is exported. CI adds a five-minute 3 x 10 run.
+
+### Foundation 40.3-A — single-character local handoff
+
+Run `pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 6 -Mode transfer`
+on Windows. The probe uses one synthetic character, two distinct loopback TCP
+World registrations in one host process, one authority and a fresh private LocalDB.
+The source seals after its first entry. Under the admission gate, transfer detaches
+presence, drains any checkpoint, saves the last step and releases the exact lease
+while retaining Login. Ordinary close still removes Login. Only after a successful
+release and independent SQL readback does the destination open a 15-second,
+single-claim window for that name and session. It requires a fresh authority
+permit and checks the bootstrap before map subscription. The probe checks
+source denial, replay denial, movement, final SQL position and session cleanup.
+
+The window is local to this listener. The authority does not bind the normal
+permit to a destination. A failed claim is spent, and abandoned registrations
+depend on authority expiry. Cross-process routing, crash recovery, real client
+compatibility and player capacity are outside this test.

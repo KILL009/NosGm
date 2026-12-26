@@ -25,6 +25,11 @@ namespace NosGm.World.Runtime
             PulseAsync(accountId, lease, token);
         Task<Result> BindAsync(long accountId, Guid lease, long characterId, CancellationToken token);
         Task<Result> ReleaseAsync(long accountId, Guid lease);
+        async Task<Result> TransferReleaseAsync(long accountId, Guid lease)
+        {
+            await ReleaseAsync(accountId, lease).ConfigureAwait(false);
+            return Result.Unavailable;
+        }
     }
 
     /// <summary>
@@ -340,10 +345,28 @@ namespace NosGm.World.Runtime
             finally { _gate.Release(); }
         }
 
+        // Only a live selected session may surrender its lease while keeping Login.
+        // The caller must still obtain a fresh permit for the next admission.
+        public async Task<WorldSessionAdmissionResult> CloseForTransferAsync(Guid destination)
+        {
+            await _gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (destination == Guid.Empty || destination == _worldId || !Alive || !_admitted ||
+                    _characterId == 0 || _skipFinalCheckpoint || _releaseAttempted ||
+                    Interlocked.CompareExchange(ref _closing, 1, 0) != 0) return new(Result.Conflict);
+                long character = _characterId;
+                _port.Disconnect();
+                var status = await ReleaseOnceAsync(true).ConfigureAwait(false);
+                return new(status, _accountId, character);
+            }
+            finally { _gate.Release(); }
+        }
+
         /// <summary>Signal closure before waiting for an in-flight mutation.
         /// No caller cancellation can skip cleanup. An ambiguous/failed release
         /// is returned explicitly; existing authority expiry is the backstop.
-        /// This first pilot always deletes the login registration on exact release;
+        /// Normal logout deletes the login registration on exact release;
         /// reselection must establish a fresh login/permit.</summary>
         public async Task<Result> CloseAsync()
         {
@@ -403,7 +426,7 @@ namespace NosGm.World.Runtime
 
         // Called with the per-session gate. No legacy disconnect or new lease
         // retry; even an ambiguous admission gets one exact-release attempt.
-        private async Task<Result> ReleaseOnceAsync()
+        private async Task<Result> ReleaseOnceAsync(bool transfer = false)
         {
             _admitted = false;
             // Detach before any slow or ambiguous remote release.
@@ -417,7 +440,9 @@ namespace NosGm.World.Runtime
             _releaseAttempted = true;
             try
             {
-                _releaseResult = await _port.ReleaseAsync(_accountId, _lease).ConfigureAwait(false);
+                _releaseResult = transfer && !_positionFailure && !_skipFinalCheckpoint
+                    ? await _port.TransferReleaseAsync(_accountId, _lease).ConfigureAwait(false)
+                    : await _port.ReleaseAsync(_accountId, _lease).ConfigureAwait(false);
                 if (_releaseResult == Result.Unspecified) _releaseResult = Result.Unavailable;
             }
             catch (Exception) { _releaseResult = Result.Unavailable; }
@@ -461,6 +486,9 @@ namespace NosGm.World.Runtime
                 _authority.BindCharacterAsync(_connection, _worldId, accountId, lease, characterId, token);
             // The gRPC client applies its existing configured deadline; do not
             // pass the closed socket's canceled admission/heartbeat token.
+            public Task<Result> TransferReleaseAsync(long accountId, Guid lease) =>
+                _authority.ReleaseAsync(_connection, _worldId, accountId, lease, true, CancellationToken.None);
+
             public Task<Result> ReleaseAsync(long accountId, Guid lease) =>
                 _authority.ReleaseAsync(_connection, _worldId, accountId, lease, false, CancellationToken.None);
         }

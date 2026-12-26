@@ -12,7 +12,7 @@ using static SyntheticWorldFrames;
 
 if (args.Length != 4 || !Guid.TryParseExact(args[0], "N", out Guid run) || run == Guid.Empty ||
     !int.TryParse(args[1], out int limit) || limit is < 2 or > 250 ||
-    args[2] is not ("check" or "hold" or "load") || args[3] != "--private") return 2;
+    args[2] is not ("check" or "transfer" or "hold" or "load") || args[3] != "--private") return 2;
 
 bool load = args[2] == "load";
 bool soak = load && Environment.GetEnvironmentVariable("NOSGM_LOAD_SECONDS") == "1800";
@@ -33,6 +33,7 @@ foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("NOSGM_AUTH_G
     StringComparison.OrdinalIgnoreCase) && !k.StartsWith("NOSGM_AUTH_GRPC_LIVE_WORLD_",
     StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(key);
 start.Environment["NOSGM_MEASURE_WORLD"] = load ? "1" : "0";
+start.Environment["NOSGM_LAB_TRANSFER"] = args[2] == "transfer" ? "1" : "0";
 start.ArgumentList.Add("--isolated");
 start.ArgumentList.Add(run.ToString("N"));
 start.ArgumentList.Add(limit.ToString());
@@ -124,6 +125,42 @@ try
         stage = "load";
         await LoadRun.Execute(child, sqlPid, rows.Select(r => (r.Id, characters[r.Id])).ToArray(),
             Authenticate, Permit, Connect, Released, ct);
+        return 0;
+    }
+    if (args[2] == "transfer")
+    {
+        int session = await Authenticate(0);
+        await Permit(0, session);
+        using var source = new TcpClient(AddressFamily.InterNetwork);
+        await Connect(source, 0, session);
+        using var from = new StreamReader(source.GetStream());
+        Require(await from.ReadLineAsync(ct) == "Initial|", "source admission");
+        await source.GetStream().WriteAsync(PacketFrame("2 walk 1 0 0 10", session), ct);
+        string step = await from.ReadLineAsync(ct);
+        Require(step != null && step.EndsWith(",1,0", StringComparison.Ordinal), "source move");
+        await child.StandardInput.WriteLineAsync("transfer");
+        await child.StandardInput.FlushAsync(ct);
+        stage = "transfer checkpoint";
+        if ((await child.StandardOutput.ReadLineAsync(ct))?.Split(' ') is not ["TARGET", var endpoint, var transferred] ||
+            step != $"Move|{transferred},1,0" || int.Parse(endpoint) == port) throw new InvalidOperationException();
+        await Denied(session, "sealed source preserves Login");
+        port = int.Parse(endpoint);
+        await Permit(0, session);
+        using var target = new TcpClient(AddressFamily.InterNetwork);
+        await Connect(target, 0, session);
+        using var to = new StreamReader(target.GetStream());
+        Require(await to.ReadLineAsync(ct) == "Initial|", "destination admission");
+        await Denied(session, "destination replay");
+        await target.GetStream().WriteAsync(PacketFrame("2 walk 2 0 0 10", session), ct);
+        Require(await to.ReadLineAsync(ct) == $"Move|{transferred},2,0", "destination move after replay");
+        await child.StandardInput.WriteLineAsync("stop");
+        await child.StandardInput.FlushAsync(ct);
+        string output = await child.StandardOutput.ReadToEndAsync(ct);
+        await child.WaitForExitAsync(ct);
+        Require(child.ExitCode == 0 && output.Split('\n').Any(x => x.Trim() == $"SAVED {rows[0].Id} 2 0"),
+            "destination SQL and drain");
+        await Released(0, session);
+        Console.WriteLine("[PASS] Foundation 40.3-A two Worlds, one Login, SQL handoff, replay denial and drain");
         return 0;
     }
     var unknown = await login.ConsumeAuthTicketAsync(Guid.NewGuid().ToString("D"),

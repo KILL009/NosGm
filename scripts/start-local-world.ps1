@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateRange(2,250)][int]$Connections,
-    [Parameter(Mandatory)][ValidateSet("check","hold","load")][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet("check","hold","load","transfer")][string]$Mode,
     [ValidateSet("GRPCWEB","HTTP2")][string]$Wire = "GRPCWEB",
     [switch]$SqlPooling,
     [switch]$NoSqlPooling,
@@ -169,7 +169,7 @@ try {
             if ($timer.Elapsed.TotalSeconds -gt ($duration + 360)) { throw "Load timeout" }
             if ($running) { Start-Sleep -Milliseconds 250 }
         } while ($running)
-    } elseif ($Mode -eq 'check') {
+    } elseif ($Mode -in 'check','transfer') {
         if (-not $probe.WaitForExit(330000)) { throw "Probe timeout" }
     } else { $probe.WaitForExit() }
     foreach ($p in $probes) { if ($p.ExitCode -ne 0) { throw "Local World probe failed" } }

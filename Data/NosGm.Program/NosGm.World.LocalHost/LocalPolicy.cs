@@ -7,7 +7,8 @@ using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
 
 // Private lab protocol. The account name is a lookup hint only. The runtime
 // resolves SQL ownership and atomically consumes the live World permit.
-internal sealed class LocalPolicy(IReadOnlyDictionary<string, long> accounts)
+internal sealed class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
+    Func<int, string, bool> allow = null, Action<WorldCharacterBootstrap> verify = null)
     : IModernWorldAdmissionPolicy, IModernWorldMovementPolicy
 {
     public byte MovementSpeed => 10;
@@ -20,7 +21,8 @@ internal sealed class LocalPolicy(IReadOnlyDictionary<string, long> accounts)
 
     public ValueTask<WorldEntryDecision> ReadEntryAsync(ModernTcpConnection connection, string frame,
         CancellationToken token) => ValueTask.FromResult(
-            frame.StartsWith("0 enter ", StringComparison.Ordinal) && accounts.ContainsKey(frame[8..])
+            frame.StartsWith("0 enter ", StringComparison.Ordinal) && accounts.ContainsKey(frame[8..]) &&
+            (allow == null || allow(connection.NegotiatedWorldSessionId, frame[8..]))
                 ? new WorldEntryDecision(WorldEntryAction.Admit, frame[8..])
                 : new WorldEntryDecision(WorldEntryAction.Reject));
 
@@ -30,7 +32,11 @@ internal sealed class LocalPolicy(IReadOnlyDictionary<string, long> accounts)
     public ValueTask AccountReadyAsync(ModernTcpConnection connection, long accountId, CancellationToken token)
         => ValueTask.CompletedTask;
     public ValueTask CharacterPreparedAsync(ModernTcpConnection connection, WorldCharacterBootstrap bootstrap,
-        CancellationToken token) => ValueTask.CompletedTask;
+        CancellationToken token)
+    {
+        verify?.Invoke(bootstrap);
+        return ValueTask.CompletedTask;
+    }
     public ValueTask ClosedAsync(ModernTcpConnection connection, TcpCloseReason reason, Result releaseResult)
         => ValueTask.CompletedTask;
 

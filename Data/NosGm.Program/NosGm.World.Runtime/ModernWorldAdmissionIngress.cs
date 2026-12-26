@@ -406,7 +406,15 @@ namespace NosGm.World.Runtime
         public static IModernTcpSession Create(ModernTcpConnection connection, Guid worldId,
             RuntimePersistenceScope persistence, ModernWorldPermitAdmission authority,
             IModernWorldAdmissionPolicy policy, WorldAdmissionIngressOptions options) =>
-            new ModernWorldIngressSession(new ModernWorldAdmissionIngress(connection,
-                new ModernWorldSessionAdmission(connection, worldId, persistence, authority), policy, options));
+            Create(connection, worldId, persistence, authority, policy, options, out _);
+
+        public static IModernTcpSession Create(ModernTcpConnection connection, Guid worldId,
+            RuntimePersistenceScope persistence, ModernWorldPermitAdmission authority,
+            IModernWorldAdmissionPolicy policy, WorldAdmissionIngressOptions options,
+            out ModernWorldSessionAdmission admission)
+        {
+            admission = new ModernWorldSessionAdmission(connection, worldId, persistence, authority);
+            return new ModernWorldIngressSession(new ModernWorldAdmissionIngress(connection, admission, policy, options));
+        }
     }
 }

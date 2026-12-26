@@ -176,10 +176,22 @@ try
         var timing = new WorldAdmissionIngressOptions(2, TimeSpan.FromSeconds(30),
             // Leave room for logins, confirmations and release in the shared replay window.
             TimeSpan.FromMilliseconds(channelText == null ? 1000 : 1750), TimeSpan.FromSeconds(300));
+        bool transfer = Environment.GetEnvironmentVariable("NOSGM_LAB_TRANSFER") == "1";
+        if (transfer && (measure || shared || channelText != null)) throw new InvalidOperationException();
+        var origin = new TaskCompletionSource<(ModernWorldSessionAdmission Admission, int Session, string Name)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        IModernTcpSession Source(ModernTcpConnection socket)
+        {
+            if (!transfer)
+                return ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts), timing);
+            ModernWorldSessionAdmission active = null;
+            var policy = new LocalPolicy(accounts, (sessionId, name) =>
+                origin.TrySetResult((active, sessionId, name)));
+            return ModernWorldAdmissionSessions.Create(socket, id, scope, authority, policy, timing, out active);
+        }
         stage = "loopback registration";
         await using var server = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0), true,
-            limit, measure && limit >= 84 ? 128 : 64, 65536, TimeSpan.FromSeconds(30), socket =>
-                ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts), timing));
+            limit, measure && limit >= 84 ? 128 : 64, 65536, TimeSpan.FromSeconds(30), Source);
         if ((await world.RegisterWorldServerAsync(id, "127.0.0.1", server.LocalEndPoint.Port,
             limit, "local401", CancellationToken.None)).Result != Result.Success) throw new InvalidOperationException();
         try
@@ -191,6 +203,66 @@ try
             Console.Out.Flush();
             // EOF from the supervising process also drains all live connections.
             var command = await Console.In.ReadLineAsync();
+            if (transfer && command == "transfer")
+            {
+                stage = "source handoff";
+                var source = await origin.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Guid destination = Guid.NewGuid();
+                int claimed = 0;
+                long opened = 0;
+                long heroId = 0;
+                bool Claim(int sessionId, string name)
+                {
+                    long timestamp = Volatile.Read(ref opened);
+                    return timestamp != 0 && sessionId == source.Session && name == source.Name &&
+                        System.Diagnostics.Stopwatch.GetElapsedTime(timestamp) < TimeSpan.FromSeconds(15) &&
+                        Interlocked.CompareExchange(ref claimed, 1, 0) == 0;
+                }
+                void Verify(WorldCharacterBootstrap snapshot)
+                {
+                    if (snapshot.AccountId != accounts[source.Name] || snapshot.CharacterId != heroId ||
+                        snapshot.MapId != 20001 || snapshot.MapX != 1 || snapshot.MapY != 0)
+                        throw new InvalidOperationException("Destination bootstrap");
+                }
+                await using var target = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0), true,
+                    limit, 64, 65536, TimeSpan.FromSeconds(30), socket =>
+                        ModernWorldAdmissionSessions.Create(socket, destination, scope, authority,
+                            new LocalPolicy(accounts, Claim, Verify), timing));
+                if ((await world.RegisterWorldServerAsync(destination, "127.0.0.1", target.LocalEndPoint.Port,
+                    limit, "local401", CancellationToken.None)).Result != Result.Success) throw new InvalidOperationException();
+                try
+                {
+                    var released = await source.Admission.CloseForTransferAsync(destination);
+                    if (released.Status != Result.Success || released.AccountId != accounts[source.Name] ||
+                        (await source.Admission.CloseForTransferAsync(destination)).Status != Result.Conflict ||
+                        WorldMapPresence.For(scope).Read(id, 20001).Occupants.Count != 0)
+                        throw new InvalidOperationException("Source ownership");
+                    heroId = released.CharacterId;
+                    using (var db = Open())
+                        if (!db.Character.Any(c => c.CharacterId == heroId && c.AccountId == released.AccountId &&
+                            c.MapId == 20001 && c.MapX == 1 && c.MapY == 0)) throw new InvalidOperationException("Transfer SQL");
+                    stage = "destination handoff";
+                    Volatile.Write(ref opened, System.Diagnostics.Stopwatch.GetTimestamp());
+                    Console.WriteLine($"TARGET {target.LocalEndPoint.Port} {heroId}");
+                    Console.Out.Flush();
+                    command = await Console.In.ReadLineAsync();
+                    if (command != "stop" || Volatile.Read(ref claimed) != 1) throw new InvalidOperationException();
+                }
+                finally
+                {
+                    try
+                    {
+                        await target.StopAsync().WaitAsync(TimeSpan.FromSeconds(40));
+                        if (target.ActiveConnections != 0 || WorldMapPresence.For(scope).Read(destination, 20001).Occupants.Count != 0)
+                            throw new InvalidOperationException("Destination drain");
+                    }
+                    finally
+                    {
+                        if (await world.UnregisterWorldServerAsync(destination, CancellationToken.None) != Result.Success)
+                            throw new InvalidOperationException("Destination unregister");
+                    }
+                }
+            }
             if (shared)
             {
                 stage = "foreign World admission and checkpoint rejection";
