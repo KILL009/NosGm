@@ -12,8 +12,10 @@ using static SyntheticWorldFrames;
 
 if (args.Length != 4 || !Guid.TryParseExact(args[0], "N", out Guid run) || run == Guid.Empty ||
     !int.TryParse(args[1], out int limit) || limit is < 2 or > 250 ||
-    args[2] is not ("check" or "transfer" or "hold" or "load") || args[3] != "--private") return 2;
+    args[2] is not ("check" or "transfer" or "handoff" or "hold" or "load") || args[3] != "--private") return 2;
 
+bool handoff = args[2] == "handoff";
+if (handoff && limit != 6) return 2;
 bool load = args[2] == "load";
 bool soak = load && Environment.GetEnvironmentVariable("NOSGM_LOAD_SECONDS") == "1800";
 if (soak && (limit != 84 || Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNELS") != "3")) return 2;
@@ -34,6 +36,7 @@ foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("NOSGM_AUTH_G
     StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(key);
 start.Environment["NOSGM_MEASURE_WORLD"] = load ? "1" : "0";
 start.Environment["NOSGM_LAB_TRANSFER"] = args[2] == "transfer" ? "1" : "0";
+if (handoff) start.Environment["NOSGM_LAB_HANDOFF"] = "source";
 start.ArgumentList.Add("--isolated");
 start.ArgumentList.Add(run.ToString("N"));
 start.ArgumentList.Add(limit.ToString());
@@ -44,10 +47,12 @@ try
 {
     var rows = new List<(string Name, long Id)>();
     int port = 0, sqlPid = 0;
+    Guid sourceId = Guid.Empty;
     var characters = new Dictionary<long, long>();
     while (await child.StandardOutput.ReadLineAsync(ct) is string line)
     {
         var parts = line.Split(' ');
+        if (parts is ["WORLD", var world]) sourceId = Guid.ParseExact(world, "D");
         if (parts is ["SQLPID", var pid]) sqlPid = int.Parse(pid);
         if (parts is ["CHAR", var account, var hero]) characters.Add(long.Parse(account), long.Parse(hero));
         if (parts is ["ROW", var name, var id]) rows.Add((name, long.Parse(id)));
@@ -91,9 +96,10 @@ try
         await Register(index, session);
         return session;
     }
-    async Task Connect(TcpClient client, int index, int session)
+    Task Connect(TcpClient client, int index, int session) => ConnectAt(client, index, session, port);
+    async Task ConnectAt(TcpClient client, int index, int session, int endpointPort)
     {
-        await client.ConnectAsync(IPAddress.Loopback, port, ct);
+        await client.ConnectAsync(IPAddress.Loopback, endpointPort, ct);
         await client.GetStream().WriteAsync(ParameterFrame($"65535 {session}")
             .Concat(PacketFrame("0 enter " + rows[index].Name, session))
             .Concat(PacketFrame("1 select 0", session)).ToArray(), ct);
@@ -125,6 +131,13 @@ try
         stage = "load";
         await LoadRun.Execute(child, sqlPid, rows.Select(r => (r.Id, characters[r.Id])).ToArray(),
             Authenticate, Permit, Connect, Released, ct);
+        return 0;
+    }
+    if (handoff)
+    {
+        stage = "process handoff";
+        await ProcessHandoff.Execute(start, child, sourceId, port, rows.Select(r => r.Id).ToArray(),
+            Authenticate, Permit, ConnectAt, Released, registry, ct);
         return 0;
     }
     if (args[2] == "transfer")

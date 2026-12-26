@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateRange(2,250)][int]$Connections,
-    [Parameter(Mandatory)][ValidateSet("check","hold","load","transfer")][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet("check","hold","load","transfer","handoff")][string]$Mode,
     [ValidateSet("GRPCWEB","HTTP2")][string]$Wire = "GRPCWEB",
     [switch]$SqlPooling,
     [switch]$NoSqlPooling,
@@ -12,6 +12,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+if ($Mode -eq 'handoff' -and $Connections -ne 6) { throw "Handoff requires -Connections 6" }
 if ($SharedCatalog -and ($Mode -ne 'load' -or $Channels -ne 3 -or $Connections -notin 10,84)) {
     throw "SharedCatalog requires load with three channels of 10 or 84"
 }
@@ -104,6 +105,10 @@ try {
     $server.Environment["NOSGM_AUTH_GRPC_PORT"] = [string]$port
     $server.Environment["NOSGM_AUTH_GRPC_INSTANCE_ID"] = "local401-auth"
     $server.Environment["NOSGM_AUTH_GRPC_PERMIT_TTL_SECONDS"] = "15"
+    if ($Mode -eq 'handoff') {
+        # Shortest supported session TTL for the disposable crash test only.
+        $server.Environment["NOSGM_COMMUNICATION_SESSION_TTL_SECONDS"] = "30"
+    }
     $server.Environment["NOSGM_AUTH_GRPC_SERVER_CERT_PATH"] = $manifest.ServerCertificatePath
     $server.Environment["NOSGM_AUTH_GRPC_SERVER_CERT_PASSWORD"] = [Net.NetworkCredential]::new("",$credentials.Server).Password
     $client.Environment["NOSGM_AUTH_GRPC_URL"] = "https://127.0.0.1:$port"
@@ -169,7 +174,7 @@ try {
             if ($timer.Elapsed.TotalSeconds -gt ($duration + 360)) { throw "Load timeout" }
             if ($running) { Start-Sleep -Milliseconds 250 }
         } while ($running)
-    } elseif ($Mode -in 'check','transfer') {
+    } elseif ($Mode -in 'check','transfer','handoff') {
         if (-not $probe.WaitForExit(330000)) { throw "Probe timeout" }
     } else { $probe.WaitForExit() }
     foreach ($p in $probes) { if ($p.ExitCode -ne 0) { throw "Local World probe failed" } }

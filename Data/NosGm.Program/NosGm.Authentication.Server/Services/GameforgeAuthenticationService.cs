@@ -16,6 +16,7 @@ public sealed class GameforgeAuthenticationService
     private readonly AuthenticationServerOptions _options;
     private readonly ClientCertificateRoleMap _roleMap;
     private readonly GameforgeAuthenticationState _state;
+    private readonly ClusterCommunicationState _communication;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<GameforgeAuthenticationService> _logger;
 
@@ -25,6 +26,7 @@ public sealed class GameforgeAuthenticationService
         AuthenticationServerOptions options,
         ClientCertificateRoleMap roleMap,
         GameforgeAuthenticationState state,
+        ClusterCommunicationState communication,
         TimeProvider timeProvider,
         ILogger<GameforgeAuthenticationService> logger)
     {
@@ -33,6 +35,7 @@ public sealed class GameforgeAuthenticationService
         _options = options;
         _roleMap = roleMap;
         _state = state;
+        _communication = communication;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -159,7 +162,7 @@ public sealed class GameforgeAuthenticationService
                         context);
                 AuthenticationTransportResultCode result =
                     validation == AuthenticationTransportResultCode.Success
-                        ? _state.TryIssuePermitIdempotent(
+                        ? _communication.IssueWorldPermit(_state,
                             request.AccountId,
                             request.SessionId,
                             request.IpAddress,

@@ -1139,7 +1139,49 @@ single-claim window for that name and session. It requires a fresh authority
 permit and checks the bootstrap before map subscription. The probe checks
 source denial, replay denial, movement, final SQL position and session cleanup.
 
-The window is local to this listener. The authority does not bind the normal
-permit to a destination. A failed claim is spent, and abandoned registrations
-depend on authority expiry. Cross-process routing, crash recovery, real client
-compatibility and player capacity are outside this test.
+The local window remains an extra check in this scenario. Since 40.3-B the
+authority also scopes the permit. A failed local claim is spent.
+
+### Foundation 40.3-B — cross-process channel transfer and destination loss
+
+```powershell
+pwsh -NoProfile -File .\scripts\start-local-world.ps1 -Connections 6 -Mode handoff
+```
+
+This opt-in Windows check runs two loopback World processes with separate
+caller instance IDs, one private authority and one disposable LocalDB catalog.
+The supervisor starts the follower after the creator reports readiness. Only
+the creator seeds and drops the schema. The connection limit is six per host.
+Three synthetic characters participate. No client packet requests a transfer.
+
+After the source detaches presence and confirms its last SQL write, the new
+World-only BeginWorldTransfer RPC checks the exact lease, authenticated owner,
+selected character and a different registered World in the same group. An
+older authority cannot silently fall back to a generic preserved release.
+Deploy the authority first. On failure or an ambiguous RPC the source stays
+closed and waits for expiry where needed. There is no distributed transaction
+between SQL and the authority.
+
+The authority retains the character reservation for up to 15 seconds and
+binds a new Login permit to that specific transfer and World registration.
+A wrong destination or unscoped verification cannot consume it. Admission
+claims the permit under the existing authority lock. The original character
+must pass SQL ownership checks and exact binding again. Modern leases and
+pending transfers reject replacement logins until release or expiry. Ordinary
+legacy registrations keep their existing replacement policy.
+
+The test transfers three accounts concurrently, admits two, confirms a new
+position through an independent SQL connection and kills only its destination
+child while the third handoff is pending. It checks denial of early takeover,
+expiry of both kinds of ownership, removal of the dead World by the supervisor,
+fresh authentication, visible positions and final drain. The disposable
+authority uses a 30-second session TTL for this scenario only (default 300).
+The state tests also cover competing releases and claims, channel re-registration,
+wrong group, stale owner and exact expiry using a controlled clock.
+
+Recovery needs a new login and restores the last committed coordinates.
+Movement after the last commit can be lost. Automatic discovery of a failed
+World, authority restart, network partitions, real-client transfer and full
+server capacity remain unverified. The lab shares a World-role certificate
+across processes. Caller IDs distinguish instances but do not isolate a
+compromised role credential.

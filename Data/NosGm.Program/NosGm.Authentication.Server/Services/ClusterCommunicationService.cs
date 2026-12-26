@@ -138,6 +138,18 @@ public sealed class ClusterCommunicationService
                 ResolveAdmissionOwner(request.Context, context), _authenticationState));
     }
 
+    public override Task<WireV1.CommunicationMutationResponse> BeginWorldTransfer(
+        WireV1.WorldTransferRequest request, ServerCallContext context)
+    {
+        return RunMutationAsync(
+            request?.Context, ClusterCommunicationContractValidator.Validate(request),
+            "BeginWorldTransfer", context, new[] { WireV1.ClusterNodeRole.World },
+            () => _state.BeginWorldTransfer(Guid.ParseExact(request.WorldId, "D"),
+                request.AccountId, request.SessionId, Guid.ParseExact(request.AdmissionId, "D"),
+                ResolveAdmissionOwner(request.Context, context), Guid.ParseExact(request.DestinationWorldId, "D"),
+                _authenticationState));
+    }
+
     public override Task<WireV1.CommunicationMutationResponse> ReleaseWorldAccount(
         WireV1.ReleaseWorldAccountRequest request, ServerCallContext context)
     {

@@ -269,6 +269,75 @@ internal static class CommunicationStateSelfTest
         Console.WriteLine("[PASS] Foundation 21.0 exact lease heartbeat, character reservation, duplicate prevention and expiry.");
     }
 
+    internal static async Task CheckTransfersAsync()
+    {
+        var time = new CommunicationMutableTimeProvider(DateTimeOffset.UnixEpoch);
+        var options = CommunicationRuntimeOptions.Load(new ConfigurationBuilder().Build());
+        var state = new ClusterCommunicationState(options, time);
+        var grants = new GameforgeAuthenticationState(time);
+        var ok = WireV1.CommunicationResultCode.Success;
+        var denied = WireV1.CommunicationResultCode.Unauthorized;
+        var conflict = WireV1.CommunicationResultCode.Conflict;
+        var permitOk = NosGm.Cluster.Contracts.Authentication.Runtime.AuthenticationTransportResultCode.Success;
+        const string ip = "127.0.0.1";
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid(), other = Guid.NewGuid(), lease = Guid.NewGuid();
+        AssertEqual(ok, state.RegisterWorldServer(a, ip, 1337, 6, "lab", "source").Result, "Transfer source");
+        AssertEqual(ok, state.RegisterWorldServer(b, ip, 1338, 6, "lab", "target").Result, "Transfer destination");
+        AssertEqual(ok, state.RegisterWorldServer(other, ip, 1339, 6, "other", "third").Result, "Other group");
+        AssertEqual(ok, state.RegisterAccountLogin(11, 22, ip), "Transfer login");
+        void Issue() => AssertEqual(permitOk, state.IssueWorldPermit(grants, 11, 22, ip, TimeSpan.FromSeconds(60)),
+            "Login permit");
+        Issue();
+        AssertEqual(ok, state.AdmitWorldAccount(a, 11, 22, ip, lease, "source", grants), "Source admission");
+        AssertEqual(conflict, state.BeginWorldTransfer(a, 11, 22, lease, "source", b, grants), "Selection required");
+        AssertEqual(ok, state.BindWorldAdmissionCharacter(a, 11, 22, lease, "source", 33), "Transfer character");
+        AssertEqual(denied, state.BeginWorldTransfer(a, 11, 22, lease, "wrong", b, grants), "Wrong owner");
+        AssertEqual(denied, state.BeginWorldTransfer(a, 11, 22, lease, "source", other, grants), "Wrong group");
+        AssertEqual(conflict, state.BeginWorldTransfer(a, 11, 22, Guid.NewGuid(), "source", b, grants), "Stale lease");
+        Issue();
+        var sends = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
+            state.BeginWorldTransfer(a, 11, 22, lease, "source", b, grants))));
+        AssertEqual(1, sends.Count(x => x == ok), "One source surrender");
+        AssertEqual(7, sends.Count(x => x == conflict), "Replayed surrender refused");
+        AssertEqual(0, grants.PermitCount, "No pre-transfer permit retained");
+        AssertEqual(conflict, state.ReleaseWorldAccount(a, 11, 22, lease, "source", false), "No late source release");
+        AssertEqual(conflict, state.ConnectAccount(a, 11, 22), "No legacy attach");
+        AssertEqual(conflict, state.DisconnectAccount(11, 22, false), "No legacy teardown");
+        AssertEqual(conflict, state.PulseAccount(11, 22), "No legacy renewal");
+        AssertEqual(conflict, state.RegisterAccountLogin(11, 23, ip), "No replacement login");
+        AssertEqual(ok, state.RegisterAccountLogin(12, 24, ip), "Observer login");
+        AssertEqual(ok, state.ConnectAccount(a, 12, 24), "Observer attach");
+        AssertEqual(conflict, state.ConnectCharacter(a, 12, 24, 33), "Character reserved in transit");
+        Issue();
+        AssertEqual(conflict, state.AdmitWorldAccount(a, 11, 22, ip, Guid.NewGuid(), "source", grants), "Wrong channel");
+        AssertEqual(denied, state.AdmitWorldAccount(b, 11, 22, ip, Guid.NewGuid(), "source", grants), "Wrong instance");
+        AssertEqual(NosGm.Cluster.Contracts.Authentication.Runtime.AuthenticationTransportResultCode.NotFoundOrExpired,
+            grants.TryConsumePermit(11, 22, ip), "Unscoped consumer cannot burn transfer");
+        AssertEqual(1, grants.PermitCount, "Wrong destination preserves permit");
+        var leases = Enumerable.Range(0, 8).Select(_ => Guid.NewGuid()).ToArray();
+        var claims = await Task.WhenAll(leases.Select(key => Task.Run(() =>
+            state.AdmitWorldAccount(b, 11, 22, ip, key, "target", grants))));
+        AssertEqual(1, claims.Count(x => x == ok), "Single destination claim");
+        AssertEqual(7, claims.Count(x => x == conflict), "Concurrent claims refused");
+        var winner = leases[Array.IndexOf(claims, ok)];
+        AssertEqual(conflict, state.BindWorldAdmissionCharacter(b, 11, 22, winner, "target", 34), "Same character required");
+        AssertEqual(ok, state.BindWorldAdmissionCharacter(b, 11, 22, winner, "target", 33), "Target selection");
+        AssertEqual(ok, state.BeginWorldTransfer(b, 11, 22, winner, "target", a, grants), "Return handoff");
+        Issue();
+        AssertEqual(denied, state.UnregisterWorldServer(a, "wrong"), "Pending target owner protected");
+        AssertEqual(ok, state.UnregisterWorldServer(a, "source"), "Target unregister");
+        AssertEqual(ok, state.RegisterWorldServer(a, ip, 1337, 6, "lab", "source").Result, "Target re-register");
+        AssertEqual(conflict, state.AdmitWorldAccount(a, 11, 22, ip, Guid.NewGuid(), "source", grants), "World generation isolated");
+        time.Advance(TimeSpan.FromSeconds(14));
+        AssertEqual(true, state.IsAccountSessionRegistered(11, 22), "Reservation before expiry");
+        time.Advance(TimeSpan.FromSeconds(1));
+        AssertEqual(false, state.IsAccountSessionRegistered(11, 22), "Reservation expires exactly at deadline");
+        // Issuance sweeps expired permits. A still-live scoped permit would conflict.
+        AssertEqual(permitOk, grants.TryIssuePermit(11, 22, ip, TimeSpan.FromSeconds(30)),
+            "Scoped lifetime capped by reservation");
+        Console.WriteLine("[PASS] Foundation 40.3-B concurrent authority transfers, isolation and deterministic expiry");
+    }
+
     private static void AssertEqual<T>(T expected, T actual, string name)
     {
         if (!EqualityComparer<T>.Default.Equals(expected, actual))

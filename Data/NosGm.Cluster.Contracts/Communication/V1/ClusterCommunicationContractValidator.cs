@@ -84,6 +84,16 @@ namespace NosGm.Cluster.Contracts.Communication.V1
                 : CommunicationContractValidationError.None;
         }
 
+        public static CommunicationContractValidationError Validate(WireV1.WorldTransferRequest request)
+        {
+            var error = ValidateRequest(request, request?.Context, ClusterNodeRole.World);
+            if (error != CommunicationContractValidationError.None) return error;
+            error = ValidateAdmissionTuple(request.WorldId, request.AccountId, request.SessionId, request.AdmissionId);
+            if (error != CommunicationContractValidationError.None) return error;
+            return string.Equals(request.WorldId, request.DestinationWorldId, StringComparison.OrdinalIgnoreCase)
+                ? CommunicationContractValidationError.InvalidWorldId : ValidateWorldId(request.DestinationWorldId);
+        }
+
         public static CommunicationContractValidationError Validate(
             WireV1.ReleaseWorldAccountRequest request)
         {

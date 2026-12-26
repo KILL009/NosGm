@@ -5,6 +5,9 @@ namespace NosGm.Authentication.Server.State;
 
 public sealed class ClusterCommunicationState
 {
+    // Keep the exact registration, not only the numerical channel or reusable World id.
+    private sealed record Handoff(WorldRegistration Destination, Guid Id, DateTimeOffset Deadline);
+
     private sealed class AccountRegistration
     {
         public required long AccountId { get; init; }
@@ -18,6 +21,8 @@ public sealed class ClusterCommunicationState
         public long CharacterId { get; set; }
 
         public Guid? AdmissionId { get; set; }
+
+        public Handoff Pending { get; set; }
 
         public DateTimeOffset LastPulse { get; set; }
     }
@@ -119,10 +124,14 @@ public sealed class ClusterCommunicationState
                         ipAddress,
                         StringComparison.Ordinal))
                 {
-                    existing.LastPulse = now;
+                    if (existing.Pending == null && !existing.AdmissionId.HasValue)
+                        existing.LastPulse = now;
                     return CommunicationResultCode.Success;
                 }
 
+                // A replacement login must not steal a live modern lease or a handoff.
+                if (existing.Pending != null || existing.AdmissionId.HasValue)
+                    return CommunicationResultCode.Conflict;
                 _accounts.Remove(accountId);
             }
 
@@ -162,7 +171,7 @@ public sealed class ClusterCommunicationState
                        accountId,
                        sessionId,
                        out AccountRegistration account) &&
-                   !account.ConnectedWorldId.HasValue;
+                   account.Pending == null && !account.ConnectedWorldId.HasValue;
         }
     }
 
@@ -194,13 +203,62 @@ public sealed class ClusterCommunicationState
                 return CommunicationResultCode.NotFound;
             }
 
-            if (account.AdmissionId.HasValue || (account.ConnectedWorldId.HasValue &&
+            if (account.Pending != null || account.AdmissionId.HasValue || (account.ConnectedWorldId.HasValue &&
                 account.ConnectedWorldId.Value != worldId))
             {
                 return CommunicationResultCode.Conflict;
             }
 
             account.ConnectedWorldId = worldId;
+            account.LastPulse = now;
+            return CommunicationResultCode.Success;
+        }
+    }
+
+    // Login still issues the permit. A transfer binds that permit to one
+    // reservation under the same lock as BeginWorldTransfer and admission.
+    public AuthenticationTransportResultCode IssueWorldPermit(GameforgeAuthenticationState authentication,
+        long accountId, int sessionId, string peer, TimeSpan lifetime)
+    {
+        lock (_syncRoot)
+        {
+            Guid? scope = null;
+            if (TryGetExactAccount(accountId, sessionId, out var account) && account.Pending is { } pending)
+            {
+                TimeSpan remaining = pending.Deadline - _timeProvider.GetUtcNow();
+                if (remaining <= TimeSpan.Zero) return AuthenticationTransportResultCode.NotFoundOrExpired;
+                if (remaining < lifetime) lifetime = remaining;
+                scope = pending.Id;
+            }
+            return authentication.TryIssuePermitIdempotent(accountId, sessionId, peer, lifetime, scope);
+        }
+    }
+
+    // Only the exact selected source can surrender its lease. Retain CharacterId
+    // throughout the gap so both legacy and modern duplicate checks still apply.
+    public CommunicationResultCode BeginWorldTransfer(Guid worldId, long accountId, int sessionId,
+        Guid admissionId, string admissionOwner, Guid destination, GameforgeAuthenticationState authentication)
+    {
+        if (worldId == Guid.Empty || destination == Guid.Empty || worldId == destination ||
+            accountId <= 0 || sessionId <= 0 || admissionId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(admissionOwner) || authentication == null)
+            return CommunicationResultCode.InvalidRequest;
+        lock (_syncRoot)
+        {
+            var now = _timeProvider.GetUtcNow();
+            RemoveExpiredAccounts(now);
+            if (!_worlds.TryGetValue(worldId, out var source) || !_worlds.TryGetValue(destination, out var target) ||
+                !TryGetExactAccount(accountId, sessionId, out var account))
+                return CommunicationResultCode.NotFound;
+            if (source.AdmissionOwner != admissionOwner || string.IsNullOrWhiteSpace(target.AdmissionOwner) ||
+                source.WorldGroup != target.WorldGroup) return CommunicationResultCode.Unauthorized;
+            if (account.ConnectedWorldId != worldId || account.AdmissionId != admissionId || account.CharacterId <= 0)
+                return CommunicationResultCode.Conflict;
+
+            authentication.RevokePermit(accountId, sessionId);
+            account.Pending = new Handoff(target, Guid.NewGuid(), now.AddSeconds(15));
+            account.ConnectedWorldId = null;
+            account.AdmissionId = null;
             account.LastPulse = now;
             return CommunicationResultCode.Success;
         }
@@ -226,6 +284,8 @@ public sealed class ClusterCommunicationState
                 return CommunicationResultCode.Unauthorized;
             if (account.ConnectedWorldId.HasValue || account.AdmissionId.HasValue)
                 return CommunicationResultCode.Conflict;
+            if (account.Pending is { } pending && !ReferenceEquals(pending.Destination, world))
+                return CommunicationResultCode.Conflict;
             // Registration IP and permit IP both constrain the modern path.
             // Validate before consuming a permit, including legacy blank-IP permits.
             if (!System.Net.IPAddress.TryParse(account.IpAddress, out var registeredPeer) ||
@@ -240,12 +300,14 @@ public sealed class ClusterCommunicationState
 
             // Preserve the original one-time/peer/expiry policy. An unregistered,
             // occupied or full world never consumes a permit.
-            AuthenticationTransportResultCode permit = authentication.TryConsumePermit(accountId, sessionId, peerAddress);
+            AuthenticationTransportResultCode permit = authentication.TryConsumePermit(
+                accountId, sessionId, peerAddress, account.Pending?.Id);
             if (permit != AuthenticationTransportResultCode.Success)
                 return permit == AuthenticationTransportResultCode.InvalidRequest
                     ? CommunicationResultCode.InvalidRequest : CommunicationResultCode.NotFound;
 
             account.ConnectedWorldId = worldId;
+            account.Pending = null;
             account.AdmissionId = admissionId;
             account.LastPulse = now;
             return CommunicationResultCode.Success;
@@ -344,7 +406,7 @@ public sealed class ClusterCommunicationState
             }
 
             // Modern admissions require their exact lease for release.
-            if (account.AdmissionId.HasValue || (sessionId > 0 && account.SessionId != sessionId))
+            if (account.Pending != null || account.AdmissionId.HasValue || (sessionId > 0 && account.SessionId != sessionId))
             {
                 return CommunicationResultCode.Conflict;
             }
@@ -376,7 +438,7 @@ public sealed class ClusterCommunicationState
                 return CommunicationResultCode.NotFound;
             }
 
-            if (account.AdmissionId.HasValue) return CommunicationResultCode.Conflict;
+            if (account.Pending != null || account.AdmissionId.HasValue) return CommunicationResultCode.Conflict;
             account.LastPulse = now;
             return CommunicationResultCode.Success;
         }
@@ -527,7 +589,8 @@ public sealed class ClusterCommunicationState
                 return CommunicationResultCode.NotFound;
             // Do not let a different World instance tear down an active
             // modern lease. Keep legacy-only registrations compatible.
-            if (_accounts.Values.Any(a => a.ConnectedWorldId == worldId && a.AdmissionId.HasValue) &&
+            if (_accounts.Values.Any(a => (a.ConnectedWorldId == worldId && a.AdmissionId.HasValue) ||
+                    ReferenceEquals(a.Pending?.Destination, world)) &&
                 !string.Equals(world.AdmissionOwner, admissionOwner, StringComparison.Ordinal))
                 return CommunicationResultCode.Unauthorized;
             _worlds.Remove(worldId);
@@ -604,7 +667,7 @@ public sealed class ClusterCommunicationState
         DateTimeOffset threshold =
             now.AddSeconds(-_options.SessionTtlSeconds);
         long[] expired = _accounts
-            .Where(pair => pair.Value.LastPulse <= threshold)
+            .Where(pair => pair.Value.LastPulse <= threshold || pair.Value.Pending?.Deadline <= now)
             .Select(pair => pair.Key)
             .ToArray();
         foreach (long accountId in expired)

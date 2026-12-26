@@ -25,7 +25,7 @@ namespace NosGm.World.Runtime
             PulseAsync(accountId, lease, token);
         Task<Result> BindAsync(long accountId, Guid lease, long characterId, CancellationToken token);
         Task<Result> ReleaseAsync(long accountId, Guid lease);
-        async Task<Result> TransferReleaseAsync(long accountId, Guid lease)
+        async Task<Result> TransferReleaseAsync(long accountId, Guid lease, Guid destination)
         {
             await ReleaseAsync(accountId, lease).ConfigureAwait(false);
             return Result.Unavailable;
@@ -357,7 +357,7 @@ namespace NosGm.World.Runtime
                     Interlocked.CompareExchange(ref _closing, 1, 0) != 0) return new(Result.Conflict);
                 long character = _characterId;
                 _port.Disconnect();
-                var status = await ReleaseOnceAsync(true).ConfigureAwait(false);
+                var status = await ReleaseOnceAsync(destination).ConfigureAwait(false);
                 return new(status, _accountId, character);
             }
             finally { _gate.Release(); }
@@ -426,7 +426,7 @@ namespace NosGm.World.Runtime
 
         // Called with the per-session gate. No legacy disconnect or new lease
         // retry; even an ambiguous admission gets one exact-release attempt.
-        private async Task<Result> ReleaseOnceAsync(bool transfer = false)
+        private async Task<Result> ReleaseOnceAsync(Guid destination = default)
         {
             _admitted = false;
             // Detach before any slow or ambiguous remote release.
@@ -440,8 +440,8 @@ namespace NosGm.World.Runtime
             _releaseAttempted = true;
             try
             {
-                _releaseResult = transfer && !_positionFailure && !_skipFinalCheckpoint
-                    ? await _port.TransferReleaseAsync(_accountId, _lease).ConfigureAwait(false)
+                _releaseResult = destination != Guid.Empty && !_positionFailure && !_skipFinalCheckpoint
+                    ? await _port.TransferReleaseAsync(_accountId, _lease, destination).ConfigureAwait(false)
                     : await _port.ReleaseAsync(_accountId, _lease).ConfigureAwait(false);
                 if (_releaseResult == Result.Unspecified) _releaseResult = Result.Unavailable;
             }
@@ -486,8 +486,8 @@ namespace NosGm.World.Runtime
                 _authority.BindCharacterAsync(_connection, _worldId, accountId, lease, characterId, token);
             // The gRPC client applies its existing configured deadline; do not
             // pass the closed socket's canceled admission/heartbeat token.
-            public Task<Result> TransferReleaseAsync(long accountId, Guid lease) =>
-                _authority.ReleaseAsync(_connection, _worldId, accountId, lease, true, CancellationToken.None);
+            public Task<Result> TransferReleaseAsync(long accountId, Guid lease, Guid destination) =>
+                _authority.BeginTransferAsync(_connection, _worldId, accountId, lease, destination, CancellationToken.None);
 
             public Task<Result> ReleaseAsync(long accountId, Guid lease) =>
                 _authority.ReleaseAsync(_connection, _worldId, accountId, lease, false, CancellationToken.None);

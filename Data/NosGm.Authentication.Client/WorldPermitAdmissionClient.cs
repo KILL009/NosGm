@@ -97,6 +97,19 @@ namespace NosGm.Authentication.Client
                 remoteAddress.ToString(), admissionId, cancellationToken);
         }
 
+        public Task<CommunicationTransportResultCode> BeginTransferAsync(Guid worldId, long accountId,
+            int sessionId, Guid admissionId, Guid destination, CancellationToken cancellationToken)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+                throw new ObjectDisposedException(nameof(WorldPermitAdmissionClient));
+            cancellationToken.ThrowIfCancellationRequested();
+            if (worldId == Guid.Empty || destination == Guid.Empty || destination == worldId ||
+                accountId <= 0 || sessionId <= 0 || admissionId == Guid.Empty)
+                return Task.FromResult(CommunicationTransportResultCode.InvalidRequest);
+            return _communication.BeginWorldTransferAsync(worldId, accountId, sessionId,
+                admissionId, destination, cancellationToken);
+        }
+
         public Task<CommunicationTransportResultCode> ReleaseAsync(Guid worldId, long accountId,
             int sessionId, Guid admissionId, bool preserveSessionRegistration, CancellationToken cancellationToken)
         {

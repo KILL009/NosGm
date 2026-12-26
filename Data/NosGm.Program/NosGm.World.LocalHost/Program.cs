@@ -23,14 +23,20 @@ if (args.Length != 3 || args[0] != "--isolated" || !Guid.TryParseExact(args[1], 
 string stage = "configuration";
 try
 {
-    var options = LocalIdentity.For(ClusterNodeRole.World);
+    string side = Environment.GetEnvironmentVariable("NOSGM_LAB_HANDOFF");
+    if (side != null && (side is not ("source" or "target") || limit != 6 ||
+        Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") != null ||
+        Environment.GetEnvironmentVariable("NOSGM_MEASURE_WORLD") != "0" ||
+        Environment.GetEnvironmentVariable("NOSGM_SHARED_LAB") == "1" ||
+        Environment.GetEnvironmentVariable("NOSGM_LAB_TRANSFER") != "0")) throw new InvalidOperationException();
+    var options = LocalIdentity.For(ClusterNodeRole.World, side == null ? null : "local403-" + side);
     using var world = new GrpcClusterCommunicationTransport(options);
     using var authority = new ModernWorldPermitAdmission(options);
     string channelText = Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL");
     int channel = channelText == null ? 0 : int.Parse(channelText);
     if (channel is < 0 or > 2) throw new InvalidOperationException();
     bool shared = Environment.GetEnvironmentVariable("NOSGM_SHARED_LAB") == "1";
-    bool owner = !shared || channel == 0;
+    bool owner = side != "target" && (!shared || channel == 0);
     string Marker(string name) => Path.Combine(Path.GetTempPath(), $"NosGM401_{run:N}", "barrier", name);
     async Task WaitFor(string name)
     {
@@ -40,8 +46,9 @@ try
     if (shared && (Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNELS") != "3" ||
         channelText == null || limit is not (10 or 84) || Environment.GetEnvironmentVariable("NOSGM_MEASURE_WORLD") != "1" ||
         !Directory.Exists(Path.GetDirectoryName(Marker("seeded"))))) throw new InvalidOperationException();
-    if (!owner) await WaitFor("seeded");
-    Guid catalog = shared ? run : Guid.NewGuid();
+    if (shared && !owner) await WaitFor("seeded");
+    // The supervisor starts the second process only after source readiness.
+    Guid catalog = shared || side != null ? run : Guid.NewGuid();
     // The caller cannot supply a connection string, database name or attach path.
     var builder = new SqlConnectionStringBuilder(
         $@"Data Source=(localdb)\NosGM401_{run:N};Initial Catalog=NosGM401_{catalog:N};" +
@@ -175,13 +182,15 @@ try
         if (measure) ModernWorldSessionAdmission.EnableLabCheckpointPacing(scope);
         var timing = new WorldAdmissionIngressOptions(2, TimeSpan.FromSeconds(30),
             // Leave room for logins, confirmations and release in the shared replay window.
-            TimeSpan.FromMilliseconds(channelText == null ? 1000 : 1750), TimeSpan.FromSeconds(300));
+            TimeSpan.FromMilliseconds(channelText == null ? 1000 : 1750), TimeSpan.FromSeconds(side == null ? 300 : 30));
         bool transfer = Environment.GetEnvironmentVariable("NOSGM_LAB_TRANSFER") == "1";
         if (transfer && (measure || shared || channelText != null)) throw new InvalidOperationException();
         var origin = new TaskCompletionSource<(ModernWorldSessionAdmission Admission, int Session, string Name)>(
             TaskCreationOptions.RunContinuationsAsynchronously);
+        var handoff = side == "source" ? new ProcessHandoff() : null;
         IModernTcpSession Source(ModernTcpConnection socket)
         {
+            if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
             if (!transfer)
                 return ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts), timing);
             ModernWorldSessionAdmission active = null;
@@ -198,11 +207,24 @@ try
         {
             stage = "serving";
             if (shared) File.WriteAllText(Marker($"world-{channel}"), id.ToString("N"));
+            if (side != null) Console.WriteLine($"WORLD {id:D}");
             foreach (var pair in accounts) Console.WriteLine($"ROW {pair.Key} {pair.Value}");
             Console.WriteLine($"READY {server.LocalEndPoint.Port}");
             Console.Out.Flush();
             // EOF from the supervising process also drains all live connections.
             var command = await Console.In.ReadLineAsync();
+            if (handoff != null && command != null)
+            {
+                stage = "cross-process checkpoint and release";
+                await handoff.SendAsync(command, Open, scope, id);
+                stage = "target checkpoint readback";
+                command = await Console.In.ReadLineAsync();
+                if (command != null)
+                {
+                    await handoff.WaitForCheckpointAsync(command, Open);
+                    command = await Console.In.ReadLineAsync();
+                }
+            }
             if (transfer && command == "transfer")
             {
                 stage = "source handoff";
@@ -383,7 +405,10 @@ try
             using var poolKey = new SqlConnection(runtimeSql);
             SqlConnection.ClearPool(poolKey);
         }
-        if (!owner) File.WriteAllText(Marker($"closed-{channel}"), "");
+        if (!owner)
+        {
+            if (shared) File.WriteAllText(Marker($"closed-{channel}"), "");
+        }
         else
         {
             if (shared)

@@ -28,6 +28,8 @@ if (args.Length > 0 &&
     return;
 }
 
+await CommunicationStateSelfTest.CheckTransfersAsync();
+
 static void AssertEqual<T>(T expected, T actual, string name)
 {
     if (!EqualityComparer<T>.Default.Equals(expected, actual))
@@ -473,6 +475,10 @@ static async Task RunAtomicWorldAdmissionAcceptanceAsync(
         {
             await communication.BindWorldAdmissionCharacterAsync(worldId, account, session, winner, 9100472, token);
         }, "Login certificate cannot bind World character");
+        await AssertPermissionDeniedAsync(async () =>
+        {
+            await communication.BeginWorldTransferAsync(worldId, account, session, winner, Guid.NewGuid(), token);
+        }, "Login certificate cannot surrender a World lease");
         AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.InvalidRequest,
             await world.PulseWorldAdmissionAsync(worldId, account, session, Guid.Empty, token),
             "Authority rejects empty heartbeat lease");

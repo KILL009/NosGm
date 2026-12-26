@@ -3,7 +3,7 @@ using NosGm.Cluster.Contracts.V1;
 
 internal static class LocalIdentity
 {
-    internal static AuthenticationGrpcClientOptions For(ClusterNodeRole role)
+    internal static AuthenticationGrpcClientOptions For(ClusterNodeRole role, string instance = null)
     {
         string prefix = "NOSGM_AUTH_GRPC_LIVE_" + role.ToString().ToUpperInvariant();
         string address = Environment.GetEnvironmentVariable(AuthenticationGrpcClientOptions.AddressVariable);
@@ -21,7 +21,7 @@ internal static class LocalIdentity
             AuthenticationGrpcClientOptions.TrustedRootCertificatePathVariable => trust,
             AuthenticationGrpcClientOptions.CertificatePathVariable => Environment.GetEnvironmentVariable(prefix + "_CERT_PATH"),
             AuthenticationGrpcClientOptions.CertificatePasswordVariable => Environment.GetEnvironmentVariable(prefix + "_CERT_PASSWORD"),
-            AuthenticationGrpcClientOptions.CallerInstanceIdVariable => "local401-" + role.ToString().ToLowerInvariant(),
+            AuthenticationGrpcClientOptions.CallerInstanceIdVariable => instance ?? ("local401-" + role.ToString().ToLowerInvariant()),
             AuthenticationGrpcClientOptions.DeadlineVariable => "10000",
             AuthenticationGrpcClientOptions.WireModeVariable => wire,
             _ => null

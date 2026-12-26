@@ -192,6 +192,24 @@ namespace NosGm.Communication.Client
             return ToTransportResult(response.Result);
         }
 
+        public async Task<CommunicationTransportResultCode> BeginWorldTransferAsync(
+            Guid worldId, long accountId, int sessionId, Guid admissionId, Guid destination,
+            CancellationToken cancellationToken)
+        {
+            ThrowIfDisposed();
+            DateTime deadline = CreateDeadline(out WireV1.RequestContext context);
+            var response = await _client.BeginWorldTransferAsync(new WireV1.WorldTransferRequest
+            {
+                Context = context,
+                WorldId = worldId.ToString("D"),
+                AccountId = accountId,
+                SessionId = sessionId,
+                AdmissionId = admissionId.ToString("D"),
+                DestinationWorldId = destination.ToString("D")
+            }, deadline: deadline, cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
+            return ToTransportResult(response.Result);
+        }
+
         public async Task<CommunicationTransportResultCode> ReleaseWorldAccountAsync(
             Guid worldId, long accountId, int sessionId, Guid admissionId, bool preserveSessionRegistration,
             CancellationToken cancellationToken)

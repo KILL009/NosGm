@@ -23,6 +23,10 @@ service ClusterCommunication {
   // together by the authority; legacy ConnectAccount semantics are unchanged.
   rpc AdmitWorldAccount(AdmitWorldAccountRequest)
       returns (CommunicationMutationResponse);
+  // A separate method makes older authorities reject transfers instead of
+  // silently treating them as ordinary release with preserved registration.
+  rpc BeginWorldTransfer(WorldTransferRequest)
+      returns (CommunicationMutationResponse);
   rpc ReleaseWorldAccount(ReleaseWorldAccountRequest)
       returns (CommunicationMutationResponse);
   rpc PulseWorldAdmission(WorldAdmissionRequest)
@@ -97,6 +101,15 @@ message AdmitWorldAccountRequest {
   int32 session_id = 4;
   string ip_address = 5;
   string admission_id = 6;
+}
+
+message WorldTransferRequest {
+  RequestContext context = 1;
+  string world_id = 2;
+  int64 account_id = 3;
+  int32 session_id = 4;
+  string admission_id = 5;
+  string destination_world_id = 6;
 }
 
 message ReleaseWorldAccountRequest {

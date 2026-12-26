@@ -55,6 +55,14 @@ namespace NosGm.Master.Library.Client
                 connection.RemoteEndPoint.Address, admissionId, cancellationToken);
         }
 
+        public Task<CommunicationTransportResultCode> BeginTransferAsync(ModernTcpConnection connection,
+            Guid worldId, long resolvedAccountId, Guid admissionId, Guid destination, CancellationToken cancellationToken)
+        {
+            if (connection == null) throw new ArgumentNullException(nameof(connection));
+            return _client.BeginTransferAsync(worldId, resolvedAccountId, connection.NegotiatedWorldSessionId,
+                admissionId, destination, cancellationToken);
+        }
+
         public Task<CommunicationTransportResultCode> ReleaseAsync(ModernTcpConnection connection, Guid worldId,
             long resolvedAccountId, Guid admissionId, bool preserveSessionRegistration, CancellationToken cancellationToken)
         {
