@@ -48,14 +48,7 @@ internal static class ProcessHandoff
         using var target = Process.Start(start);
         try
         {
-            int port = 0;
-            Guid destination = Guid.Empty;
-            while (await target.StandardOutput.ReadLineAsync(ct) is string line)
-            {
-                var parts = line.Split(' ');
-                if (parts is ["WORLD", var world]) destination = Guid.ParseExact(world, "D");
-                if (parts is ["READY", var number]) { port = int.Parse(number); break; }
-            }
+            var (destination, port) = await WorldRecovery.ReadReadyAsync(target, ct);
             Check(source.Id != target.Id && port > 0 && port != sourcePort && sourceId != Guid.Empty &&
                 destination != Guid.Empty && destination != sourceId, "distinct Worlds");
 
@@ -98,6 +91,8 @@ internal static class ProcessHandoff
             Console.WriteLine("[PASS] Foundation 40.3-B parallel releases, distinct World processes, scoped permits and SQL checkpoint");
 
             // Interrupt only the child we created. Two leases are active and the third is pending.
+            int oldChannel = await WorldRecovery.VisibleChannelAsync(registry, sourceId, destination, ct);
+            var elapsed = Stopwatch.StartNew();
             target.Kill(true);
             await target.WaitForExitAsync(ct);
             Check(target.ExitCode != 0 && await Registered(0, sessions[0]) && await Registered(2, sessions[2]),
@@ -105,11 +100,14 @@ internal static class ProcessHandoff
             for (int i = 0; i < 3; i++)
                 Check(await registry.RegisterAccountLoginAsync(accounts[i], sessions[i] + 1, "127.0.0.1", ct)
                     == Result.Conflict, "no early takeover");
+            long hiddenMs = await WorldRecovery.WaitForRemovalAsync(registry, sourceId, destination, elapsed, ct);
+            Check(await Registered(0, sessions[0]), "dead channel still fenced");
             await released(2, sessions[2]);
+            long pendingMs = elapsed.ElapsedMilliseconds;
             Check(await Registered(0, sessions[0]), "pending expires before live lease");
             await Task.WhenAll(released(0, sessions[0]), released(1, sessions[1]));
-            using var supervisor = new GrpcClusterCommunicationTransport(LocalIdentity.For(ClusterNodeRole.World));
-            Check(await supervisor.UnregisterWorldServerAsync(destination, ct) == Result.Success, "retire dead World");
+            long liveMs = elapsed.ElapsedMilliseconds;
+            Console.WriteLine($"[METRIC] 40.3-C crash to hidden={hiddenMs}ms pendingReleased={pendingMs}ms liveReleased={liveMs}ms");
             await Deny(sourcePort, sessions[0], "stale session");
 
             for (int i = 0; i < 3; i++)
@@ -130,6 +128,8 @@ internal static class ProcessHandoff
                     Check(await reader.ReadLineAsync(ct) == $"Move|{third},1,0", "pending character recovered");
                 }
             }
+            Console.WriteLine($"[METRIC] 40.3-C crash to three fresh logins and confirmed movement={elapsed.ElapsedMilliseconds}ms");
+            await WorldRecovery.RestartAsync(start, registry, sourceId, destination, oldChannel, ct);
             await source.StandardInput.WriteLineAsync("stop");
             await source.StandardInput.FlushAsync(ct);
             string output = await source.StandardOutput.ReadToEndAsync(ct);

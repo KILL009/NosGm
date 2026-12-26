@@ -29,6 +29,7 @@ if (args.Length > 0 &&
 }
 
 await CommunicationStateSelfTest.CheckTransfersAsync();
+await CommunicationStateSelfTest.CheckWorldLivenessAsync();
 
 static void AssertEqual<T>(T expected, T actual, string name)
 {
@@ -391,6 +392,30 @@ static async Task RunAtomicWorldAdmissionAcceptanceAsync(
     using var wrongOwner = new NosGm.Communication.Client.GrpcClusterCommunicationTransport(
         LoadLiveClientOptions(ClusterNodeRole.World, "World", "foundation20-other-world"));
     using var communication = new NosGm.Communication.Client.GrpcClusterCommunicationTransport(loginOptions);
+    Guid leased = Guid.NewGuid();
+    await AssertPermissionDeniedAsync(async () =>
+    {
+        await communication.RegisterLeasedWorldAsync(leased, "127.0.0.1", 16402, 2, "leased", token);
+    }, "Login certificate cannot register leased World");
+    await AssertPermissionDeniedAsync(async () =>
+    {
+        await communication.PulseWorldServerAsync(leased, token);
+    }, "Login certificate cannot renew leased World");
+    AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Success,
+        (await world.RegisterLeasedWorldAsync(leased, "127.0.0.1", 16402, 2, "leased", token)).Result,
+        "Live leased World registration");
+    try
+    {
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Unauthorized,
+            await wrongOwner.PulseWorldServerAsync(leased, token), "Different World cannot renew leased World");
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Success,
+            await world.PulseWorldServerAsync(leased, token), "Live leased World heartbeat");
+    }
+    finally
+    {
+        AssertEqual(NosGm.Communication.Client.CommunicationTransportResultCode.Success,
+            await world.UnregisterWorldServerAsync(leased, token), "Live leased World stopped");
+    }
     var worldId = Guid.NewGuid();
     const long account = 9100471;
     const int session = 61993;

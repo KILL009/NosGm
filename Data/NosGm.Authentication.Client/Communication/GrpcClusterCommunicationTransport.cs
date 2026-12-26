@@ -344,40 +344,55 @@ namespace NosGm.Communication.Client
                 .ConfigureAwait(false);
         }
 
-        public async Task<CommunicationWorldRegistrationResult>
-            RegisterWorldServerAsync(
-                Guid worldId,
-                string endpointIp,
-                int endpointPort,
-                int accountLimit,
-                string worldGroup,
-                CancellationToken cancellationToken)
+        public Task<CommunicationWorldRegistrationResult> RegisterWorldServerAsync(
+            Guid worldId, string endpointIp, int endpointPort, int accountLimit, string worldGroup,
+            CancellationToken cancellationToken) =>
+            RegisterAsync(worldId, endpointIp, endpointPort, accountLimit, worldGroup, false, cancellationToken);
+
+        public Task<CommunicationWorldRegistrationResult> RegisterLeasedWorldAsync(
+            Guid worldId, string endpointIp, int endpointPort, int accountLimit, string worldGroup,
+            CancellationToken cancellationToken) =>
+            RegisterAsync(worldId, endpointIp, endpointPort, accountLimit, worldGroup, true, cancellationToken);
+
+        private async Task<CommunicationWorldRegistrationResult> RegisterAsync(
+            Guid worldId, string endpointIp, int endpointPort, int accountLimit, string worldGroup,
+            bool leased, CancellationToken cancellationToken)
         {
             ThrowIfDisposed();
             DateTime deadline = CreateDeadline(out WireV1.RequestContext context);
-            WireV1.RegisterWorldServerResponse response =
-                await _client.RegisterWorldServerAsync(
-                        new WireV1.RegisterWorldServerRequest
-                        {
-                            Context = context,
-                            World = new WireV1.WorldServerRegistration
-                            {
-                                WorldId = worldId.ToString("D"),
-                                EndpointIp = endpointIp ?? string.Empty,
-                                EndpointPort = ToUnsigned(endpointPort),
-                                AccountLimit = ToUnsigned(accountLimit),
-                                WorldGroup = worldGroup ?? string.Empty
-                            }
-                        },
-                        deadline: deadline,
-                        cancellationToken: cancellationToken)
-                    .ResponseAsync
-                    .ConfigureAwait(false);
+            var request = new WireV1.RegisterWorldServerRequest
+            {
+                Context = context,
+                World = new WireV1.WorldServerRegistration
+                {
+                    WorldId = worldId.ToString("D"),
+                    EndpointIp = endpointIp ?? string.Empty,
+                    EndpointPort = ToUnsigned(endpointPort),
+                    AccountLimit = ToUnsigned(accountLimit),
+                    WorldGroup = worldGroup ?? string.Empty
+                }
+            };
+            using var call = leased
+                ? _client.RegisterLeasedWorldAsync(request, deadline: deadline, cancellationToken: cancellationToken)
+                : _client.RegisterWorldServerAsync(request, deadline: deadline, cancellationToken: cancellationToken);
+            var response = await call.ResponseAsync.ConfigureAwait(false);
             return new CommunicationWorldRegistrationResult
             {
                 Result = ToTransportResult(response.Result),
                 ChannelId = response.ChannelId
             };
+        }
+
+        public async Task<CommunicationTransportResultCode> PulseWorldServerAsync(
+            Guid worldId, CancellationToken cancellationToken)
+        {
+            ThrowIfDisposed();
+            DateTime deadline = CreateDeadline(out WireV1.RequestContext context);
+            var response = await _client.PulseWorldServerAsync(new WireV1.WorldRequest
+            {
+                Context = context, WorldId = worldId.ToString("D")
+            }, deadline: deadline, cancellationToken: cancellationToken).ResponseAsync.ConfigureAwait(false);
+            return ToTransportResult(response.Result);
         }
 
         public async Task<CommunicationTransportResultCode>

@@ -201,8 +201,14 @@ try
         stage = "loopback registration";
         await using var server = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0), true,
             limit, measure && limit >= 84 ? 128 : 64, 65536, TimeSpan.FromSeconds(30), Source);
-        if ((await world.RegisterWorldServerAsync(id, "127.0.0.1", server.LocalEndPoint.Port,
-            limit, "local401", CancellationToken.None)).Result != Result.Success) throw new InvalidOperationException();
+        var drain = new Lazy<Task>(async () => await server.StopAsync());
+        long startedRegistration = System.Diagnostics.Stopwatch.GetTimestamp();
+        var registration = side == null
+            ? await world.RegisterWorldServerAsync(id, "127.0.0.1", server.LocalEndPoint.Port, limit, "local401", CancellationToken.None)
+            : await world.RegisterLeasedWorldAsync(id, "127.0.0.1", server.LocalEndPoint.Port, limit, "local401", CancellationToken.None);
+        if (registration.Result != Result.Success) throw new InvalidOperationException();
+        await using var heartbeat = side == null ? null : new WorldHeartbeat(world, id, startedRegistration, drain);
+        Task<string> ReadCommandAsync() => heartbeat == null ? Console.In.ReadLineAsync() : heartbeat.ReadAsync();
         try
         {
             stage = "serving";
@@ -212,17 +218,17 @@ try
             Console.WriteLine($"READY {server.LocalEndPoint.Port}");
             Console.Out.Flush();
             // EOF from the supervising process also drains all live connections.
-            var command = await Console.In.ReadLineAsync();
+            var command = await ReadCommandAsync();
             if (handoff != null && command != null)
             {
                 stage = "cross-process checkpoint and release";
                 await handoff.SendAsync(command, Open, scope, id);
                 stage = "target checkpoint readback";
-                command = await Console.In.ReadLineAsync();
+                command = await ReadCommandAsync();
                 if (command != null)
                 {
                     await handoff.WaitForCheckpointAsync(command, Open);
-                    command = await Console.In.ReadLineAsync();
+                    command = await ReadCommandAsync();
                 }
             }
             if (transfer && command == "transfer")
@@ -378,7 +384,7 @@ try
             stage = "drain";
             try
             {
-                await server.StopAsync().WaitAsync(TimeSpan.FromSeconds(40));
+                await drain.Value.WaitAsync(TimeSpan.FromSeconds(40));
                 if (server.ActiveConnections != 0 || WorldMapPresence.For(scope).Read(id, 20001).Occupants.Count != 0)
                     throw new InvalidOperationException();
                 if (measure)
@@ -392,7 +398,7 @@ try
             }
             finally
             {
-                if (await world.UnregisterWorldServerAsync(id, CancellationToken.None) != Result.Success)
+                if (heartbeat?.Lost != true && await world.UnregisterWorldServerAsync(id, CancellationToken.None) != Result.Success)
                     throw new InvalidOperationException();
             }
         }
@@ -445,6 +451,11 @@ try
         }
     }
     return 0;
+}
+catch (WorldHeartbeatLostException)
+{
+    Console.Error.WriteLine("Local World drained after losing its authority heartbeat.");
+    return 3;
 }
 catch (Exception ex)
 {

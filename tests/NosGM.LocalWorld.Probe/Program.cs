@@ -123,7 +123,7 @@ try
             var state = await registry.IsAccountSessionRegisteredAsync(rows[index].Id, session, ct);
             Require(state.Result == Result.Success, "registration query");
             if (!state.Value) return;
-            await Task.Delay(40, ct);
+            await Task.Delay(handoff ? 250 : 40, ct);
         }
     }
     if (load)

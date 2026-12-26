@@ -1173,15 +1173,44 @@ legacy registrations keep their existing replacement policy.
 The test transfers three accounts concurrently, admits two, confirms a new
 position through an independent SQL connection and kills only its destination
 child while the third handoff is pending. It checks denial of early takeover,
-expiry of both kinds of ownership, removal of the dead World by the supervisor,
+expiry of both kinds of ownership, automatic retirement by the authority,
 fresh authentication, visible positions and final drain. The disposable
 authority uses a 30-second session TTL for this scenario only (default 300).
 The state tests also cover competing releases and claims, channel re-registration,
 wrong group, stale owner and exact expiry using a controlled clock.
 
 Recovery needs a new login and restores the last committed coordinates.
-Movement after the last commit can be lost. Automatic discovery of a failed
-World, authority restart, network partitions, real-client transfer and full
-server capacity remain unverified. The lab shares a World-role certificate
-across processes. Caller IDs distinguish instances but do not isolate a
-compromised role credential.
+Movement after the last commit can be lost. The lab shares a World-role
+certificate across processes. Caller IDs distinguish instances but do not
+isolate a compromised role credential.
+
+### Foundation 40.3-C — opt-in World heartbeat and automatic retirement
+
+Run the same `-Connections 6 -Mode handoff` check as above. The two process
+hosts opt in through RegisterLeasedWorld. The authenticated World owner
+renews via PulseWorldServer every two seconds, even with zero players. A
+single authority timer checks every second and authority calls enforce the
+same monotonic eight-second deadline before accepting work. A local host
+starts draining on rejection or after six seconds without a confirmed renewal.
+These are pilot settings. A long machine pause can also expire a healthy host.
+
+Retirement removes the channel from Login and fences the old World ID.
+No admission, position confirmation, renewal or late unregister can use
+that dead generation. Its characters remain reserved until the independent
+session or pending transfer timeout, preventing early takeover. Recovery
+requires fresh authentication. The authority keeps up to 65,536 leased
+boot IDs in memory per lifetime and refuses additional leased generations
+at the bound. Restarted processes must generate a new World ID. There is
+no durable fencing across an authority restart. Deploy the authority first.
+Legacy hosts keep permanent registration and callback routing. Leased hosts
+use the modern admission path exclusively and do not publish callback routes.
+
+The probe times removal through the Login list, transfer and live-session
+expiry, and successful re-entry with movement. It starts a replacement on
+the released channel, rejects stale calls and interrupts only the new
+child's loopback TCP link to the authority. TLS remains end to end. After a
+short cut an idle World must reconnect and survive a full lease. A sustained
+cut must drain the child (expected exit 3) and remove it without a supervisor
+unregister. The healthy source stays listed. These are synthetic checks on
+one Windows runner. Authority restart, multi-machine partitions, real client
+behavior and full server capacity remain unverified.

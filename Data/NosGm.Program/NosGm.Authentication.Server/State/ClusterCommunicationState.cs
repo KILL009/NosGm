@@ -74,6 +74,14 @@ public sealed class ClusterCommunicationState
     private readonly TimeProvider _timeProvider;
     private readonly Dictionary<Guid, WorldRegistration> _worlds = new();
 
+    // A leased World ID is a single boot generation, including after a clean stop.
+    // Bound history and fail closed instead of evicting fences for delayed calls.
+    private const int MaxLeasedGenerations = 65536;
+    private static readonly TimeSpan WorldLifetime = TimeSpan.FromSeconds(8);
+    private readonly HashSet<Guid> _generations = new();
+    private readonly Dictionary<Guid, long> _heartbeats = new();
+    private long _oldestPulse;
+
     public ClusterCommunicationState(
         CommunicationRuntimeOptions options,
         TimeProvider timeProvider)
@@ -101,6 +109,7 @@ public sealed class ClusterCommunicationState
         {
             lock (_syncRoot)
             {
+                ExpireWorlds();
                 return _worlds.Count;
             }
         }
@@ -181,7 +190,7 @@ public sealed class ClusterCommunicationState
         {
             RemoveExpiredAccounts(_timeProvider.GetUtcNow());
             return _accounts.TryGetValue(accountId, out AccountRegistration account) &&
-                   account.ConnectedWorldId.HasValue;
+                   account.ConnectedWorldId is Guid id && _worlds.ContainsKey(id);
         }
     }
 
@@ -203,6 +212,8 @@ public sealed class ClusterCommunicationState
                 return CommunicationResultCode.NotFound;
             }
 
+            // The legacy path carries no lease and cannot join a heartbeat-only host.
+            if (_heartbeats.ContainsKey(worldId)) return CommunicationResultCode.Conflict;
             if (account.Pending != null || account.AdmissionId.HasValue || (account.ConnectedWorldId.HasValue &&
                 account.ConnectedWorldId.Value != worldId))
             {
@@ -222,9 +233,12 @@ public sealed class ClusterCommunicationState
     {
         lock (_syncRoot)
         {
+            ExpireWorlds();
             Guid? scope = null;
             if (TryGetExactAccount(accountId, sessionId, out var account) && account.Pending is { } pending)
             {
+                if (!_worlds.TryGetValue(pending.Destination.WorldId, out var target) ||
+                    !ReferenceEquals(target, pending.Destination)) return AuthenticationTransportResultCode.NotFoundOrExpired;
                 TimeSpan remaining = pending.Deadline - _timeProvider.GetUtcNow();
                 if (remaining <= TimeSpan.Zero) return AuthenticationTransportResultCode.NotFoundOrExpired;
                 if (remaining < lifetime) lifetime = remaining;
@@ -516,13 +530,20 @@ public sealed class ClusterCommunicationState
         int endpointPort,
         int accountLimit,
         string worldGroup,
-        string? admissionOwner)
+        string? admissionOwner,
+        bool leased = false)
     {
         lock (_syncRoot)
         {
+            ExpireWorlds();
+            if (leased && (worldId == Guid.Empty || string.IsNullOrWhiteSpace(admissionOwner)))
+                return new RegisterWorldResult { Result = CommunicationResultCode.InvalidRequest };
             if (_worlds.TryGetValue(worldId, out WorldRegistration existing))
             {
+                // Even an exact registration retry is not a heartbeat.
                 bool sameRegistration =
+                    leased == _heartbeats.ContainsKey(worldId) &&
+                    (!leased || existing.AdmissionOwner == admissionOwner) &&
                     string.Equals(
                         existing.EndpointIp,
                         endpointIp,
@@ -542,7 +563,11 @@ public sealed class ClusterCommunicationState
                 };
             }
 
-            if (_worlds.Count >= _options.MaximumWorlds)
+            if (_generations.Contains(worldId) || _worlds.Values.Any(w =>
+                (leased || _heartbeats.ContainsKey(w.WorldId)) &&
+                w.EndpointPort == endpointPort && w.EndpointIp == endpointIp))
+                return new RegisterWorldResult { Result = CommunicationResultCode.Conflict };
+            if (_worlds.Count >= _options.MaximumWorlds || (leased && _generations.Count >= MaxLeasedGenerations))
             {
                 return new RegisterWorldResult
                 {
@@ -561,6 +586,13 @@ public sealed class ClusterCommunicationState
                 };
             }
 
+            if (leased)
+            {
+                long stamp = _timeProvider.GetTimestamp();
+                if (_heartbeats.Count == 0) _oldestPulse = stamp;
+                _heartbeats.Add(worldId, stamp);
+                _generations.Add(worldId);
+            }
             _worlds.Add(
                 worldId,
                 new WorldRegistration
@@ -581,12 +613,63 @@ public sealed class ClusterCommunicationState
         }
     }
 
+    public CommunicationResultCode PulseWorldServer(Guid worldId, string admissionOwner)
+    {
+        lock (_syncRoot)
+        {
+            long now = _timeProvider.GetTimestamp();
+            ExpireWorlds(now);
+            if (!_heartbeats.ContainsKey(worldId)) return CommunicationResultCode.NotFound;
+            if (_worlds[worldId].AdmissionOwner != admissionOwner) return CommunicationResultCode.Unauthorized;
+            _heartbeats[worldId] = now;
+            return CommunicationResultCode.Success;
+        }
+    }
+
+    // Both the timer and authority operations enforce the inclusive deadline.
+    // Keep existing session and in-flight transfer fences until their own TTLs.
+    // An absent World cannot pulse, save, release or admit against those records.
+    internal void SweepWorlds()
+    {
+        lock (_syncRoot) ExpireWorlds();
+    }
+
+    private void ExpireWorlds()
+    {
+        if (_heartbeats.Count != 0) ExpireWorlds(_timeProvider.GetTimestamp());
+    }
+
+    private void ExpireWorlds(long now)
+    {
+        if (_heartbeats.Count == 0 || _timeProvider.GetElapsedTime(_oldestPulse, now) < WorldLifetime)
+            return;
+        _oldestPulse = now;
+        foreach (var pair in _heartbeats)
+        {
+            if (_timeProvider.GetElapsedTime(pair.Value, now) >= WorldLifetime)
+            {
+                // Dictionary.Remove during enumeration is supported on modern .NET.
+                _heartbeats.Remove(pair.Key);
+                _worlds.Remove(pair.Key);
+            }
+            else if (pair.Value < _oldestPulse) _oldestPulse = pair.Value;
+        }
+    }
+
     public CommunicationResultCode UnregisterWorldServer(Guid worldId, string admissionOwner = null)
     {
         lock (_syncRoot)
         {
+            ExpireWorlds();
             if (!_worlds.TryGetValue(worldId, out WorldRegistration world))
                 return CommunicationResultCode.NotFound;
+            if (_heartbeats.ContainsKey(worldId))
+            {
+                if (world.AdmissionOwner != admissionOwner) return CommunicationResultCode.Unauthorized;
+                _heartbeats.Remove(worldId);
+                _worlds.Remove(worldId);
+                return CommunicationResultCode.Success;
+            }
             // Do not let a different World instance tear down an active
             // modern lease. Keep legacy-only registrations compatible.
             if (_accounts.Values.Any(a => (a.ConnectedWorldId == worldId && a.AdmissionId.HasValue) ||
@@ -664,6 +747,7 @@ public sealed class ClusterCommunicationState
 
     private void RemoveExpiredAccounts(DateTimeOffset now)
     {
+        ExpireWorlds();
         DateTimeOffset threshold =
             now.AddSeconds(-_options.SessionTtlSeconds);
         long[] expired = _accounts

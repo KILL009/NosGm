@@ -63,6 +63,7 @@ builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton<CommunicationCallbackRuntimeIdentity>();
 builder.Services.AddSingleton<GameforgeAuthenticationState>();
 builder.Services.AddSingleton<ClusterCommunicationState>();
+builder.Services.AddHostedService<WorldLeaseMonitor>();
 builder.Services.AddSingleton<ConfigurationRuntimeController>();
 builder.Services.AddSingleton<CommunicationCallbackHub>();
 builder.Services.AddSingleton<CommunicationCallbackShadowWorldRegistry>();

@@ -338,6 +338,62 @@ internal static class CommunicationStateSelfTest
         Console.WriteLine("[PASS] Foundation 40.3-B concurrent authority transfers, isolation and deterministic expiry");
     }
 
+    internal static async Task CheckWorldLivenessAsync()
+    {
+        var time = new CommunicationMutableTimeProvider(DateTimeOffset.UnixEpoch);
+        var options = CommunicationRuntimeOptions.Load(new ConfigurationBuilder().Build());
+        var state = new ClusterCommunicationState(options, time);
+        var permits = new GameforgeAuthenticationState(time);
+        var ok = WireV1.CommunicationResultCode.Success;
+        var missing = WireV1.CommunicationResultCode.NotFound;
+        var denied = WireV1.CommunicationResultCode.Unauthorized;
+        var conflict = WireV1.CommunicationResultCode.Conflict;
+        const string ip = "127.0.0.1";
+        Guid legacy = Guid.NewGuid(), live = Guid.NewGuid(), dead = Guid.NewGuid(), lease = Guid.NewGuid();
+        ClusterCommunicationState.RegisterWorldResult Register(Guid id, int port) =>
+            state.RegisterWorldServer(id, ip, port, 2, "lab", "owner", leased: true);
+        AssertEqual(ok, state.RegisterWorldServer(legacy, ip, 1336, 2, "lab").Result, "Permanent registration");
+        AssertEqual(ok, Register(live, 1337).Result, "Healthy idle World");
+        var original = Register(dead, 1338);
+        AssertEqual(ok, original.Result, "Leased target");
+        AssertEqual(conflict, Register(Guid.NewGuid(), 1338).Result, "No duplicate live endpoint");
+        AssertEqual(missing, state.PulseWorldServer(legacy, "owner"), "Cannot upgrade legacy World by pulse");
+        AssertEqual(denied, state.UnregisterWorldServer(dead, "other"), "Idle World owner required");
+        AssertEqual(ok, state.RegisterAccountLogin(11, 22, ip), "Leased login");
+        AssertEqual(conflict, state.ConnectAccount(dead, 11, 22), "No legacy attachment to leased host");
+        AssertEqual(NosGm.Cluster.Contracts.Authentication.Runtime.AuthenticationTransportResultCode.Success,
+            permits.TryIssuePermit(11, 22, ip, TimeSpan.FromSeconds(30)), "World permit");
+        AssertEqual(ok, state.AdmitWorldAccount(dead, 11, 22, ip, lease, "owner", permits), "Leased admission");
+        AssertEqual(ok, state.BindWorldAdmissionCharacter(dead, 11, 22, lease, "owner", 33), "Leased character");
+        time.Advance(TimeSpan.FromMilliseconds(7999));
+        AssertEqual(ok, state.PulseWorldServer(live, "owner"), "Renew independent of player count");
+        AssertEqual(denied, state.PulseWorldServer(dead, "other"), "Wrong owner cannot renew");
+        AssertEqual(ok, Register(dead, 1338).Result, "Matching registration retry");
+        AssertEqual(ok, state.PulseWorldAdmission(dead, 11, 22, lease, "owner"), "Player heartbeat before deadline");
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        var pulses = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ =>
+            Task.Run(() => state.PulseWorldServer(dead, "owner"))));
+        AssertEqual(8, pulses.Count(x => x == missing), "Concurrent late heartbeats cannot resurrect channel");
+        AssertEqual(2, state.ListVisibleWorldServers().Count, "Permanent and renewed Worlds remain");
+        AssertEqual(false, state.IsAccountConnected(11), "Expired World no longer connected");
+        AssertEqual(true, state.IsAccountSessionRegistered(11, 22), "Old session fenced until original expiry");
+        AssertEqual(conflict, state.RegisterAccountLogin(11, 23, ip), "No early takeover after outage");
+        AssertEqual(missing, state.PulseWorldAdmission(dead, 11, 22, lease, "owner"), "Stale checkpoint denied");
+        AssertEqual(missing, state.ReleaseWorldAccount(dead, 11, 22, lease, "owner", false), "Late release refused");
+        AssertEqual(conflict, Register(dead, 1338).Result, "Retired boot cannot re-register");
+        AssertEqual(conflict, state.RegisterWorldServer(dead, ip, 1338, 2, "lab").Result, "No downgrade after expiry");
+        var replacement = Guid.NewGuid();
+        AssertEqual(original.ChannelId, Register(replacement, 1338).ChannelId, "New generation reuses channel");
+        AssertEqual(missing, state.UnregisterWorldServer(dead, "owner"), "Late stop cannot remove replacement");
+        AssertEqual(ok, state.PulseWorldServer(replacement, "owner"), "Replacement unaffected");
+        AssertEqual(ok, state.UnregisterWorldServer(replacement, "owner"), "Exact clean stop");
+        AssertEqual(conflict, Register(replacement, 1338).Result, "Clean stop also fences its generation");
+        time.Advance(TimeSpan.FromSeconds(options.SessionTtlSeconds));
+        AssertEqual(1, state.WorldCount, "Only permanent World survives");
+        AssertEqual(ok, state.RegisterAccountLogin(11, 23, ip), "Fresh login after expiry");
+        Console.WriteLine("[PASS] Foundation 40.3-C monotonic expiry, concurrent stale pulses, legacy isolation and restart");
+    }
+
     private static void AssertEqual<T>(T expected, T actual, string name)
     {
         if (!EqualityComparer<T>.Default.Equals(expected, actual))
@@ -357,6 +413,10 @@ internal static class CommunicationStateSelfTest
         {
             _utcNow = utcNow;
         }
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => _utcNow.Ticks;
 
         public override DateTimeOffset GetUtcNow()
         {
