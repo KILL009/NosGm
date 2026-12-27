@@ -21,19 +21,25 @@ internal static class LoginIngressScenarios
         byte[] packet = NosTaleLoginCodec.EncodeClientPacket(raw);
         Check(typeof(ModernLoginFrame).Assembly == typeof(ModernWorldPermitAdmission).Assembly,
             "production assembly");
-        for (int i = 1; i < packet.Length; i++)
+        foreach (string header in new[] { "NoS0576", "NoS0577" })
         {
-            var frame = new ModernLoginFrame();
-            Check(frame.Append(packet.AsMemory(0, i), out _) == LoginFrameStatus.Pending, "partial");
-            Check(frame.Append(packet.AsMemory(i), out var payload) == LoginFrameStatus.Complete &&
-                payload.InstallationId == installation && payload.AuthToken == code &&
-                payload.CountryId == 5 && payload.Header == "NoS0577", "split");
-            Check(frame.Append(packet, out _) == LoginFrameStatus.Rejected, "second request");
+            string request = raw.Replace("NoS0577", header);
+            byte[] bytes = NosTaleLoginCodec.EncodeClientPacket(request);
+            for (int i = 1; i < bytes.Length; i++)
+            {
+                var frame = new ModernLoginFrame();
+                Check(frame.Append(bytes.AsMemory(0, i), out _) == LoginFrameStatus.Pending, "partial");
+                Check(frame.Append(bytes.AsMemory(i), out var payload) == LoginFrameStatus.Complete &&
+                    payload.InstallationId == installation && payload.AuthToken == code &&
+                    payload.CountryId == 5 && payload.Header == header, "split");
+                Check(frame.Append(bytes, out _) == LoginFrameStatus.Rejected, "second request");
+            }
+            foreach (string suffix in new[] { "\0", "\r", "\n" })
+                Check(Parse(request + suffix) == LoginFrameStatus.Complete, "single terminator");
         }
-        foreach (string suffix in new[] { "\0", "\r", "\n" })
-            Check(Parse(raw + suffix) == LoginFrameStatus.Complete, "single terminator");
         foreach (string bad in new[] { raw + raw, raw + "\0\0", raw + "X", raw[..^1] + "G",
-            raw.Replace("NoS0577", "NoS0576"), raw.Replace("5\v", "5\t"), raw.Replace("  ", "   ") })
+            raw.Replace("NoS0577", "NoS0575"), raw.Replace("NoS0577", "NoS0578"),
+            raw.Replace("NoS0577", "nos0576"), raw.Replace("5\v", "5\t"), raw.Replace("  ", "   ") })
             Check(Parse(bad) == LoginFrameStatus.Rejected, "invalid or ambiguous frame");
         // Keep the synthetic hex ticket even-length at the exact byte limit.
         string wide = raw.Replace("3256 0 ", "13256 0 ");
@@ -89,7 +95,7 @@ internal static class LoginIngressScenarios
             Check(elapsed.Elapsed >= TimeSpan.FromMilliseconds(300) &&
                 elapsed.Elapsed < TimeSpan.FromSeconds(5) && calls == 2, "partial timeout without dispatch");
         }
-        Console.WriteLine("[PASS] 41.0 Login packet splits, single dispatch, size, timeout and critical write.");
+        Console.WriteLine("[PASS] 41.2 NoS0576 and NoS0577 packet splits, single dispatch, size, timeout and critical write.");
         await using (var server = Serve(TimeSpan.FromSeconds(8), 256))
         {
             using var peer = new TcpClient(AddressFamily.InterNetwork);

@@ -1,6 +1,7 @@
 #nullable enable
 using System.Globalization;
 using System.Text;
+using System.Security.Cryptography;
 
 namespace NosGM.LoadTest;
 
@@ -10,6 +11,16 @@ internal static partial class NosTaleLoginCodec
     private const byte LoginXorKey = 195;
     private const int LoginOffset = 15;
     private const byte ServerPacketTerminator = 25;
+
+    public static string BuildModernRequest(string header, string code, Guid installationId,
+        string region, string version, string clientMd5)
+    {
+        if (installationId == Guid.Empty)
+            throw new ArgumentException("Modern Login requires a non-empty InstallationId.", nameof(installationId));
+
+        string randomHex = Convert.ToHexString(RandomNumberGenerator.GetBytes(4));
+        return $"{header} {code}  {installationId:D} {randomHex} {region}\v{version} 0 {clientMd5.ToUpperInvariant()}";
+    }
 
     public static byte[] EncodeClientPacket(string packet)
     {

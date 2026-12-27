@@ -43,14 +43,16 @@ internal static class LoginRoute
             if (ready?.Split(' ') is not ["LOGIN", var value] || !int.TryParse(value, out int port) ||
                 port is < 1 or > 65535 || port == expectedPort) throw new InvalidOperationException("Login readiness");
 
-            async Task<string> Request(int index, string version = "0.9.3.3256", bool issue = true)
+            async Task<string> Request(int index, string version = "0.9.3.3256", bool issue = true,
+                string header = "NoS0577", byte country = 5, byte? issuedCountry = null, bool wrongInstall = false)
             {
                 string code = Guid.NewGuid().ToString("D");
-                string installation = Guid.NewGuid().ToString("D");
+                var installation = Guid.NewGuid();
                 if (issue)
-                    Check(await issuer.IssueAuthTicketAsync(rows[index].Name, code, installation, 5, ct)
+                    Check(await issuer.IssueAuthTicketAsync(rows[index].Name, code, installation.ToString("D"), issuedCountry ?? country, ct)
                         == Auth.Success, "issue fixture ticket");
-                return $"NoS0577 {code}  {installation} ABCD1234 5\v{version} 0 {new string('A', 32)}";
+                return NosTaleLoginCodec.BuildModernRequest(header, code, wrongInstall ? Guid.NewGuid() : installation,
+                    country.ToString(System.Globalization.CultureInfo.InvariantCulture), version, new string('a', 32));
             }
 
             async Task<string> Exchange(string request)
@@ -78,14 +80,18 @@ internal static class LoginRoute
                 return NosTaleLoginCodec.DecodeServerPacket(reply.AsSpan(0, length));
             }
 
-            async Task<(int Session, int Port)> SignIn(int index, string request)
+            async Task<(int Session, int Port)> SignIn(int index, string request, byte country = 5)
             {
                 string response = await Exchange(request);
+                string padding = string.Concat(Enumerable.Repeat("-99 0 ", 56));
                 string pairs = index == 0 ? "1 1 -99 1 -99 0 -99 0 " : "1 1 -99 0 -99 0 -99 0 ";
-                Check(response != null && response.StartsWith($"NsTeST  5 {rows[index].Name} 2 {pairs}",
+                Check(response != null && response.StartsWith($"NsTeST  {country} {rows[index].Name} 2 {pairs}{padding}",
                     StringComparison.Ordinal), "modern channel layout");
                 Check(NosTaleLoginCodec.TryParseWorldTicket(response, out int session, out string host,
                     out int channel) && host == "127.0.0.1" && channel == expectedPort, "channel from Login");
+                Check(response.Contains($" {session} 127.0.0.1:{expectedPort}:", StringComparison.Ordinal) &&
+                    response.EndsWith(".local401 -1:-1:-1:10000.10000.1", StringComparison.Ordinal),
+                    "channel endpoint and terminator");
                 var registered = await registry.IsAccountSessionRegisteredAsync(rows[index].Id, session, ct);
                 Check(registered.Result == Result.Success && registered.Value, "registered by TCP Login");
                 return (session, channel);
@@ -94,6 +100,9 @@ internal static class LoginRoute
             Check(await Exchange(await Request(0, issue: false)) == null, "unknown ticket");
             Check(await Exchange(await Request(0, "0.0.0.1")) == null, "client version");
             Check(await Exchange(await Request(2)) == null, "blocked account");
+            Check(await Exchange(await Request(0, header: "NoS0576", issuedCountry: 1)) == null,
+                "ticket country mismatch");
+            Check(await Exchange(await Request(0, wrongInstall: true)) == null, "ticket installation mismatch");
             // Only account zero has an active character in slot one.
             var wrong = await SignIn(1, await Request(1));
             using (var rejected = new TcpClient(AddressFamily.InterNetwork))
@@ -114,12 +123,15 @@ internal static class LoginRoute
             var a = await SignIn(0, firstRequest);
             Check(await Exchange(firstRequest) == null, "duplicate ticket did not issue a second permit");
 
+            Check(await Exchange(firstRequest.Replace("NoS0577", "NoS0576")) == null,
+                "changing header cannot reuse a ticket");
+
             using var first = new TcpClient(AddressFamily.InterNetwork);
             await connect(first, 0, a.Session, a.Port, 1);
             using var one = new StreamReader(first.GetStream());
             Check(await one.ReadLineAsync(ct) == "Initial|", "first map");
             Check(await Exchange(await Request(0)) == null, "active account cannot be replaced");
-            var b = await SignIn(1, await Request(1));
+            var b = await SignIn(1, await Request(1, header: "NoS0576", country: 1), country: 1);
             using var observer = new TcpClient(AddressFamily.InterNetwork);
             await connect(observer, 1, b.Session, b.Port, 0);
             using var two = new StreamReader(observer.GetStream());
@@ -160,7 +172,7 @@ internal static class LoginRoute
             Check(world.ExitCode == 0 && positions.Contains($"SLOT {rows[0].Id} 1 1 0") &&
                 positions.Contains($"SLOT {rows[0].Id} 0 0 0"), "SQL position isolated to selected slot");
             await released(1, b.Session);
-            Console.WriteLine("[PASS] 41.1 SQL Login, penalties, active slots, authenticated channels, World, duplicate denial, SQL reentry and outage.");
+            Console.WriteLine("[PASS] 41.2 NoS0576/NoS0577, ticket binding, SQL Login, penalties, active slots, authenticated channels, World, duplicate denial, SQL reentry and outage.");
         }
         finally
         {

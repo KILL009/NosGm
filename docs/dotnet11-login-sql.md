@@ -25,7 +25,20 @@ foreach ($wire in 'GRPCWEB','HTTP2') {
 }
 ~~~
 
-PacketInspector expects 10 Login frames with 4 responses and 6 denials,
-and 13 World frames including the rejected selection and one walk.
+## Foundation 41.2 — Login packet compatibility
+
+The probe shares the modern request builder with NosGM.LoadTest. It sends
+NoS0577 for Spanish (5) and NoS0576 for German (1) over the same listener.
+Both use the existing ticket authority, version check and SQL path. A changed
+country, installation or replay under another header must not grant access.
+The response checks cover region, name, active slot pairs, padding, session,
+endpoint and channel list terminator.
+
+PacketInspector expects 13 Login frames (3 NoS0576 and 10 NoS0577), 4 responses,
+9 denials and 13 World frames including the rejected selection and one walk.
 The SQL identity suite also covers duplicate slots, maintenance, case mismatch
 and accounts with banned, unconfirmed or closed authority.
+
+These tests use synthetic accounts and a simulated client. World still uses
+private lab commands for entry, character selection and map messages.
+Compatibility with the game executable remains unverified.

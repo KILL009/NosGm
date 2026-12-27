@@ -1,6 +1,6 @@
 namespace NosGM.PacketInspector;
 
-public enum PacketKind { NoS0577, Parameter, Enter, Select, Walk, Other }
+public enum PacketKind { NoS0577, Parameter, Enter, Select, Walk, Other, NoS0576 }
 public enum PacketWarning
 {
     MalformedLogin, Deadline, InvalidWorldPacket, OversizedWorldPacket, OversizedHandshake,

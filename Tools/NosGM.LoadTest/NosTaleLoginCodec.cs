@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
 
 namespace NosGM.LoadTest;
 
@@ -93,26 +92,8 @@ internal static partial class NosTaleLoginCodec
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(ticket);
-        if (installationId == Guid.Empty)
-        {
-            throw new ArgumentException("Modern Login requires a non-empty InstallationId.", nameof(installationId));
-        }
-
-        string randomHex = CreateRandomHex(4);
-        return string.Concat(
-            options.ModernLoginHeader,
-            " ",
-            ticket.AuthorizationCode,
-            "  ",
-            installationId.ToString("D"),
-            " ",
-            randomHex,
-            " ",
-            options.Region.ToString(CultureInfo.InvariantCulture),
-            "\v",
-            options.ClientVersion,
-            " 0 ",
-            options.GameforgeClientMd5.ToUpperInvariant());
+        return BuildModernRequest(options.ModernLoginHeader, ticket.AuthorizationCode, installationId,
+            options.Region.ToString(CultureInfo.InvariantCulture), options.ClientVersion, options.GameforgeClientMd5);
     }
 
     public static void RunSelfTest()
@@ -157,13 +138,6 @@ internal static partial class NosTaleLoginCodec
         {
             throw new InvalidOperationException("Modern NoS0577 random-hex field self-test failed.");
         }
-    }
-
-    private static string CreateRandomHex(int byteCount)
-    {
-        byte[] bytes = new byte[byteCount];
-        RandomNumberGenerator.Fill(bytes);
-        return Convert.ToHexString(bytes);
     }
 
     private static bool IsHex(string value)

@@ -10,7 +10,7 @@ namespace NosGm.Master.Library.Client;
 
 public enum LoginFrameStatus { Pending, Complete, Rejected }
 
-/// <summary>One bounded NoS0577 request. Neither a TCP read nor an idle gap ends a packet.</summary>
+/// <summary>One bounded NoS0576 or NoS0577 request. Neither a TCP read nor an idle gap ends a packet.</summary>
 public sealed class ModernLoginFrame
 {
     // Match the original raw transport limit, even though the text parser allows more.
@@ -41,7 +41,9 @@ public sealed class ModernLoginFrame
             }
             if (digestStart != 0 && count - digestStart > 32) return Finish(false);
             if (c != '\v' && (c < ' ' || c > '~')) return Finish(false);
-            if (count < 8 && c != "NoS0577 "[count]) return Finish(false);
+            // Both supported headers share the prefix and mandatory separator.
+            if (count < 8 && c != "NoS0577 "[count] && !(count == 6 && c == '6'))
+                return Finish(false);
             text[count++] = c;
             if (c == ' ')
             {
@@ -114,7 +116,8 @@ public sealed class ModernLoginSession : IModernTcpSession
             if (result == LoginFrameStatus.Complete)
             {
                 complete = true;
-                trace.Received(connection.Id, PacketKind.NoS0577, received);
+                trace.Received(connection.Id,
+                    payload.Header == "NoS0576" ? PacketKind.NoS0576 : PacketKind.NoS0577, received);
             }
         }
         if (result == LoginFrameStatus.Pending) return;

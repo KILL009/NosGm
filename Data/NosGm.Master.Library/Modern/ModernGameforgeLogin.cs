@@ -43,7 +43,7 @@ public sealed class ModernGameforgeLogin : IDisposable
     public async ValueTask HandleAsync(ModernTcpConnection connection, GameforgeLoginPayload packet,
         CancellationToken token)
     {
-        if (packet.Header != "NoS0577" || packet.ClientVersion != version ||
+        if (packet.Header is not ("NoS0576" or "NoS0577") || packet.ClientVersion != version ||
             !GameforgeLoginPacketParser.TryGetCulture(packet.CountryId, out _) ||
             !GameforgeLoginPacketParser.TryNormalizeAuthToken(packet.AuthToken, out var code)) return;
 

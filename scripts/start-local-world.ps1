@@ -275,7 +275,9 @@ try {
             if ($snapshot.overwritten -ne 0 -or $snapshot.bytesIn -le 0 -or $snapshot.bytesOut -le 0) {
                 throw "Missing $side telemetry"
             }
-            if ($side -eq 'Login' -and ($snapshot.frames -ne 10 -or $snapshot.writes -ne 4 -or $snapshot.noReplies -ne 6)) {
+            if ($side -eq 'Login' -and ($snapshot.frames -ne 13 -or $snapshot.writes -ne 4 -or
+                $snapshot.noReplies -ne 9 -or @($snapshot.events | Where-Object kind -eq 'NoS0576').Count -ne 3 -or
+                @($snapshot.events | Where-Object kind -eq 'NoS0577').Count -ne 10)) {
                 throw "Unexpected Login counters"
             }
             if ($side -eq 'World' -and ($snapshot.frames -ne 13 -or 'Walk' -notin $snapshot.events.kind)) {
