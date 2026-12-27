@@ -24,7 +24,9 @@ internal static class ManagementHostSelfTest
         var san = new SubjectAlternativeNameBuilder();
         san.AddIpAddress(IPAddress.Loopback);
         certificateRequest.CertificateExtensions.Add(san.Build());
-        using var certificate = certificateRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+        using var generated = certificateRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+        // Exercise the same PFX import path as the local operator host, including Windows Schannel.
+        using var certificate = X509CertificateLoader.LoadPkcs12(generated.Export(X509ContentType.Pfx), (string)null);
         var fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
         string gmKey = StaffKeyRegistry.NewToken(), adminKey = StaffKeyRegistry.NewToken(), userKey = StaffKeyRegistry.NewToken();
         var keys = new StaffKeyRegistry(new[]
