@@ -154,6 +154,8 @@ internal static class ManagementSqlHostChecks
                 Require((await gm.GetAsync("/api/accounts/2")).StatusCode == HttpStatusCode.Forbidden);
                 Require((await gm.GetAsync("/api/characters/7001")).StatusCode == HttpStatusCode.Forbidden);
                 Require((await investigator.GetAsync("/api/characters/1001/inventory?type=Main")).StatusCode == HttpStatusCode.Forbidden);
+                Require((await investigator.GetAsync("/api/reviews/101")).StatusCode == HttpStatusCode.Forbidden);
+                Require((await administrator.GetAsync("/api/reviews/101")).IsSuccessStatusCode);
                 Require((await investigator.GetAsync("/api/accounts/1/command-audit")).StatusCode == HttpStatusCode.Forbidden);
                 Require((await administrator.GetAsync("/api/accounts/1")).IsSuccessStatusCode);
                 Require((await administrator.GetAsync("/api/accounts/3")).StatusCode == HttpStatusCode.Forbidden);

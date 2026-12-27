@@ -13,7 +13,7 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
     const browser = await chromium.launch({ ...(executablePath ? { executablePath } : {}), headless: true });
     try {
         const page = await browser.newPage({ viewport: { width: 1365, height: 900 }, deviceScaleFactor: 1 });
-        let session = false, samples = 0;
+        let session = false, samples = 0, decision = "Pending";
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
         // Browser-only fixture, never a network listener or real backend. Use the actual embedded assets.
@@ -31,6 +31,15 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
             if (url.pathname === "/api/session") return reply(session ? 200 : 401, session ? { accountId: "42" } : { status: "Unauthorized" });
             if (url.pathname === "/api/session/logout") { session = false; return route.fulfill({ status: 204 }); }
             if (!session) return reply(401, { status: "Unauthorized" });
+            if (url.pathname === "/api/reviews/101"){
+                if(route.request().method()==="POST"){
+                    const body=route.request().postDataJSON();
+                    if(body.confirm!=="101"||body.action!=="Approve"||body.requestId!=="review1")return reply(400,{});
+                    decision="Approved";
+                    return reply(200,{});
+                }
+                return reply(200,{data:{items:[{id:"review1",author:"17",state:decision,permission:"Security",proposal:"Revoke",created:new Date().toISOString()}]}});
+            }
             if (url.pathname === "/api/status") return reply(200,{checkMs:"12",validMs:"30000",
                 sample:samples++?null:{utc:new Date().toISOString(),workingBytes:"1048576",
                 channels:[{group:"Test",channel:"1",online:"15",capacity:"100"},{group:"Test",channel:"2",online:"7",capacity:"100"}]}});
@@ -118,6 +127,17 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         await page.getByText("4 unidades", {exact:false}).waitFor();
         assert.equal(await page.locator("[name=vnum]").inputValue(),"");
         await page.screenshot({path:path.join(output,"inventory-mobile.png"),fullPage:true});
+        await page.locator("[data-view=reviews]").click();
+        await page.locator("#target-id").fill("101");
+        await page.locator("#query-form button").click();
+        await page.getByText("Retirar Seguridad").waitFor();
+        await page.getByText("Aprobar",{exact:true}).click();
+        await page.getByText("Escribe la cuenta consultada para confirmar.").waitFor();
+        assert.equal(decision,"Pending");
+        await page.locator("#confirm-account").fill("101");
+        await page.getByText("Aprobar",{exact:true}).click();
+        await page.getByText("Aprobada sin aplicar").waitFor();
+        assert.equal(await page.locator("#confirm-account").inputValue(),"");
         await page.clock.install();
         await page.locator("[data-view=server]").click();
         await page.getByText("2 canales · 22 cuentas conectadas").waitFor();

@@ -6,6 +6,7 @@ internal enum SessionEvent { InvalidCredential, Denied, Unavailable, Issued, Log
 
 internal sealed class SessionJournal(string directory)
 {
+    internal PermissionReviews Reviews { get; } = new(directory);
     private readonly object gate = new();
 
     public bool Record(SessionEvent kind, long? actor = null)

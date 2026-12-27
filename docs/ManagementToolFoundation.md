@@ -238,3 +238,9 @@ Open Estado del servidor and use Actualizar estado to request a fresh audited el
 The server view keeps the last 60 successful status checks in tab memory. Times are local receipt times. Refreshes can observe the same Master sample. Missing Master data leaves gaps in account and memory plots, while the audited SQL check duration remains available. Lines break across intervals over 30 seconds. Peaks are local to the retained window. Each chart uses an independent scale from zero. Expand the table for exact displayed values.
 
 Automatic checks are opt-in, scheduled 15 seconds after completion and paused in hidden tabs. Leaving the view disables automatic checks. Logout, session replacement and failed status checks clear the buffer. Borrar historial only clears this local display and never modifies durable audits.
+
+## Foundation 10.0 permission review rehearsal
+
+Use Revisión de permisos with a target account ID. A Security-authorized staff member can propose one named capability for a lower-authority account. Another independently authorized account must confirm the target ID and approve or reject. The author and target cannot decide. These records are advisory only. They never change a profile or authorize later execution. Current effective permissions are not inferred from proposals.
+
+The host keeps up to 256 reviews for 30 minutes from creation, lost on restart. Review transitions are flushed to reviews-YYYYMMDD.jsonl under the private session directory. Protect and rotate those files alongside session logs. Historical files do not repopulate the queue. Use one host per directory. Target checks use the existing audited Security command-history read (one row, discarded), so SQL audit records reflect that read. Review decisions are recorded separately. On an ambiguous response check the history before retrying.

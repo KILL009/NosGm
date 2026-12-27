@@ -179,6 +179,23 @@ internal static class ManagementHostSelfTest
                 Require((await admin.GetAsync("/api/accounts/2")).IsSuccessStatusCode);
                 Require((await admin.GetAsync("/api/accounts/3")).StatusCode == HttpStatusCode.Forbidden);
             });
+            await Verify("reviews require independent decision, exact target and single completion", async () =>
+            {
+                const string path = "/api/reviews/101";
+                var proposal = new { action = "Grant", permission = "Investigation", confirm = "101" };
+                Require((await Post(gm, path, proposal)).StatusCode == HttpStatusCode.Forbidden);
+                Require((await gm.GetAsync("/api/reviews/1")).StatusCode == HttpStatusCode.Forbidden);
+                Require((await Post(gm, path, proposal, origin)).IsSuccessStatusCode);
+                Require((await Post(gm, path, proposal, origin)).StatusCode == HttpStatusCode.Conflict);
+                using var list = System.Text.Json.JsonDocument.Parse(await admin.GetStringAsync(path));
+                var id = list.RootElement.GetProperty("data").GetProperty("items")[0].GetProperty("id").GetString();
+                var decision = new { action = "Approve", requestId = id, confirm = "101" };
+                Require((await Post(gm, path, decision, origin)).StatusCode == HttpStatusCode.Forbidden);
+                Require((await Post(admin, path, new { action = "Approve", requestId = id, confirm = "1" }, origin)).StatusCode == HttpStatusCode.BadRequest);
+                var responses = await Task.WhenAll(Post(admin, path, decision, origin), Post(admin, path, decision, origin));
+                Require(responses.Count(x => x.IsSuccessStatusCode) == 1 && responses.Count(x => x.StatusCode == HttpStatusCode.Conflict) == 1);
+                Require(Directory.GetFiles(folder.FullName, "reviews-*.jsonl").SelectMany(File.ReadAllLines).Count() == 2);
+            });
             await Verify("all five read endpoints use persisted policy and bounded parameters", async () =>
             {
                 foreach (string path in new[] { "/api/accounts/101", "/api/accounts/101/characters?size=1",
@@ -298,7 +315,7 @@ internal static class ManagementHostSelfTest
             });
             await Verify("persistent minimal session events", () =>
             {
-                var lines = Directory.GetFiles(folder.FullName).SelectMany(File.ReadAllLines).ToArray();
+                var lines = Directory.GetFiles(folder.FullName, "sessions-*.jsonl").SelectMany(File.ReadAllLines).ToArray();
                 Require(lines.Any(x => x.Contains("InvalidCredential") && x.Contains("\"actor\":null")));
                 Require(lines.Any(x => x.Contains("Issued")) && lines.Any(x => x.Contains("Logout")) &&
                     lines.Any(x => x.Contains("Denied")));
@@ -311,7 +328,7 @@ internal static class ManagementHostSelfTest
                 var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(i =>
                     Task.Run(() => journal.Record(SessionEvent.Unavailable, 1234))));
                 Require(results.All(x => x));
-                Require(Directory.GetFiles(folder.FullName).SelectMany(File.ReadAllLines).Count(x => x.Contains("\"actor\":1234}")) == 8);
+                Require(Directory.GetFiles(folder.FullName, "sessions-*.jsonl").SelectMany(File.ReadAllLines).Count(x => x.Contains("\"actor\":1234}")) == 8);
                 Require(!new SessionJournal(Path.Combine(folder.FullName, "absent")).Record(SessionEvent.Issued, 1));
             });
             await Verify("fresh channel totals, stale and malformed reports", () =>

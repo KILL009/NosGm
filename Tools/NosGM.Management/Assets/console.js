@@ -1,6 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const views = {
+  reviews:{title:"Revisión de permisos",description:"Las propuestas requieren otro revisor. No cambian permisos del juego. Historial local de hasta 30 minutos.",label:"Identificador de cuenta",path:id=>"/api/reviews/"+id},
   server:{title:"Estado del servidor",description:"Cuentas conectadas por canal y memoria del Master en la última muestra.",label:""},
   account: {title:"Consultar cuenta", description:"Busca una cuenta por su identificador exacto.", label:"Identificador de cuenta", path:id=>"/api/accounts/"+id},
   characters: {title:"Personajes de cuenta", description:"Lista los personajes persistidos asociados a una cuenta.", label:"Identificador de cuenta", path:id=>"/api/accounts/"+id+"/characters", page:true},
@@ -17,9 +18,10 @@ let view="account",page=0,lastQuery=null,busy=false,sessionGeneration=0,queryGen
 let controller=null;
 function status(id,message,error=false){const element=$(id);element.textContent=message;element.classList.toggle("error",error);}
 let expiry;
-function clearResult(){clearTimeout(expiry);clearInventory();queryGeneration++;controller?.abort();controller=null;busy=false;lastQuery=null;$("result").hidden=true;$("table-head").replaceChildren();$("table-body").replaceChildren();$("query-form").querySelector("button").disabled=false;$("next").disabled=true;$("previous").disabled=true;}
-function showSession(session){eraseHistory();sessionGeneration++;clearResult();$("login").hidden=true;$("console").hidden=false;$("logout").hidden=false;$("session-label").hidden=false;$("session-label").textContent="Cuenta "+session.accountId;$("login-key").value="";status("login-status","");}
-function hideSession(message=""){eraseHistory();sessionGeneration++;selectView("account");$("session-label").textContent="";$("login-id").value="";$("login").hidden=false;$("console").hidden=true;$("logout").hidden=true;$("session-label").hidden=true;$("login-key").value="";status("login-status",message,!!message);}
+function clearResult(){resetReview();clearTimeout(expiry);clearInventory();queryGeneration++;controller?.abort();controller=null;busy=false;lastQuery=null;$("result").hidden=true;$("table-head").replaceChildren();$("table-body").replaceChildren();$("query-form").querySelector("button").disabled=false;$("next").disabled=true;$("previous").disabled=true;}
+let staffId=null;
+function showSession(session){staffId=session.accountId;eraseHistory();sessionGeneration++;clearResult();$("login").hidden=true;$("console").hidden=false;$("logout").hidden=false;$("session-label").hidden=false;$("session-label").textContent="Cuenta "+session.accountId;$("login-key").value="";status("login-status","");}
+function hideSession(message=""){staffId=null;eraseHistory();sessionGeneration++;selectView("account");$("session-label").textContent="";$("login-id").value="";$("login").hidden=false;$("console").hidden=true;$("logout").hidden=true;$("session-label").hidden=true;$("login-key").value="";status("login-status",message,!!message);}
 async function request(path,options={}){const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options});let data=null;if(response.headers.get("content-type")?.includes("application/json")) data=await response.json();return {response,data};}
 function mutation(body){return {method:"POST",headers:{"Content-Type":"application/json","X-NosGM-Request":"management"},body:JSON.stringify(body)};}
 async function checkSession(){const generation=sessionGeneration;try{const {response,data}=await request("/api/session");if(generation!==sessionGeneration)return;if(response.ok&&data){showSession(data);}else if(!$("console").hidden){hideSession("La sesión ha caducado. Inicia sesión nuevamente.");}}catch{if(generation===sessionGeneration)hideSession("El servicio no está disponible.");}}
@@ -188,12 +190,16 @@ $("next").addEventListener("click",()=>{if(!busy&&lastQuery){page++;runQuery();}
 async function runQuery(){
   if(!lastQuery||busy)return;const active=lastQuery,generation=++queryGeneration,session=sessionGeneration;controller?.abort();controller=new AbortController();const signal=controller.signal;
   const settings=views[active.view];let path=settings.path(encodeURIComponent(active.target));if(settings.page){const params=new URLSearchParams({offset:String(page*active.size),size:String(active.size)});if(settings.inventory)params.set("type",active.type);path+="?"+params;}
-  clearInventory();
+  resetReview();clearInventory();
   busy=true;$("query-form").querySelector("button").disabled=true;$("previous").disabled=true;$("next").disabled=true;$("result").hidden=true;status("query-status","Consultando…");
   try{
     const {response,data}=await request(path,{signal});if(generation!==queryGeneration||session!==sessionGeneration)return;
     if(response.status===401){hideSession("La sesión ha caducado. Inicia sesión nuevamente.");return;}
     if(!response.ok||!data){const messages={400:"Consulta no válida.",403:"No tienes permiso para esta consulta.",404:"No se encontró el registro.",429:"Límite temporal de consultas alcanzado.",503:"Servicio no disponible o consulta no admitida."};status("query-status",messages[response.status]||"No fue posible realizar la consulta.",true);return;}
+    if(view==="reviews"){
+      showReviews(active.target,data.data.items);
+      return;
+    }
     const rows=settings.page?data.data.items:[data.data];if(settings.inventory){
       inventoryRows=rows;
       $("item-tools").hidden=false;
@@ -206,6 +212,67 @@ async function runQuery(){
     $("result").hidden=false;$("pagination").hidden=!settings.page;$("page-label").textContent="Página "+(page+1);$("previous").disabled=page===0;$("next").disabled=!data.data.hasMore||(page+1)*active.size>10000;status("query-status","Consulta registrada.");
   }catch(error){if(error.name!=="AbortError"&&generation===queryGeneration)status("query-status","No fue posible realizar la consulta.",true);}
   finally{if(generation===queryGeneration){busy=false;$("query-form").querySelector("button").disabled=false;}}
+}
+const permissions={Investigation:"Investigación",Moderation:"Moderación",Economy:"Economía",Events:"Eventos",Content:"Contenido",Operations:"Operaciones",Security:"Seguridad"};
+for(const [key,name] of Object.entries(permissions))$("permission").add(new Option(name,key));
+function resetReview(){
+  $("review-form").hidden=true;
+  $("review-context").textContent="";
+  $("review-form").reset();
+}
+$("review-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  sendReview($("proposal").value,null);
+});
+async function sendReview(action,requestId){
+  if(busy||view!=="reviews"||!lastQuery)return;
+  const target=lastQuery.target,confirm=$("confirm-account").value;
+  if(confirm!==target)return status("query-status","Escribe la cuenta consultada para confirmar.",true);
+  const generation=queryGeneration;
+  busy=true;
+  $("confirm-account").value="";
+  try{
+    const {response}=await request("/api/reviews/"+target,mutation({action,requestId,permission:requestId?null:$("permission").value,confirm}));
+    if(generation!==queryGeneration)return;
+    if(response.status===401)return hideSession("Sesión vencida.");
+    if(!response.ok){
+      clearResult();
+      return status("query-status",response.status===403?"Revisión no autorizada.":response.status===409?"Solicitud duplicada, vencida o ya resuelta. Vuelve a consultar.":"No se pudo confirmar. Consulta el historial.",true);
+    }
+    busy=false;
+    await runQuery();
+  }catch{
+    if(generation===queryGeneration){clearResult();status("query-status","Comprueba el historial antes de repetir la operación.",true);}
+  }
+}
+function showReviews(target,items){
+  $("review-context").textContent="Cuenta "+target+" · Confirma el número antes de proponer o decidir.";
+  $("review-form").hidden=false;
+  $("pagination").hidden=true;
+  $("result-count").textContent=items.length+" solicitudes";
+  const header=document.createElement("tr");
+  for(const label of ["Propuesta","Autor","Estado","Revisor","Fecha local","Decisión"]){
+    const th=document.createElement("th");th.textContent=label;header.append(th);
+  }
+  $("table-head").replaceChildren(header);
+  $("table-body").replaceChildren();
+  for(const item of items){
+    const row=document.createElement("tr");
+    const state={Pending:"Pendiente",Approved:"Aprobada sin aplicar",Rejected:"Rechazada"}[item.state];
+    for(const value of [(item.proposal==="Grant"?"Conceder ":"Retirar ")+permissions[item.permission],item.author,state,item.reviewer??"—",new Date(item.created).toLocaleString("es-DO")]){
+      const cell=document.createElement("td");cell.textContent=value;row.append(cell);
+    }
+    const actions=document.createElement("td");
+    if(item.state==="Pending"&&item.author!==staffId){
+      for(const [key,name] of [["Approve","Aprobar"],["Reject","Rechazar"]]){
+        const button=document.createElement("button");button.type="button";button.className="secondary";button.textContent=name;
+        button.onclick=()=>sendReview(key,item.id);actions.append(button);
+      }
+    }
+    row.append(actions);$("table-body").append(row);
+  }
+  $("result").hidden=false;
+  status("query-status","Revisión local. Ningún permiso se aplica al juego.");
 }
 function openRelated(query){
   selectView(query.view,true);

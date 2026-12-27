@@ -177,6 +177,28 @@ internal static class ManagementHost
             return Results.NoContent();
         }).RequireRateLimiting("api");
 
+        app.MapMethods("/api/reviews/{id}", new[] { "GET", "POST" }, async (HttpContext context, string id) =>
+        {
+            var session = Current(context);
+            if (!sessions.IsCurrent(session)) return Failure(401, "Unauthorized");
+            if (!TryId(id, out long target)) return Failure(400, "InvalidRequest");
+            if (target == session.AccountId) return Failure(403, "Forbidden");
+            ReviewInput input = null;
+            if (HttpMethods.IsPost(context.Request.Method))
+            {
+                if (!context.Request.HasJsonContentType()) return Failure(400, "InvalidRequest");
+                try { input = await context.Request.ReadFromJsonAsync<ReviewInput>(context.RequestAborted); }
+                catch (JsonException) { return Failure(400, "InvalidRequest"); }
+                if (input == null) return Failure(400, "InvalidRequest");
+            }
+            return Read(context, service =>
+            {
+                var access = service.GetAudit(target, 0, 1);
+                if (access.Status != ManagementReadStatus.Ok) return Response(access);
+                return journal.Reviews.Handle(session.AccountId, target, input, () => sessions.IsCurrent(session));
+            });
+        }).RequireRateLimiting("api");
+
         app.MapGet("/api/status", (HttpContext context) => Read(context, service =>
         {
             var timer = System.Diagnostics.Stopwatch.StartNew();
