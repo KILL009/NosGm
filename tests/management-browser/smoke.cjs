@@ -34,8 +34,12 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
             if (url.pathname === "/api/accounts/101") return reply(200,
                 { status: "Ok", data: { accountId: "101", name: "<img src=x onerror=alert(1)>", authority: "User" } });
             if (url.pathname === "/api/accounts/101/characters") return reply(200,
-                { status: "Ok", data: { hasMore: false, items: [{ characterId: "1001", accountId: "101",
+                { status: "Ok", data: { hasMore: false, items: [{ characterId: "9007199254740993", accountId: "101",
                     name: "Prueba sintética", level: "81", jobLevel: "50", heroLevel: "15" }] } });
+            if (url.pathname === "/api/characters/9007199254740993")
+                return reply(200, {data:{characterId:"9007199254740993", accountId:"101", name:"Ficha de prueba", level:81}});
+            if (url.pathname === "/api/characters/9007199254740993/inventory")
+                return reply(403, {status:"Forbidden"});
             return reply(404, { status: "NotFound" });
         });
         // Refuse any off-origin requests: screenshots cannot retrieve external content.
@@ -53,7 +57,10 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         await page.locator("#result").waitFor({ state: "visible" });
         assert.match(await page.locator("#table-body").innerText(), /<img src=x onerror=alert\(1\)>/);
         assert.equal(await page.locator("#table-body img").count(), 0);
-        await page.getByRole("button", { name: "Personajes de cuenta" }).click();
+        await page.getByRole("button", { name: "Ver personajes" }).click();
+        await page.getByText("Prueba sintética").waitFor();
+        assert.equal(await page.locator("#target-id").inputValue(),"101");
+        await page.locator("[data-view=characters]").click();
         await page.locator("#target-id").fill("101");
         await page.getByRole("button", { name: "Consultar", exact: true }).click();
         await page.getByText("Prueba sintética").waitFor();
@@ -69,9 +76,24 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
             }).map(el => el.tagName + "." + el.className).slice(0, 12)
         }));
         assert.ok(overflow.pageWidth <= overflow.viewportWidth, JSON.stringify(overflow));
+        await page.getByText("Abrir ficha").click();
+        await page.getByText("Ficha de prueba").waitFor();
+        assert.equal(await page.locator("#target-id").inputValue(),"9007199254740993");
+        await page.getByText("Ver inventario").click();
+        await page.getByText("No tienes permiso para esta consulta.").waitFor();
+        assert.equal(await page.locator("#table-body tr").count(),0);
+        await page.locator("#back").click();
+        await page.getByText("Ficha de prueba").waitFor();
+        await page.locator("#back").click();
+        await page.getByText("Prueba sintética").waitFor();
+        await page.getByText("Abrir ficha").click();
+        await page.getByText("Ver cuenta").click();
+        await page.getByText("Ver personajes").waitFor();
         await page.getByRole("button", { name: "Cerrar sesión" }).click();
         await page.locator("#login").waitFor({ state: "visible" });
         assert.equal(await page.locator("#table-body").innerText(), "");
+        assert.equal(await page.locator("#target-id").inputValue(),"");
+        assert.equal(await page.locator("#back").textContent(),"");
         assert.deepEqual(errors, []);
         console.log("PASS browser fixture: login, key cleanup, literal untrusted text, character page, mobile overflow and logout.");
     } finally { await browser.close(); }

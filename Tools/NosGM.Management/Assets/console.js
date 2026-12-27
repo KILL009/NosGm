@@ -17,7 +17,7 @@ let controller=null;
 function status(id,message,error=false){const element=$(id);element.textContent=message;element.classList.toggle("error",error);}
 function clearResult(){queryGeneration++;controller?.abort();controller=null;busy=false;lastQuery=null;$("result").hidden=true;$("table-head").replaceChildren();$("table-body").replaceChildren();$("query-form").querySelector("button").disabled=false;$("next").disabled=true;$("previous").disabled=true;}
 function showSession(session){sessionGeneration++;clearResult();$("login").hidden=true;$("console").hidden=false;$("logout").hidden=false;$("session-label").hidden=false;$("session-label").textContent="Cuenta "+session.accountId;$("login-key").value="";status("login-status","");}
-function hideSession(message=""){sessionGeneration++;clearResult();$("login").hidden=false;$("console").hidden=true;$("logout").hidden=true;$("session-label").hidden=true;$("login-key").value="";status("login-status",message,!!message);}
+function hideSession(message=""){sessionGeneration++;selectView("account");$("session-label").textContent="";$("login-id").value="";$("login").hidden=false;$("console").hidden=true;$("logout").hidden=true;$("session-label").hidden=true;$("login-key").value="";status("login-status",message,!!message);}
 async function request(path,options={}){const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options});let data=null;if(response.headers.get("content-type")?.includes("application/json")) data=await response.json();return {response,data};}
 function mutation(body){return {method:"POST",headers:{"Content-Type":"application/json","X-NosGM-Request":"management"},body:JSON.stringify(body)};}
 async function checkSession(){const generation=sessionGeneration;try{const {response,data}=await request("/api/session");if(generation!==sessionGeneration)return;if(response.ok&&data){showSession(data);}else if(!$("console").hidden){hideSession("La sesión ha caducado. Inicia sesión nuevamente.");}}catch{if(generation===sessionGeneration)hideSession("El servicio no está disponible.");}}
@@ -28,7 +28,13 @@ $("login-form").addEventListener("submit",async event=>{
   catch{status("login-status","El servicio no está disponible.",true);}finally{button.disabled=false;}
 });
 $("logout").addEventListener("click",async()=>{const button=$("logout");button.disabled=true;try{const {response}=await request("/api/session/logout",mutation({}));if(response.ok||response.status===401)hideSession();else status("query-status","No se pudo cerrar la sesión; inténtalo nuevamente.",true);}catch{status("query-status","No se pudo cerrar la sesión; inténtalo nuevamente.",true);}finally{button.disabled=false;}});
-function selectView(key){view=key;clearResult();page=0;const settings=views[key];$("view-title").textContent=settings.title;$("view-description").textContent=settings.description;$("target-label").textContent=settings.label;$("target-id").value="";$("inventory-field").hidden=!settings.inventory;$("size-field").hidden=!settings.page;for(const button of document.querySelectorAll("[data-view]"))button.setAttribute("aria-pressed",String(button.dataset.view===key));status("query-status","Introduce un identificador para comenzar.");}
+const trail=[];
+function selectView(key,linked=false){
+  if(!linked)trail.length=0;
+  const prior=trail.at(-1);
+  $("trail").hidden=!prior;
+  $("back").textContent=prior?"← "+views[prior.view].title+" · "+prior.target+(views[prior.view].page?" · Página "+(prior.page+1):""):"";
+  view=key;clearResult();page=0;const settings=views[key];$("view-title").textContent=settings.title;$("view-description").textContent=settings.description;$("target-label").textContent=settings.label;$("target-id").value="";$("inventory-field").hidden=!settings.inventory;$("size-field").hidden=!settings.page;for(const button of document.querySelectorAll("[data-view]"))button.setAttribute("aria-pressed",String(button.dataset.view===key));status("query-status","Introduce un identificador para comenzar.");}
 for(const button of document.querySelectorAll("[data-view]"))button.addEventListener("click",()=>selectView(button.dataset.view));
 $("query-form").addEventListener("submit",event=>{event.preventDefault();if(busy)return;const target=$("target-id").value.trim();if(!/^[0-9]+$/.test(target)){status("query-status","Identificador no válido.",true);return;}page=0;lastQuery={view,target,type:$("inventory-type").value,size:Number($("page-size").value)};runQuery();});
 $("previous").addEventListener("click",()=>{if(!busy&&lastQuery&&page>0){page--;runQuery();}});
@@ -45,7 +51,56 @@ async function runQuery(){
   }catch(error){if(error.name!=="AbortError"&&generation===queryGeneration)status("query-status","No fue posible realizar la consulta.",true);}
   finally{if(generation===queryGeneration){busy=false;$("query-form").querySelector("button").disabled=false;}}
 }
-function renderRows(rows){const head=$("table-head"),body=$("table-body");head.replaceChildren();body.replaceChildren();if(!rows.length){const row=document.createElement("tr"),cell=document.createElement("td");cell.textContent="No hay registros en esta página.";row.append(cell);body.append(row);return;}const keys=Object.keys(rows[0]);const header=document.createElement("tr");for(const key of keys){const th=document.createElement("th");th.scope="col";th.textContent=labels[key]||key;header.append(th);}head.append(header);for(const item of rows){const row=document.createElement("tr");for(const key of keys){const td=document.createElement("td");td.textContent=item[key]??"—";row.append(td);}body.append(row);}}
+function openRelated(query){
+  selectView(query.view,true);
+  $("target-id").value=query.target;
+  $("page-size").value=String(query.size);
+  $("inventory-type").value=query.type;
+  page=query.page;
+  lastQuery=query;
+  runQuery();
+}
+$("back").addEventListener("click",()=>{
+  if(trail.length)openRelated(trail.pop());
+});
+function relatedActions(item){
+  const cell=document.createElement("td");
+  const group=document.createElement("div");
+  group.className="related";
+  cell.append(group);
+  function add(label,destination,id){
+    if(typeof id!=="string"||!/^\d{1,19}$/.test(id))return;
+    const button=document.createElement("button");
+    button.type="button";
+    button.className="secondary";
+    button.textContent=label;
+    button.addEventListener("click",()=>{
+      if(busy||!lastQuery)return;
+      trail.push({...lastQuery,page});
+      if(trail.length>10)trail.shift();
+      openRelated({view:destination,target:id,page:0,size:lastQuery.size,type:"Main"});
+    });
+    group.append(button);
+  }
+  if(view==="account"){
+    add("Ver personajes","characters",item.accountId);
+    add("Ver comandos","audit",item.accountId);
+  }else if(view==="characters"){
+    add("Abrir ficha","character",item.characterId);
+  }else if(view==="character"){
+    add("Ver cuenta","account",item.accountId);
+    add("Ver inventario","inventory",item.characterId);
+  }
+  return cell;
+}
+function renderRows(rows){const head=$("table-head"),body=$("table-body");head.replaceChildren();body.replaceChildren();if(!rows.length){const row=document.createElement("tr"),cell=document.createElement("td");cell.textContent="No hay registros en esta página.";row.append(cell);body.append(row);return;}const keys=Object.keys(rows[0]);const header=document.createElement("tr");for(const key of keys){const th=document.createElement("th");th.scope="col";th.textContent=labels[key]||key;header.append(th);}const linked=["account","characters","character"].includes(view);
+if(linked){
+  const actions=document.createElement("th");
+  actions.scope="col";
+  actions.textContent="Consultas relacionadas";
+  header.append(actions);
+}
+head.append(header);for(const item of rows){const row=document.createElement("tr");for(const key of keys){const td=document.createElement("td");td.textContent=item[key]??"—";row.append(td);}if(linked)row.append(relatedActions(item));body.append(row);}}
 checkSession();setInterval(()=>{if(!$("console").hidden){const generation=sessionGeneration;request("/api/session").then(({response})=>{if(generation===sessionGeneration&&response.status===401)hideSession("La sesión ha caducado. Inicia sesión nuevamente.");}).catch(()=>{});}},30000);
 
 window.addEventListener("pageshow",event=>{if(event.persisted){hideSession();checkSession();}});
