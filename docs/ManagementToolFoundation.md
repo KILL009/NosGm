@@ -232,3 +232,9 @@ For scheduled checks run --audit-status separately with NOSGM_MANAGEMENT_MONITOR
 Set NOSGM_MANAGEMENT_STATUS_DIR on Master and Management to the same existing private local directory. Use a separate directory per Master, writable by Master only and readable by Management. Restart both processes. Without it the optional publisher stays off. Master samples registered channels, account counts and working set every ten seconds. Counts use ConnectedWorld and can change during sampling. No account identifiers, addresses or keys are published.
 
 Open Estado del servidor and use Actualizar estado to request a fresh audited eligibility check. All eligible staff can view aggregates. The displayed check time includes authorization and audit, not gameplay latency. Missing, malformed or older than 30 second reports are unavailable. The console hides expired results. A failed check does not establish that SQL is down. No remote control or public listener is enabled.
+
+## Foundation 9.0 session charts
+
+The server view keeps the last 60 successful status checks in tab memory. Times are local receipt times. Refreshes can observe the same Master sample. Missing Master data leaves gaps in account and memory plots, while the audited SQL check duration remains available. Lines break across intervals over 30 seconds. Peaks are local to the retained window. Each chart uses an independent scale from zero. Expand the table for exact displayed values.
+
+Automatic checks are opt-in, scheduled 15 seconds after completion and paused in hidden tabs. Leaving the view disables automatic checks. Logout, session replacement and failed status checks clear the buffer. Borrar historial only clears this local display and never modifies durable audits.

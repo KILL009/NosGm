@@ -18,8 +18,8 @@ let controller=null;
 function status(id,message,error=false){const element=$(id);element.textContent=message;element.classList.toggle("error",error);}
 let expiry;
 function clearResult(){clearTimeout(expiry);clearInventory();queryGeneration++;controller?.abort();controller=null;busy=false;lastQuery=null;$("result").hidden=true;$("table-head").replaceChildren();$("table-body").replaceChildren();$("query-form").querySelector("button").disabled=false;$("next").disabled=true;$("previous").disabled=true;}
-function showSession(session){sessionGeneration++;clearResult();$("login").hidden=true;$("console").hidden=false;$("logout").hidden=false;$("session-label").hidden=false;$("session-label").textContent="Cuenta "+session.accountId;$("login-key").value="";status("login-status","");}
-function hideSession(message=""){sessionGeneration++;selectView("account");$("session-label").textContent="";$("login-id").value="";$("login").hidden=false;$("console").hidden=true;$("logout").hidden=true;$("session-label").hidden=true;$("login-key").value="";status("login-status",message,!!message);}
+function showSession(session){eraseHistory();sessionGeneration++;clearResult();$("login").hidden=true;$("console").hidden=false;$("logout").hidden=false;$("session-label").hidden=false;$("session-label").textContent="Cuenta "+session.accountId;$("login-key").value="";status("login-status","");}
+function hideSession(message=""){eraseHistory();sessionGeneration++;selectView("account");$("session-label").textContent="";$("login-id").value="";$("login").hidden=false;$("console").hidden=true;$("logout").hidden=true;$("session-label").hidden=true;$("login-key").value="";status("login-status",message,!!message);}
 async function request(path,options={}){const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options});let data=null;if(response.headers.get("content-type")?.includes("application/json")) data=await response.json();return {response,data};}
 function mutation(body){return {method:"POST",headers:{"Content-Type":"application/json","X-NosGM-Request":"management"},body:JSON.stringify(body)};}
 async function checkSession(){const generation=sessionGeneration;try{const {response,data}=await request("/api/session");if(generation!==sessionGeneration)return;if(response.ok&&data){showSession(data);}else if(!$("console").hidden){hideSession("La sesión ha caducado. Inicia sesión nuevamente.");}}catch{if(generation===sessionGeneration)hideSession("El servicio no está disponible.");}}
@@ -65,12 +65,90 @@ function selectView(key,linked=false){
   $("trail").hidden=!prior;
   $("back").textContent=prior?"← "+views[prior.view].title+" · "+prior.target+(views[prior.view].page?" · Página "+(prior.page+1):""):"";
   $("query-form").hidden=key==="server";
-  $("refresh-server").hidden=key!=="server";
+  stopPolling();
+  $("monitor-actions").hidden=key!=="server";
+  $("history").hidden=true;
   view=key;clearResult();page=0;const settings=views[key];$("view-title").textContent=settings.title;$("view-description").textContent=settings.description;$("target-label").textContent=settings.label;$("target-id").value="";$("inventory-field").hidden=!settings.inventory;$("size-field").hidden=!settings.page;for(const button of document.querySelectorAll("[data-view]"))button.setAttribute("aria-pressed",String(button.dataset.view===key));status("query-status","Introduce un identificador para comenzar.");
   if(key==="server")loadServer();
 }
 $("refresh-server").addEventListener("click",loadServer);
+const readings=[];
+let pollTimer;
+function stopPolling(){
+  clearTimeout(pollTimer);
+  $("auto-server").checked=false;
+}
+function schedulePoll(){
+  clearTimeout(pollTimer);
+  if(view==="server"&&$("auto-server").checked&&!document.hidden)
+    pollTimer=setTimeout(loadServer,15000);
+}
+$("auto-server").addEventListener("change",schedulePoll);
+document.addEventListener("visibilitychange",schedulePoll);
+function eraseHistory(){
+  readings.length=0;
+  $("history").hidden=true;
+  $("plots").replaceChildren();
+  $("readings").replaceChildren();
+  $("window-label").textContent="";
+}
+$("clear-history").addEventListener("click",eraseHistory);
+function plot(metric,label,unit,color){
+  const values=readings.map(r=>r[metric]);
+  const valid=values.filter(v=>v!==null);
+  const peak=valid.length?Math.max(...valid):0;
+  const card=document.createElement("article");
+  const latest=document.createElement("strong"),note=document.createElement("small");
+  card.textContent=label;
+  latest.textContent=values.at(-1)===null?"Sin muestra":values.at(-1)+unit;
+  note.textContent=valid.length?"Máximo "+peak+unit:"Sin datos del Master";
+  const canvas=document.createElement("canvas");
+  canvas.width=600;canvas.height=168;
+  canvas.setAttribute("aria-hidden","true");
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#33404d";
+  for(const y of [10,84,158])ctx.fillRect(0,y,600,1);
+  ctx.strokeStyle=ctx.fillStyle=color;
+  ctx.lineWidth=4;
+  const start=readings[0].time,span=readings.at(-1).time-start;
+  let previous=null;
+  values.forEach((value,i)=>{
+    if(value===null){previous=null;return;}
+    const x=span?10+580*(readings[i].time-start)/span:300;
+    const y=158-148*value/Math.max(1,peak);
+    if(previous&&readings[i].time-previous.time<=30000){
+      ctx.beginPath();ctx.moveTo(previous.x,previous.y);ctx.lineTo(x,y);ctx.stroke();
+    }
+    ctx.beginPath();ctx.arc(x,y,5,0,Math.PI*2);ctx.fill();
+    previous={x,y,time:readings[i].time};
+  });
+  card.append(latest,canvas,note);
+  $("plots").append(card);
+}
+function recordCheck(data){
+  const sample=data.sample;
+  readings.push({time:Date.now(),online:sample?sample.channels.reduce((n,c)=>n+Number(c.online),0):null,
+    memory:sample?Number((Number(sample.workingBytes)/1048576).toFixed(1)):null,check:Number(data.checkMs)});
+  if(readings.length>60)readings.shift();
+  const clock=r=>new Date(r.time).toLocaleTimeString("es-DO",{hour12:false});
+  $("history").hidden=false;
+  $("window-label").textContent=clock(readings[0])+" – "+clock(readings.at(-1))+" · Consultas guardadas "+readings.length+"/60";
+  $("plots").replaceChildren();
+  plot("online","Cuentas conectadas","","#80e2be");
+  plot("memory","Memoria del Master"," MiB","#8fbfff");
+  plot("check","Verificación SQL y auditoría"," ms","#ffd4a3");
+  $("readings").replaceChildren();
+  for(const r of readings){
+    const row=document.createElement("tr");
+    for(const value of [clock(r),r.online,r.memory,r.check]){
+      const cell=document.createElement("td");cell.textContent=value??"—";row.append(cell);
+    }
+    $("readings").prepend(row);
+  }
+}
 async function loadServer(){
+  clearTimeout(pollTimer);
+  $("history").hidden=true;
   clearResult();
   const generation=queryGeneration;
   controller=new AbortController();
@@ -79,7 +157,9 @@ async function loadServer(){
     const {response,data}=await request("/api/status",{signal:controller.signal});
     if(generation!==queryGeneration)return;
     if(response.status===401)return hideSession("La sesión ha caducado.");
+    if(!response.ok){stopPolling();eraseHistory();}
     if(!response.ok)return status("query-status",response.status===403?"Acceso denegado.":"No se pudo verificar el estado.",true);
+    recordCheck(data);
     const info="Verificación SQL y auditoría completada en "+data.checkMs+" ms. ";
     const sample=data.sample;
     if(!sample)return status("query-status",info+"Master sin datos recientes.");
@@ -96,7 +176,9 @@ async function loadServer(){
       status("query-status","Muestra vencida. Actualiza el estado.");
     },Number(data.validMs));
   }catch{
-    if(generation===queryGeneration)status("query-status","Estado no disponible.",true);
+    if(generation===queryGeneration){stopPolling();eraseHistory();status("query-status","Estado no disponible.",true);}
+  }finally{
+    if(generation===queryGeneration)schedulePoll();
   }
 }
 for(const button of document.querySelectorAll("[data-view]"))button.addEventListener("click",()=>selectView(button.dataset.view));

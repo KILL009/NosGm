@@ -46,12 +46,16 @@
           <button data-view="inventory" aria-pressed="false"><span>▦</span> Inventario</button>
           <button data-view="audit" aria-pressed="false"><span>◷</span> Auditoría de comandos</button>
         </nav>
-        <div class="sidebar-foot">NosGM Management<br><span>Foundation 8.0 · local</span></div>
+        <div class="sidebar-foot">NosGM Management<br><span>Foundation 9.0 · local</span></div>
       </aside>
       <div class="workspace">
         <div class="workspace-head"><div><div class="small-title">CENTRO DE INVESTIGACIÓN</div><h1 id="view-title">Consultar cuenta</h1><p id="view-description">Busca una cuenta por su identificador exacto.</p></div></div>
         <div id="trail" hidden><button type="button" id="back" class="secondary"></button></div>
-        <button id="refresh-server" class="primary" hidden>Actualizar estado</button>
+        <div id="monitor-actions" hidden>
+          <button id="refresh-server" class="primary">Actualizar estado</button>
+          <label><input type="checkbox" id="auto-server"> Actualizar cada 15 s</label>
+          <button id="clear-history" class="secondary">Borrar historial</button>
+        </div>
         <form id="query-form" class="query">
           <div class="field"><label for="target-id" id="target-label">Identificador de cuenta</label><input id="target-id" inputmode="numeric" pattern="[0-9]+" required placeholder="Ej. 101"></div>
           <div id="inventory-field" class="field" hidden><label for="inventory-type">Tipo de inventario</label><select id="inventory-type"></select></div>
@@ -59,6 +63,15 @@
           <button type="submit" class="primary">Consultar</button>
         </form>
         <p id="query-status" class="status" role="status">Introduce un identificador para comenzar.</p>
+        <section id="history" hidden aria-label="Historial de consultas">
+          <h2>Historial de esta sesión</h2>
+          <p id="window-label"></p>
+          <div id="plots"></div>
+          <details><summary>Ver valores por consulta</summary>
+            <div class="table-scroll"><table><thead><tr><th>Hora local</th><th>Cuentas</th><th>Master (MiB)</th><th>Verificación (ms)</th></tr></thead>
+            <tbody id="readings"></tbody></table></div>
+          </details>
+        </section>
         <section id="result" class="result" aria-live="polite" hidden>
           <div class="result-head"><strong>Resultado</strong><span id="result-count"></span></div>
           <section id="item-tools" hidden aria-label="Inventario de esta página">

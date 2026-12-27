@@ -11,3 +11,15 @@
 #item-filters label { display:grid; gap:.4rem; min-width:0; }
 #item-filters :is(input,select) { width:100%; min-width:0; }
 #item-summary { margin:0; color:var(--accent); }
+
+#monitor-actions { display:flex; flex-wrap:wrap; align-items:center; gap:1rem; }
+#auto-server { width:auto; accent-color:var(--accent); }
+#history { min-width:0; margin:1.5rem 0; }
+#history h2 { font-size:1.08rem; margin:0; }
+#window-label,#plots small { color:var(--muted); font-size:.82rem; }
+#plots { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:.75rem; }
+#plots article { padding:1rem; border:1px solid var(--line); background:var(--surface); border-radius:12px; min-width:0; }
+#plots strong { display:block; font-size:1.45rem; font-variant-numeric:tabular-nums; }
+#plots canvas { display:block; width:100%; height:84px; margin:.65rem 0; }
+#history summary { color:var(--accent); cursor:pointer; padding:1rem 0; }
+#history .table-scroll { max-height:260px; }
