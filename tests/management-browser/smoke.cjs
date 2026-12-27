@@ -13,7 +13,7 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
     const browser = await chromium.launch({ ...(executablePath ? { executablePath } : {}), headless: true });
     try {
         const page = await browser.newPage({ viewport: { width: 1365, height: 900 }, deviceScaleFactor: 1 });
-        let session = false;
+        let session = false, samples = 0;
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
         // Browser-only fixture, never a network listener or real backend. Use the actual embedded assets.
@@ -31,6 +31,9 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
             if (url.pathname === "/api/session") return reply(session ? 200 : 401, session ? { accountId: "42" } : { status: "Unauthorized" });
             if (url.pathname === "/api/session/logout") { session = false; return route.fulfill({ status: 204 }); }
             if (!session) return reply(401, { status: "Unauthorized" });
+            if (url.pathname === "/api/status") return reply(200,{checkMs:"12",validMs:"30000",
+                sample:samples++?null:{utc:new Date().toISOString(),workingBytes:"1048576",
+                channels:[{group:"Test",channel:"1",online:"15",capacity:"100"},{group:"Test",channel:"2",online:"7",capacity:"100"}]}});
             if (url.pathname === "/api/accounts/101") return reply(200,
                 { status: "Ok", data: { accountId: "101", name: "<img src=x onerror=alert(1)>", authority: "User" } });
             if (url.pathname === "/api/accounts/101/characters") return reply(200,
@@ -115,6 +118,13 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         await page.getByText("4 unidades", {exact:false}).waitFor();
         assert.equal(await page.locator("[name=vnum]").inputValue(),"");
         await page.screenshot({path:path.join(output,"inventory-mobile.png"),fullPage:true});
+        await page.locator("[data-view=server]").click();
+        await page.getByText("2 canales · 22 cuentas conectadas").waitFor();
+        assert.equal(await page.locator("#query-form").isVisible(),false);
+        await page.screenshot({path:path.join(output,"server-mobile.png"),fullPage:true});
+        await page.locator("#refresh-server").click();
+        await page.getByText("Master sin datos recientes.",{exact:false}).waitFor();
+        assert.equal(await page.locator("#table-body tr").count(),0);
         await page.getByRole("button", { name: "Cerrar sesión" }).click();
         await page.locator("#login").waitFor({ state: "visible" });
         assert.equal(await page.locator("#table-body").innerText(), "");

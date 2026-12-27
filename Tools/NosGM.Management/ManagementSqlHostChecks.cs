@@ -125,6 +125,13 @@ internal static class ManagementSqlHostChecks
                     Count(admin, "SELECT COUNT(*) FROM dbo.ManagementReadAudit WHERE Operation=6 AND Stage=2;") == complete + 2);
                 Require(Count(admin, "SELECT COUNT(*) FROM dbo.ManagementReadAudit WHERE Operation=6 AND Stage=2 AND ActorAccountId=4 AND Outcome=2;") >= 1);
             });
+            await Verify("status performs audited SQL eligibility check", async () =>
+            {
+                const string sql = "SELECT COUNT(*) FROM dbo.ManagementReadAudit WHERE Operation=6 AND Stage=2";
+                int before = Count(admin, sql);
+                Require((await gm.GetStringAsync("/api/status")).Contains("checkMs"));
+                Require(Count(admin, sql) == before + 1);
+            });
             await Verify("actual SQL projections delivered over HTTPS without sensitive fields", async () =>
             {
                 using var account = await gm.GetAsync("/api/accounts/101");

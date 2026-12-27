@@ -177,6 +177,17 @@ internal static class ManagementHost
             return Results.NoContent();
         }).RequireRateLimiting("api");
 
+        app.MapGet("/api/status", (HttpContext context) => Read(context, service =>
+        {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var access = service.CheckSessionEligibility();
+            if (access.Status != ManagementReadStatus.Ok) return Response(access);
+            timer.Stop();
+            var sample = MasterSample.Load(Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_STATUS_DIR"), DateTime.UtcNow);
+            var validMs = sample == null ? 0 : Math.Max(0, (int)(sample.Utc.AddSeconds(30) - DateTime.UtcNow).TotalMilliseconds);
+            return Results.Json(new { checkMs = timer.ElapsedMilliseconds, sample, validMs });
+        })).RequireRateLimiting("api");
+
         app.MapGet("/api/accounts/{id}", (HttpContext context, string id) =>
             Read(context, service => TryId(id, out long target) ? Response(service.GetAccount(target)) : Failure(400, "InvalidRequest")))
             .RequireRateLimiting("api");

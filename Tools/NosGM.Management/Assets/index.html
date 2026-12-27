@@ -39,17 +39,19 @@
       <aside class="sidebar">
         <span class="small-title">CONSULTAS</span>
         <nav aria-label="Consultas administrativas">
+          <button data-view="server" aria-pressed="false">Estado del servidor</button>
           <button data-view="account" aria-pressed="true"><span>◉</span> Cuenta</button>
           <button data-view="characters" aria-pressed="false"><span>≡</span> Personajes de cuenta</button>
           <button data-view="character" aria-pressed="false"><span>◇</span> Personaje</button>
           <button data-view="inventory" aria-pressed="false"><span>▦</span> Inventario</button>
           <button data-view="audit" aria-pressed="false"><span>◷</span> Auditoría de comandos</button>
         </nav>
-        <div class="sidebar-foot">NosGM Management<br><span>Foundation 7.0 · local</span></div>
+        <div class="sidebar-foot">NosGM Management<br><span>Foundation 8.0 · local</span></div>
       </aside>
       <div class="workspace">
         <div class="workspace-head"><div><div class="small-title">CENTRO DE INVESTIGACIÓN</div><h1 id="view-title">Consultar cuenta</h1><p id="view-description">Busca una cuenta por su identificador exacto.</p></div></div>
         <div id="trail" hidden><button type="button" id="back" class="secondary"></button></div>
+        <button id="refresh-server" class="primary" hidden>Actualizar estado</button>
         <form id="query-form" class="query">
           <div class="field"><label for="target-id" id="target-label">Identificador de cuenta</label><input id="target-id" inputmode="numeric" pattern="[0-9]+" required placeholder="Ej. 101"></div>
           <div id="inventory-field" class="field" hidden><label for="inventory-type">Tipo de inventario</label><select id="inventory-type"></select></div>

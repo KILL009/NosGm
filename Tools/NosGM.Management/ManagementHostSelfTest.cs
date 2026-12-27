@@ -143,6 +143,14 @@ internal static class ManagementHostSelfTest
                 Require(session.IsSuccessStatusCode && document.RootElement.GetProperty("accountId").GetString() == "1" &&
                     !document.RootElement.TryGetProperty("digest", out _));
             });
+            await Verify("status requires staff session and audited eligibility", async () =>
+            {
+                Require((await anonymous.GetAsync("/api/status")).StatusCode == HttpStatusCode.Unauthorized);
+                Require((await gm.GetStringAsync("/api/status")).Contains("checkMs"));
+                audit.Failure = true;
+                try { Require((await gm.GetAsync("/api/status")).StatusCode == HttpStatusCode.ServiceUnavailable); }
+                finally { audit.Failure = false; }
+            });
             await Verify("authorized account returns exact 64-bit ID as a string", async () =>
             {
                 using var response = await gm.GetAsync("/api/accounts/9007199254740993");
@@ -305,6 +313,17 @@ internal static class ManagementHostSelfTest
                 Require(results.All(x => x));
                 Require(Directory.GetFiles(folder.FullName).SelectMany(File.ReadAllLines).Count(x => x.Contains("\"actor\":1234}")) == 8);
                 Require(!new SessionJournal(Path.Combine(folder.FullName, "absent")).Record(SessionEvent.Issued, 1));
+            });
+            await Verify("fresh channel totals, stale and malformed reports", () =>
+            {
+                var now = DateTime.UtcNow;
+                var path = Path.Combine(folder.FullName, "master.status");
+                File.WriteAllText(path, $"v1|{now.Ticks}|1048576\nVGVzdA==|1|12|250\n");
+                Require(MasterSample.Load(folder.FullName, now)?.Channels.Single().Online == 12);
+                Require(MasterSample.Load(folder.FullName, now.AddSeconds(31)) == null);
+                File.WriteAllText(path, "invalid");
+                Require(MasterSample.Load(folder.FullName, now) == null);
+                return Task.CompletedTask;
             });
             Console.WriteLine($"PASS: {passed} real HTTPS loopback management host scenarios (synthetic game data).");
         }

@@ -226,3 +226,9 @@ Run the host with --check-config before enabling it. This checks local settings,
 Restrict the directory to the service identity and authorized operators. Use one directory per instance. Daily UTC JSONL files contain event name, timestamp and verified account ID when available. Invalid credentials omit identity. Issuance requires a flushed event. Logout revokes first even if disk writes fail. Monitor stderr for lost events, protect archives and set retention externally. Malformed requests, throttling and passive expiry are outside this journal.
 
 For scheduled checks run --audit-status separately with NOSGM_MANAGEMENT_MONITOR_CONNECTION, a dedicated encrypted SQL login with SELECT on dbo.ManagementReadAudit. Keep this credential outside the web host. Exit 0 means clear, 1 indicates an error and 2 reports starts older than five minutes lacking completion. Investigate long reads or failed completions before taking action. No automatic repair or deletion.
+
+## Foundation 8.0 local server status
+
+Set NOSGM_MANAGEMENT_STATUS_DIR on Master and Management to the same existing private local directory. Use a separate directory per Master, writable by Master only and readable by Management. Restart both processes. Without it the optional publisher stays off. Master samples registered channels, account counts and working set every ten seconds. Counts use ConnectedWorld and can change during sampling. No account identifiers, addresses or keys are published.
+
+Open Estado del servidor and use Actualizar estado to request a fresh audited eligibility check. All eligible staff can view aggregates. The displayed check time includes authorization and audit, not gameplay latency. Missing, malformed or older than 30 second reports are unavailable. The console hides expired results. A failed check does not establish that SQL is down. No remote control or public listener is enabled.

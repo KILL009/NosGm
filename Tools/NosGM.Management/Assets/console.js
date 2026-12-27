@@ -1,6 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const views = {
+  server:{title:"Estado del servidor",description:"Cuentas conectadas por canal y memoria del Master en la última muestra.",label:""},
   account: {title:"Consultar cuenta", description:"Busca una cuenta por su identificador exacto.", label:"Identificador de cuenta", path:id=>"/api/accounts/"+id},
   characters: {title:"Personajes de cuenta", description:"Lista los personajes persistidos asociados a una cuenta.", label:"Identificador de cuenta", path:id=>"/api/accounts/"+id+"/characters", page:true},
   character: {title:"Consultar personaje", description:"Revisa los datos básicos y niveles de un personaje.", label:"Identificador de personaje", path:id=>"/api/characters/"+id},
@@ -11,11 +12,12 @@ const types = [["Equipment","Equipo"],["Main","Principal"],["Etc","Otros"],["Min
 for(let i=0;i<10;i++) types.push([["First","Second","Third","Fourth","Fifth","Sixth","Seventh","Eighth","Ninth","Tenth"][i]+"PartnerInventory","Compañero "+(i+1)]);
 for(const [value,label] of types){const option=document.createElement("option");option.value=value;option.textContent=label;$("inventory-type").append(option);}
 $("inventory-type").value="Main";
-const labels={accountId:"Cuenta",characterId:"Personaje",name:"Nombre",authority:"Autoridad",level:"Nivel",jobLevel:"Profesión",heroLevel:"Héroe",id:"Instancia",type:"Tipo",slot:"Ranura",itemVNum:"Objeto",amount:"Cantidad",auditId:"Auditoría",occurredAtUtc:"Fecha UTC",outcome:"Resultado"};
+const labels={group:"Grupo",channel:"Canal",online:"Conectadas",capacity:"Límite",accountId:"Cuenta",characterId:"Personaje",name:"Nombre",authority:"Autoridad",level:"Nivel",jobLevel:"Profesión",heroLevel:"Héroe",id:"Instancia",type:"Tipo",slot:"Ranura",itemVNum:"Objeto",amount:"Cantidad",auditId:"Auditoría",occurredAtUtc:"Fecha UTC",outcome:"Resultado"};
 let view="account",page=0,lastQuery=null,busy=false,sessionGeneration=0,queryGeneration=0;
 let controller=null;
 function status(id,message,error=false){const element=$(id);element.textContent=message;element.classList.toggle("error",error);}
-function clearResult(){clearInventory();queryGeneration++;controller?.abort();controller=null;busy=false;lastQuery=null;$("result").hidden=true;$("table-head").replaceChildren();$("table-body").replaceChildren();$("query-form").querySelector("button").disabled=false;$("next").disabled=true;$("previous").disabled=true;}
+let expiry;
+function clearResult(){clearTimeout(expiry);clearInventory();queryGeneration++;controller?.abort();controller=null;busy=false;lastQuery=null;$("result").hidden=true;$("table-head").replaceChildren();$("table-body").replaceChildren();$("query-form").querySelector("button").disabled=false;$("next").disabled=true;$("previous").disabled=true;}
 function showSession(session){sessionGeneration++;clearResult();$("login").hidden=true;$("console").hidden=false;$("logout").hidden=false;$("session-label").hidden=false;$("session-label").textContent="Cuenta "+session.accountId;$("login-key").value="";status("login-status","");}
 function hideSession(message=""){sessionGeneration++;selectView("account");$("session-label").textContent="";$("login-id").value="";$("login").hidden=false;$("console").hidden=true;$("logout").hidden=true;$("session-label").hidden=true;$("login-key").value="";status("login-status",message,!!message);}
 async function request(path,options={}){const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options});let data=null;if(response.headers.get("content-type")?.includes("application/json")) data=await response.json();return {response,data};}
@@ -62,7 +64,41 @@ function selectView(key,linked=false){
   const prior=trail.at(-1);
   $("trail").hidden=!prior;
   $("back").textContent=prior?"← "+views[prior.view].title+" · "+prior.target+(views[prior.view].page?" · Página "+(prior.page+1):""):"";
-  view=key;clearResult();page=0;const settings=views[key];$("view-title").textContent=settings.title;$("view-description").textContent=settings.description;$("target-label").textContent=settings.label;$("target-id").value="";$("inventory-field").hidden=!settings.inventory;$("size-field").hidden=!settings.page;for(const button of document.querySelectorAll("[data-view]"))button.setAttribute("aria-pressed",String(button.dataset.view===key));status("query-status","Introduce un identificador para comenzar.");}
+  $("query-form").hidden=key==="server";
+  $("refresh-server").hidden=key!=="server";
+  view=key;clearResult();page=0;const settings=views[key];$("view-title").textContent=settings.title;$("view-description").textContent=settings.description;$("target-label").textContent=settings.label;$("target-id").value="";$("inventory-field").hidden=!settings.inventory;$("size-field").hidden=!settings.page;for(const button of document.querySelectorAll("[data-view]"))button.setAttribute("aria-pressed",String(button.dataset.view===key));status("query-status","Introduce un identificador para comenzar.");
+  if(key==="server")loadServer();
+}
+$("refresh-server").addEventListener("click",loadServer);
+async function loadServer(){
+  clearResult();
+  const generation=queryGeneration;
+  controller=new AbortController();
+  status("query-status","Verificando acceso y estado…");
+  try{
+    const {response,data}=await request("/api/status",{signal:controller.signal});
+    if(generation!==queryGeneration)return;
+    if(response.status===401)return hideSession("La sesión ha caducado.");
+    if(!response.ok)return status("query-status",response.status===403?"Acceso denegado.":"No se pudo verificar el estado.",true);
+    const info="Verificación SQL y auditoría completada en "+data.checkMs+" ms. ";
+    const sample=data.sample;
+    if(!sample)return status("query-status",info+"Master sin datos recientes.");
+    const rows=sample.channels;
+    const total=rows.reduce((sum,row)=>sum+Number(row.online),0);
+    status("query-status",info+"Master "+(Number(sample.workingBytes)/1048576).toFixed(1)+" MiB · "+new Date(sample.utc).toLocaleString("es-DO"));
+    renderRows(rows);
+    $("result-count").textContent=rows.length+" canales · "+total+" cuentas conectadas";
+    $("pagination").hidden=true;
+    $("result").hidden=false;
+    expiry=setTimeout(()=>{
+      if(generation!==queryGeneration)return;
+      clearResult();
+      status("query-status","Muestra vencida. Actualiza el estado.");
+    },Number(data.validMs));
+  }catch{
+    if(generation===queryGeneration)status("query-status","Estado no disponible.",true);
+  }
+}
 for(const button of document.querySelectorAll("[data-view]"))button.addEventListener("click",()=>selectView(button.dataset.view));
 $("query-form").addEventListener("submit",event=>{event.preventDefault();if(busy)return;const target=$("target-id").value.trim();if(!/^[0-9]+$/.test(target)){status("query-status","Identificador no válido.",true);return;}page=0;lastQuery={view,target,type:$("inventory-type").value,size:Number($("page-size").value)};runQuery();});
 $("previous").addEventListener("click",()=>{if(!busy&&lastQuery&&page>0){page--;runQuery();}});
