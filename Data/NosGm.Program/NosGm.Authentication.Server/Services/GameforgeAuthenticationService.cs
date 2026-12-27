@@ -18,6 +18,7 @@ public sealed class GameforgeAuthenticationService
     private readonly GameforgeAuthenticationState _state;
     private readonly ClusterCommunicationState _communication;
     private readonly TimeProvider _timeProvider;
+    private readonly CommunicationCallbackRuntimeIdentity _generation;
     private readonly ILogger<GameforgeAuthenticationService> _logger;
 
     public GameforgeAuthenticationService(
@@ -27,6 +28,7 @@ public sealed class GameforgeAuthenticationService
         ClientCertificateRoleMap roleMap,
         GameforgeAuthenticationState state,
         ClusterCommunicationState communication,
+        CommunicationCallbackRuntimeIdentity generation,
         TimeProvider timeProvider,
         ILogger<GameforgeAuthenticationService> logger)
     {
@@ -37,6 +39,7 @@ public sealed class GameforgeAuthenticationService
         _state = state;
         _communication = communication;
         _timeProvider = timeProvider;
+        _generation = generation;
         _logger = logger;
     }
 
@@ -286,6 +289,9 @@ public sealed class GameforgeAuthenticationService
         {
             return AuthenticationTransportResultCode.InvalidRequest;
         }
+
+        if (!_generation.Accepts(requestContext.AuthorityGenerationId))
+            return AuthenticationTransportResultCode.Conflict;
 
         long now = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
         long issuedAt = requestContext.IssuedAtUnixTimeMs;

@@ -12,10 +12,13 @@ using static SyntheticWorldFrames;
 
 if (args.Length != 4 || !Guid.TryParseExact(args[0], "N", out Guid run) || run == Guid.Empty ||
     !int.TryParse(args[1], out int limit) || limit is < 2 or > 250 ||
-    args[2] is not ("check" or "transfer" or "handoff" or "hold" or "load") || args[3] != "--private") return 2;
+    args[2] is not ("check" or "transfer" or "handoff" or "authority" or "hold" or "load") || args[3] != "--private") return 2;
 
 bool handoff = args[2] == "handoff";
-if (handoff && limit != 6) return 2;
+bool restart = args[2] == "authority";
+if ((handoff || restart) && limit != 6) return 2;
+if (restart && (!Console.IsInputRedirected || !Console.IsOutputRedirected ||
+    !Guid.TryParseExact(Environment.GetEnvironmentVariable(LocalIdentity.GenerationVariable), "D", out _))) return 2;
 bool load = args[2] == "load";
 bool soak = load && Environment.GetEnvironmentVariable("NOSGM_LOAD_SECONDS") == "1800";
 if (soak && (limit != 84 || Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNELS") != "3")) return 2;
@@ -37,6 +40,7 @@ foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("NOSGM_AUTH_G
 start.Environment["NOSGM_MEASURE_WORLD"] = load ? "1" : "0";
 start.Environment["NOSGM_LAB_TRANSFER"] = args[2] == "transfer" ? "1" : "0";
 if (handoff) start.Environment["NOSGM_LAB_HANDOFF"] = "source";
+if (restart) start.Environment["NOSGM_LAB_HANDOFF"] = "catalog";
 start.ArgumentList.Add("--isolated");
 start.ArgumentList.Add(run.ToString("N"));
 start.ArgumentList.Add(limit.ToString());
@@ -46,11 +50,13 @@ var ct = timeout.Token;
 try
 {
     var rows = new List<(string Name, long Id)>();
+    bool catalog = false;
     int port = 0, sqlPid = 0;
     Guid sourceId = Guid.Empty;
     var characters = new Dictionary<long, long>();
     while (await child.StandardOutput.ReadLineAsync(ct) is string line)
     {
+        if (restart && line == "CATALOG") { catalog = true; break; }
         var parts = line.Split(' ');
         if (parts is ["WORLD", var world]) sourceId = Guid.ParseExact(world, "D");
         if (parts is ["SQLPID", var pid]) sqlPid = int.Parse(pid);
@@ -58,8 +64,9 @@ try
         if (parts is ["ROW", var name, var id]) rows.Add((name, long.Parse(id)));
         if (parts is ["READY", var number]) { port = int.Parse(number); break; }
     }
-    Require(port > 0 && rows.Count == limit && rows.Select(r => r.Id).Distinct().Count() == limit, "host readiness");
-    Console.WriteLine($"Local World on 127.0.0.1:{port}, limit {limit}");
+    Require((restart ? catalog : port > 0) && rows.Count == limit &&
+        rows.Select(r => r.Id).Distinct().Count() == limit, "host readiness");
+    if (!restart) Console.WriteLine($"Local World on 127.0.0.1:{port}, limit {limit}");
     using var issuer = new GrpcGameforgeAuthenticationTransport(LocalIdentity.For(ClusterNodeRole.AuthBridge));
     var options = LocalIdentity.For(ClusterNodeRole.Login);
     using var login = new GrpcGameforgeAuthenticationTransport(options);
@@ -73,27 +80,30 @@ try
         do { id = RandomNumberGenerator.GetInt32(1000000, 34000000) + channelIndex * 33000000; } while (!used.Add(id));
         return id;
     }
-    async Task Register(int index, int session)
+    Task Register(int index, int session) => RegisterOn(registry, index, session);
+    async Task RegisterOn(GrpcClusterCommunicationTransport accounts, int index, int session)
     {
-        Require(await registry.RegisterAccountLoginAsync(rows[index].Id, session, "127.0.0.1", ct) == Result.Success,
+        Require(await accounts.RegisterAccountLoginAsync(rows[index].Id, session, "127.0.0.1", ct) == Result.Success,
             "login registration");
     }
     async Task Permit(int index, int session)
     {
         Require(await login.IssueWorldPermitAsync(rows[index].Id, session, "127.0.0.1", ct) == Auth.Success, "permit issue");
     }
-    async Task<int> Authenticate(int index)
+    Task<int> Authenticate(int index) => AuthenticateOn(index, issuer, login, registry);
+    async Task<int> AuthenticateOn(int index, GrpcGameforgeAuthenticationTransport bridge,
+        GrpcGameforgeAuthenticationTransport signIn, GrpcClusterCommunicationTransport accounts)
     {
         string code = Guid.NewGuid().ToString("D"), installation = Guid.NewGuid().ToString("D");
         int session = NextSession();
-        Require(await issuer.IssueAuthTicketAsync(rows[index].Name, code, installation, 5, ct) == Auth.Success, "ticket issue");
-        var accepted = await login.ConsumeAuthTicketAsync(code, installation, 5, session, ct);
+        Require(await bridge.IssueAuthTicketAsync(rows[index].Name, code, installation, 5, ct) == Auth.Success, "ticket issue");
+        var accepted = await signIn.ConsumeAuthTicketAsync(code, installation, 5, session, ct);
         Require(accepted.Result == Auth.Success && accepted.AccountName == rows[index].Name &&
             accepted.SessionId == session && accepted.ConsumptionNumber == 1, "ticket binding");
-        var again = await login.ConsumeAuthTicketAsync(code, installation, 5, NextSession(), ct);
+        var again = await signIn.ConsumeAuthTicketAsync(code, installation, 5, NextSession(), ct);
         Require(again.Result == Auth.Success && again.SessionId == session && again.ConsumptionNumber == 2,
             "active ticket retains original session");
-        await Register(index, session);
+        await RegisterOn(accounts, index, session);
         return session;
     }
     Task Connect(TcpClient client, int index, int session) => ConnectAt(client, index, session, port);
@@ -125,6 +135,13 @@ try
             if (!state.Value) return;
             await Task.Delay(handoff ? 250 : 40, ct);
         }
+    }
+    if (restart)
+    {
+        stage = "authority recovery";
+        await AuthorityRecovery.Execute(start, child, rows, issuer, login, registry,
+            AuthenticateOn, ConnectAt, NextSession, ct);
+        return 0;
     }
     if (load)
     {

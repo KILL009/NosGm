@@ -24,7 +24,10 @@ string stage = "configuration";
 try
 {
     string side = Environment.GetEnvironmentVariable("NOSGM_LAB_HANDOFF");
-    if (side != null && (side is not ("source" or "target") || limit != 6 ||
+    bool recovery = side is "catalog" or "east" or "west";
+    if (recovery != (Environment.GetEnvironmentVariable(LocalIdentity.GenerationVariable) != null))
+        throw new InvalidOperationException("Recovery requires explicit generation and side.");
+    if (side != null && ((!recovery && side is not ("source" or "target")) || limit != 6 ||
         Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") != null ||
         Environment.GetEnvironmentVariable("NOSGM_MEASURE_WORLD") != "0" ||
         Environment.GetEnvironmentVariable("NOSGM_SHARED_LAB") == "1" ||
@@ -36,7 +39,7 @@ try
     int channel = channelText == null ? 0 : int.Parse(channelText);
     if (channel is < 0 or > 2) throw new InvalidOperationException();
     bool shared = Environment.GetEnvironmentVariable("NOSGM_SHARED_LAB") == "1";
-    bool owner = side != "target" && (!shared || channel == 0);
+    bool owner = recovery ? side == "catalog" : side != "target" && (!shared || channel == 0);
     string Marker(string name) => Path.Combine(Path.GetTempPath(), $"NosGM401_{run:N}", "barrier", name);
     async Task WaitFor(string name)
     {
@@ -167,6 +170,26 @@ try
             foreach (var row in all.Where(r => r.Name.StartsWith(prefix, StringComparison.Ordinal)))
                 accounts.Add(row.Name, row.AccountId);
             if (accounts.Count != limit) throw new InvalidOperationException("Fixture ownership");
+        }
+        if (side == "catalog")
+        {
+            // Keep the disposable schema alive while both World processes are replaced.
+            // This owner never listens on TCP and only accepts readback and shutdown.
+            foreach (var pair in accounts) Console.WriteLine($"ROW {pair.Key} {pair.Value}");
+            Console.WriteLine("CATALOG");
+            Console.Out.Flush();
+            while (await Console.In.ReadLineAsync() is string instruction)
+            {
+                if (instruction == "stop") return 0;
+                if (instruction != "positions") throw new InvalidOperationException("Unknown catalog request");
+                using var readback = Open();
+                var positions = readback.Character.ToList();
+                if (positions.Count != limit || positions.Any(c => c.MapId != 20001))
+                    throw new InvalidOperationException("Unexpected catalog state");
+                Console.WriteLine(string.Join(" ", positions.Select(c => $"{c.AccountId},{c.CharacterId},{c.MapX},{c.MapY}")));
+                Console.Out.Flush();
+            }
+            return 1;
         }
         var owned = accounts.Values.ToHashSet();
         if (measure)

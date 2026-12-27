@@ -1214,3 +1214,44 @@ cut must drain the child (expected exit 3) and remove it without a supervisor
 unregister. The healthy source stays listed. These are synthetic checks on
 one Windows runner. Authority restart, multi-machine partitions, real client
 behavior and full server capacity remain unverified.
+
+### Foundation 40.3-D — private authority restart with active players
+
+On Windows with LocalDB, run `pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Connections 6 -Mode authority`.
+This opt-in scenario uses six synthetic fixtures, two leased World processes
+with two active players each, and the same disposable SQL catalog across
+the restart. A separate non-listening owner keeps the schema alive and
+reads back positions independently. The .NET 11 Persistence job runs it
+after the channel handoff check.
+
+The supervisor starts one authority with a per-run Windows named object.
+A second authority in the same scope must exit with code 4 even on a
+different port. The authority publishes its random callback boot ID on
+its private startup pipe. The supervisor passes that ID to the lab clients.
+Authentication and ClusterCommunication check the optional RequestContext
+field `authority_generation_id` after certificate and role validation.
+In recovery mode a missing, malformed or stale ID yields Conflict before
+state changes. Outside this mode, callers that omit the field remain
+compatible. Deploy the updated authority first. The ID is a freshness
+check, never a credential. mTLS, request replay protection, ticket binding,
+one-use World permits and the existing checkpoint confirmation still apply.
+
+The probe checks both movements in SQL, leaves a pending ticket and permit,
+then requests abrupt termination of the owned authority only. Its replacement
+reuses the endpoint and certificates with a fresh generation and empty
+volatile state. New connections carrying the old generation must fail.
+Both original Worlds must stop themselves with exit 3. The supervisor waits
+for both exits and compares all stored positions before launching fresh
+World IDs. It checks rejection of an old session and signs in one player at
+a time with new credentials. Each observer verifies the restored position
+and the next move. Shutdown checks final SQL, an empty channel list and
+released sessions before removing the private database.
+
+The three elapsed times start at the restart request. `readyMs` records
+the new authority signal, `drainedMs` the observed two-process exit barrier
+after rejection checks, and `reentryMs` the verification of all four fresh
+sessions and movement. Only committed positions are guaranteed by the
+test. The exclusion mechanism covers cooperating processes in this lab on
+one Windows machine. It provides no distributed election or durable SQL
+fence against independent supervisors. This scenario does not establish
+production failover, client compatibility or player capacity.

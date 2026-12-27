@@ -30,6 +30,7 @@ if (args.Length > 0 &&
 
 await CommunicationStateSelfTest.CheckTransfersAsync();
 await CommunicationStateSelfTest.CheckWorldLivenessAsync();
+CommunicationStateSelfTest.CheckAuthorityGeneration();
 
 static void AssertEqual<T>(T expected, T actual, string name)
 {

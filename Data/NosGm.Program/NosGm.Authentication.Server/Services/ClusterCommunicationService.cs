@@ -19,6 +19,7 @@ public sealed class ClusterCommunicationService
     private readonly ClusterCommunicationState _state;
     private readonly GameforgeAuthenticationState _authenticationState;
     private readonly TimeProvider _timeProvider;
+    private readonly CommunicationCallbackRuntimeIdentity _generation;
 
     public ClusterCommunicationService(
         AuthenticationDispatchGate dispatchGate,
@@ -27,6 +28,7 @@ public sealed class ClusterCommunicationService
         ClusterCommunicationState state,
         CommunicationCallbackHub callbackHub,
         GameforgeAuthenticationState authenticationState,
+        CommunicationCallbackRuntimeIdentity generation,
         TimeProvider timeProvider,
         ILogger<ClusterCommunicationService> logger)
     {
@@ -37,6 +39,7 @@ public sealed class ClusterCommunicationService
         _callbackHub = callbackHub;
         _authenticationState = authenticationState ?? throw new ArgumentNullException(nameof(authenticationState));
         _timeProvider = timeProvider;
+        _generation = generation;
         _logger = logger;
     }
 
@@ -562,6 +565,9 @@ public sealed class ClusterCommunicationService
         {
             return WireV1.CommunicationResultCode.InvalidRequest;
         }
+
+        if (!_generation.Accepts(requestContext.AuthorityGenerationId))
+            return WireV1.CommunicationResultCode.Conflict;
 
         long now = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
         long issuedAt = requestContext.IssuedAtUnixTimeMs;

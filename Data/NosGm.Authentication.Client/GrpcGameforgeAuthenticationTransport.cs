@@ -253,6 +253,7 @@ namespace NosGm.Authentication.Client
                 DeadlineUnixTimeMs = deadline.ToUnixTimeMilliseconds(),
                 CallerRole = (WireV1.ClusterNodeRole)(int)_options.CallerRole,
                 RequestedService = WireV1.ClusterService.Authentication,
+                AuthorityGenerationId = _options.AuthorityGeneration?.ToString("D") ?? string.Empty,
                 CallerInstanceId = _options.CallerInstanceId
             };
             return deadline.UtcDateTime;

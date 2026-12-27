@@ -3,6 +3,8 @@ using NosGm.Cluster.Contracts.V1;
 
 internal static class LocalIdentity
 {
+    internal const string GenerationVariable = "NOSGM_LAB_AUTHORITY_GENERATION";
+
     internal static AuthenticationGrpcClientOptions For(ClusterNodeRole role, string instance = null)
     {
         string prefix = "NOSGM_AUTH_GRPC_LIVE_" + role.ToString().ToUpperInvariant();
@@ -15,7 +17,7 @@ internal static class LocalIdentity
             string.IsNullOrEmpty(endpoint.Query) && string.IsNullOrEmpty(endpoint.Fragment) &&
             !string.IsNullOrWhiteSpace(trust) && (wire == "GRPCWEB" || wire == "HTTP2")))
             throw new InvalidOperationException("Loopback HTTPS and private root required.");
-        return AuthenticationGrpcClientOptions.Load(role, variable => variable switch
+        var options = AuthenticationGrpcClientOptions.Load(role, variable => variable switch
         {
             AuthenticationGrpcClientOptions.AddressVariable => address,
             AuthenticationGrpcClientOptions.TrustedRootCertificatePathVariable => trust,
@@ -26,5 +28,7 @@ internal static class LocalIdentity
             AuthenticationGrpcClientOptions.WireModeVariable => wire,
             _ => null
         });
+        string generation = Environment.GetEnvironmentVariable(GenerationVariable);
+        return generation == null ? options : options.WithAuthorityGeneration(Guid.ParseExact(generation, "D"));
     }
 }

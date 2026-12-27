@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateRange(2,250)][int]$Connections,
-    [Parameter(Mandatory)][ValidateSet("check","hold","load","transfer","handoff")][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet("check","hold","load","transfer","handoff","authority")][string]$Mode,
     [ValidateSet("GRPCWEB","HTTP2")][string]$Wire = "GRPCWEB",
     [switch]$SqlPooling,
     [switch]$NoSqlPooling,
@@ -12,7 +12,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
-if ($Mode -eq 'handoff' -and $Connections -ne 6) { throw "Handoff requires -Connections 6" }
+if (($Mode -in 'handoff','authority') -and $Connections -ne 6) { throw "Recovery checks require -Connections 6" }
 if ($SharedCatalog -and ($Mode -ne 'load' -or $Channels -ne 3 -or $Connections -notin 10,84)) {
     throw "SharedCatalog requires load with three channels of 10 or 84"
 }
@@ -56,6 +56,21 @@ function Stop-PrivateProcess($Process) {
         if (-not $Process.HasExited) { $Process.Kill($true); $Process.WaitForExit() }
         $Process.Dispose()
     }
+}
+function Read-AuthorityGeneration([Diagnostics.Process]$Process) {
+    $deadline = [datetime]::UtcNow.AddSeconds(45)
+    while ([datetime]::UtcNow -lt $deadline) {
+        $line = $Process.StandardOutput.ReadLineAsync().WaitAsync([TimeSpan]::FromSeconds(45)).GetAwaiter().GetResult()
+        if ($null -eq $line) { throw "Authority stopped before readiness" }
+        if ($line -cmatch '^AUTHORITY_READY ([0-9a-f-]{36})$') {
+            $generation = [guid]::ParseExact($Matches[1], 'D')
+            if ($generation -eq [guid]::Empty) { throw "Empty authority generation" }
+            $script:authorityOutput = $Process.StandardOutput.BaseStream.CopyToAsync([Console]::OpenStandardOutput())
+            return $generation.ToString("D")
+        }
+        Write-Host $line
+    }
+    throw "Authority readiness timeout"
 }
 New-Item -ItemType Directory -Path $work | Out-Null
 Push-Location (Join-Path $root "eng/dotnet11")
@@ -131,7 +146,33 @@ try {
         $client.Environment["NOSGM_SHARED_LAB"] = if ($SharedCatalog) { "1" } else { "0" }
         $client.Environment["NOSGM_LOAD_SECONDS"] = [string]$duration
     }
+    if ($Mode -eq 'authority') {
+        $server.Environment["NOSGM_LAB_AUTHORITY_SCOPE"] = $run
+        $server.Environment["Logging__LogLevel__Default"] = "Warning"
+        $server.RedirectStandardOutput = $true
+        $client.RedirectStandardInput = $true
+        $client.RedirectStandardOutput = $true
+    }
     $auth = [Diagnostics.Process]::Start($server)
+    if ($Mode -eq 'authority') {
+        $generation = Read-AuthorityGeneration $auth
+        $client.Environment["NOSGM_LAB_AUTHORITY_GENERATION"] = $generation
+        # A different free port rules out an ordinary address-in-use failure.
+        $other = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+        $other.Start()
+        try { $otherPort = $other.LocalEndpoint.Port } finally { $other.Stop() }
+        $server.Environment["NOSGM_AUTH_GRPC_PORT"] = [string]$otherPort
+        $duplicate = [Diagnostics.Process]::Start($server)
+        try {
+            if (-not $duplicate.WaitForExit(15000) -or $duplicate.ExitCode -ne 4) {
+                throw "Second authority did not reject duplicate scope"
+            }
+        } finally {
+            Stop-PrivateProcess $duplicate
+            $server.Environment["NOSGM_AUTH_GRPC_PORT"] = [string]$port
+        }
+        Write-Host "[PASS] Foundation 40.3-D competing authority rejected on another port"
+    }
     $client.Environment["NOSGM_AUTH_PID"] = [string]$auth.Id
     $deadline = [datetime]::UtcNow.AddSeconds(45)
     while ($true) {
@@ -174,6 +215,28 @@ try {
             if ($timer.Elapsed.TotalSeconds -gt ($duration + 360)) { throw "Load timeout" }
             if ($running) { Start-Sleep -Milliseconds 250 }
         } while ($running)
+    } elseif ($Mode -eq 'authority') {
+        $restarted = $false
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while ($timer.Elapsed.TotalSeconds -lt 300) {
+            $line = $probe.StandardOutput.ReadLineAsync().WaitAsync([TimeSpan]::FromSeconds(120)).GetAwaiter().GetResult()
+            if ($null -eq $line) { break }
+            if ($line -cne 'RESTART_AUTHORITY') { Write-Host $line; continue }
+            if ($restarted -or $auth.HasExited) { throw "Unexpected authority state" }
+            # Only kill the exact child launched above. Credentials stay in the
+            # private server environment, never the probe command or pipe.
+            Stop-PrivateProcess $auth
+            $auth = $null
+            $auth = [Diagnostics.Process]::Start($server)
+            $next = Read-AuthorityGeneration $auth
+            if ($next -eq $generation) { throw "Authority generation reused" }
+            $probe.StandardInput.WriteLine($next)
+            $probe.StandardInput.Flush()
+            $restarted = $true
+        }
+        if (-not $restarted -or -not $probe.WaitForExit(30000) -or $auth.HasExited) {
+            throw "Authority recovery did not complete"
+        }
     } elseif ($Mode -in 'check','transfer','handoff') {
         if (-not $probe.WaitForExit(330000)) { throw "Probe timeout" }
     } else { $probe.WaitForExit() }

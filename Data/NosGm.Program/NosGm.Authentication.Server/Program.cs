@@ -10,6 +10,18 @@ using NosGm.Authentication.Server.State;
 using NosGm.Cluster.Contracts.V1;
 using WireV1 = global::NosGm.Cluster.Wire.V1;
 
+// Isolated, single-machine pilot. Keep the named kernel object alive until
+// this host exits. A different port must not bypass ownership of the same run.
+string scopeText = Environment.GetEnvironmentVariable("NOSGM_LAB_AUTHORITY_SCOPE");
+bool recovery = scopeText != null;
+using var singleton = AcquireRecoveryScope(scopeText);
+if (recovery && singleton == null)
+{
+    Console.Error.WriteLine("Recovery scope is already active.");
+    Environment.ExitCode = 4;
+    return;
+}
+
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 AuthenticationServerOptions options =
     AuthenticationServerOptions.Load(builder.Configuration);
@@ -60,7 +72,8 @@ builder.Services.AddSingleton(communicationOptions);
 builder.Services.AddSingleton(configurationRuntimeControlOptions);
 builder.Services.AddSingleton(roleMap);
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
-builder.Services.AddSingleton<CommunicationCallbackRuntimeIdentity>();
+builder.Services.AddSingleton(sp =>
+    new CommunicationCallbackRuntimeIdentity(sp.GetRequiredService<TimeProvider>(), recovery));
 builder.Services.AddSingleton<GameforgeAuthenticationState>();
 builder.Services.AddSingleton<ClusterCommunicationState>();
 builder.Services.AddHostedService<WorldLeaseMonitor>();
@@ -103,7 +116,29 @@ app.Logger.LogInformation(
     configurationRuntime.RuntimeGenerationId,
     configurationRuntime.ControlEnabled,
     options.Port);
+if (recovery)
+{
+    // Advertise only after Kestrel has acquired the listener. The supervisor
+    // reads this boot identity from the redirected output of its own child.
+    app.Lifetime.ApplicationStarted.Register(() =>
+    {
+        Console.WriteLine($"AUTHORITY_READY {callbackRuntimeIdentity.GenerationId:D}");
+        Console.Out.Flush();
+    });
+}
 app.Run();
+
+static Mutex AcquireRecoveryScope(string value)
+{
+    if (value == null) return null;
+    if (!OperatingSystem.IsWindows() || !Console.IsOutputRedirected ||
+        !Guid.TryParseExact(value, "N", out var run) || run == Guid.Empty)
+        throw new InvalidOperationException("Invalid isolated authority configuration.");
+    var handle = new Mutex(false, $@"Global\NosGM403_{run:N}", out bool created);
+    if (created) return handle;
+    handle.Dispose();
+    return null;
+}
 
 static bool ValidateClientCertificate(
     X509Certificate2 certificate,

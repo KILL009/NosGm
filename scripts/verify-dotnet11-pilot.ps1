@@ -197,6 +197,7 @@ try {
         & ./scripts/start-local-world.ps1 -Connections 6 -Mode check
         & ./scripts/start-local-world.ps1 -Connections 6 -Mode transfer
         & ./scripts/start-local-world.ps1 -Connections 6 -Mode handoff
+        & ./scripts/start-local-world.ps1 -Connections 6 -Mode authority
         & ./scripts/start-local-world.ps1 -Connections 10 -Mode load
         & ./scripts/start-local-world.ps1 -Connections 100 -Mode load
         & ./scripts/start-local-world.ps1 -Connections 10 -Mode load -Channels 3

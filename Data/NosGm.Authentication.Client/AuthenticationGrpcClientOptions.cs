@@ -32,7 +32,8 @@ namespace NosGm.Authentication.Client
             string callerInstanceId,
             int deadlineMilliseconds,
             ClusterNodeRole callerRole,
-            AuthenticationGrpcWireMode wireMode)
+            AuthenticationGrpcWireMode wireMode,
+            Guid? generation = null)
         {
             Address = address;
             CertificatePath = certificatePath;
@@ -42,6 +43,18 @@ namespace NosGm.Authentication.Client
             DeadlineMilliseconds = deadlineMilliseconds;
             CallerRole = callerRole;
             WireMode = wireMode;
+            AuthorityGeneration = generation;
+        }
+
+        public Guid? AuthorityGeneration { get; }
+
+        // Pin all transports constructed from this immutable option set.
+        // A reconnect must never silently adopt another authority generation.
+        public AuthenticationGrpcClientOptions WithAuthorityGeneration(Guid generation)
+        {
+            if (generation == Guid.Empty) throw new ArgumentException("Nonempty boot ID required.", nameof(generation));
+            return new AuthenticationGrpcClientOptions(Address, CertificatePath, CertificatePassword,
+                TrustedRootCertificatePath, CallerInstanceId, DeadlineMilliseconds, CallerRole, WireMode, generation);
         }
 
         public Uri Address { get; }

@@ -394,6 +394,20 @@ internal static class CommunicationStateSelfTest
         Console.WriteLine("[PASS] Foundation 40.3-C monotonic expiry, concurrent stale pulses, legacy isolation and restart");
     }
 
+    internal static void CheckAuthorityGeneration()
+    {
+        var legacy = new CommunicationCallbackRuntimeIdentity(TimeProvider.System);
+        var pinned = new CommunicationCallbackRuntimeIdentity(TimeProvider.System, true);
+        string previous = legacy.GenerationId.ToString("D");
+        string current = pinned.GenerationId.ToString("D");
+        AssertEqual(true, legacy.Accepts("") && legacy.Accepts(previous) && !legacy.Accepts(current),
+            "40.3-D compatibility accepts absent or matching authority generation");
+        AssertEqual(true, pinned.Accepts(current) && !pinned.Accepts(previous) &&
+            !pinned.Accepts(null) && !pinned.Accepts("") && !pinned.Accepts("invalid") &&
+            !pinned.Accepts(" " + current) && !pinned.Accepts(Guid.Empty.ToString("D")),
+            "40.3-D recovery requires the current authority generation");
+    }
+
     private static void AssertEqual<T>(T expected, T actual, string name)
     {
         if (!EqualityComparer<T>.Default.Equals(expected, actual))
