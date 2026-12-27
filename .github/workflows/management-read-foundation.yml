@@ -112,3 +112,55 @@ jobs:
           if docker container inspect "$NOSGM_SQL_CONTAINER" >/dev/null 2>&1; then
             docker rm --force "$NOSGM_SQL_CONTAINER" >/dev/null
           fi
+
+  portable-windows:
+    name: Management portable Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Publish portable release and test extracted archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP 'portable'
+          $out = Join-Path $env:RUNNER_TEMP 'verified'
+          $zip = Join-Path $env:RUNNER_TEMP 'portable.zip'
+          dotnet publish Tools/NosGM.Management/NosGM.Management.csproj -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -p:DebugType=None -o $stage
+          if ($LASTEXITCODE -ne 0) { throw 'Publish failed' }
+          Copy-Item Tools/NosGM.Management/Portable/* $stage -Force
+          New-Item -ItemType Directory -Path "$stage/docs" -Force | Out-Null
+          Copy-Item docs/ManagementToolFoundation.md "$stage/docs"
+          Copy-Item LICENSE,NOTICE.md,THIRD_PARTY_NOTICES.md $stage
+          if (Get-ChildItem $stage -Recurse -File -Include *.pfx,*.key,*.jsonl,*.sql,*.pdb) { throw 'Unexpected file in package' }
+          [IO.Compression.ZipFile]::CreateFromDirectory($stage,$zip)
+          [IO.Compression.ZipFile]::ExtractToDirectory($zip,$out)
+          Set-Location $out
+          foreach ($file in 'NosGM.Management.exe','coreclr.dll','Configurar.cmd','LEEME.txt','docs/ManagementToolFoundation.md') {
+            if (!(Test-Path $file -PathType Leaf)) { throw "Missing $file" }
+          }
+          $env:DOTNET_MULTILEVEL_LOOKUP = '0'
+          $env:DOTNET_ROOT = Join-Path $out 'no-global-runtime'
+          & .\NosGM.Management.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Extracted HTTPS tests failed' }
+          $PSNativeCommandUseErrorActionPreference = $false
+          foreach ($mode in 'disabled','--check-config','--setup','--sql-host-integration') {
+            $arguments = @()
+            if ($mode -ne 'disabled') { $arguments = @($mode) }
+            $log = '' | & .\NosGM.Management.exe @arguments 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 1) { throw "Expected refusal for $mode" }
+            if ($mode -eq '--setup' -and $log -notmatch 'interactiva') { throw 'Unexpected setup result' }
+          }
+          $hash = (Get-FileHash .\NosGM.Management.exe -Algorithm SHA256).Hash
+          "NosGM.Management.exe SHA256 $hash" >> $env:GITHUB_STEP_SUMMARY
+          "NosGM.Management.exe SHA256 $hash" | Set-Content SHA256.txt
+          exit 0
+      - uses: actions/upload-artifact@v7
+        with:
+          name: NosGM-Management-win-x64
+          path: ${{ runner.temp }}/verified
+          if-no-files-found: error
+          retention-days: 14

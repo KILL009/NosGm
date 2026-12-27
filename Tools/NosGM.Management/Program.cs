@@ -25,9 +25,10 @@ if (args.SequenceEqual(new[] { "--generate-key" }))
     Console.WriteLine("SHA-256: " + StaffKeyRegistry.Digest(key));
     return;
 }
+var setup = args.SequenceEqual(new[] { "--setup" });
 var monitor = args.SequenceEqual(new[] { "--audit-status" });
 var check = args.SequenceEqual(new[] { "--check-config" });
-if (!monitor && !check && (args.Length != 0 || Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_ENABLE_LOCAL") != "1"))
+if (!setup && !monitor && !check && (args.Length != 0 || Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_ENABLE_LOCAL") != "1"))
 {
     Console.Error.WriteLine("Management host disabled. See docs/ManagementToolFoundation.md for local-only setup.");
     Environment.ExitCode = 1;
@@ -49,34 +50,48 @@ try
         Environment.ExitCode = pending == 0 ? 0 : 2;
         return;
     }
-    if (!int.TryParse(Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_PORT") ?? "7443", out int port) ||
+    if (setup)
+    {
+        stage = "consola interactiva de Windows x64";
+        LocalSetup.RequireConsole();
+    }
+    stage = "port";
+    var portText = setup ? LocalSetup.Ask("Puerto HTTPS [7443]") : Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_PORT");
+    if (!int.TryParse(string.IsNullOrEmpty(portText) ? "7443" : portText, out int port) ||
         port is < 1024 or > 65535)
         throw new InvalidOperationException("Invalid local port.");
 
     stage = "TLS certificate";
     using var certificate = X509CertificateLoader.LoadPkcs12FromFile(
-        Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_TLS_PFX") ?? throw new InvalidOperationException("TLS certificate required."),
-        Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_TLS_PFX_PASSWORD"));
+        setup ? LocalSetup.Ask("Ruta completa del certificado PFX").Trim('"') : Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_TLS_PFX") ?? throw new InvalidOperationException("TLS certificate required."),
+        setup ? LocalSetup.Secret("Contraseña del PFX") : Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_TLS_PFX_PASSWORD"),
+        X509KeyStorageFlags.DefaultKeySet);
     if (!certificate.HasPrivateKey || certificate.NotBefore.ToUniversalTime() > DateTime.UtcNow ||
         certificate.NotAfter.ToUniversalTime() <= DateTime.UtcNow)
         throw new InvalidOperationException("Valid TLS private key/certificate required.");
 
+    if (setup && (!certificate.MatchesHostname("127.0.0.1") || !certificate.Verify()))
+        throw new InvalidOperationException();
     stage = "staff keys";
-    var keys = StaffKeyRegistry.FromJson(Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_KEYS"));
+    var keys = setup ? new StaffKeyRegistry(new[] { new CredentialRecord(
+        LocalSetup.Ask("ID de cuenta autorizada"), LocalSetup.Ask("SHA-256 de la clave administrativa (64 caracteres hexadecimales)")) })
+        : StaffKeyRegistry.FromJson(Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_KEYS"));
     stage = "SQL settings";
-    var reader = ValidateConnection("NOSGM_MANAGEMENT_READ_CONNECTION");
-    var writer = ValidateConnection("NOSGM_MANAGEMENT_AUDIT_CONNECTION");
+    var host = setup ? LocalSetup.Ask("Servidor SQL con certificado de confianza") : null;
+    var catalog = setup ? LocalSetup.Ask("Base de datos de pruebas") : null;
+    var reader = ValidateConnection("NOSGM_MANAGEMENT_READ_CONNECTION", setup ? LocalSetup.Connection(host, catalog, "lectura") : null);
+    var writer = ValidateConnection("NOSGM_MANAGEMENT_AUDIT_CONNECTION", setup ? LocalSetup.Connection(host, catalog, "auditoría") : null);
     if (!string.Equals(reader.DataSource, writer.DataSource, StringComparison.OrdinalIgnoreCase) ||
         !string.Equals(reader.InitialCatalog, writer.InitialCatalog, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(reader.UserID, writer.UserID, StringComparison.OrdinalIgnoreCase))
         throw new InvalidOperationException("Reader and writer must be distinct SQL principals for the same database.");
 
     stage = "session directory";
-    var directory = Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_SESSION_DIR");
+    var directory = setup ? LocalSetup.Ask("Carpeta privada existente para registros y casos").Trim('"') : Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_SESSION_DIR");
     if (string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) || !Directory.Exists(directory))
         throw new InvalidOperationException();
     var journal = new SessionJournal(directory);
-    if (check)
+    if (check || setup)
     {
         using var probe = new FileStream(Path.Combine(directory, Path.GetRandomFileName()),
             FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.DeleteOnClose);
@@ -91,7 +106,7 @@ try
             await command.ExecuteScalarAsync();
         }
         Console.WriteLine("Configuration, journal probe and both SQL connections passed. Grants and schema require separate review.");
-        return;
+        if (!setup || LocalSetup.Ask("Escribe INICIAR para abrir la consola local") != "INICIAR") return;
     }
     stage = "local host";
     var factory = new ManagementReadFactory(() => new SqlConnection(reader.ConnectionString),
@@ -109,9 +124,9 @@ catch (Exception)
     Environment.ExitCode = 1;
 }
 
-static SqlConnectionStringBuilder ValidateConnection(string name)
+static SqlConnectionStringBuilder ValidateConnection(string name, string supplied = null)
 {
-    var connection = new SqlConnectionStringBuilder(Environment.GetEnvironmentVariable(name) ??
+    var connection = new SqlConnectionStringBuilder(supplied ?? Environment.GetEnvironmentVariable(name) ??
         throw new InvalidOperationException("Separate SQL connections required."));
     // Operator supplies explicit least-privilege SQL identities and a real trusted server certificate.
     if (string.IsNullOrWhiteSpace(connection.DataSource) || string.IsNullOrWhiteSpace(connection.InitialCatalog) ||
