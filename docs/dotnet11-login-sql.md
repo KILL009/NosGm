@@ -35,10 +35,24 @@ The response checks cover region, name, active slot pairs, padding, session,
 endpoint and channel list terminator.
 
 PacketInspector expects 13 Login frames (3 NoS0576 and 10 NoS0577), 4 responses,
-9 denials and 13 World frames including the rejected selection and one walk.
+9 denials and 20 World frames including the invalid marker, rejected selection and one walk.
 The SQL identity suite also covers duplicate slots, maintenance, case mismatch
 and accounts with banned, unconfirmed or closed authority.
 
-These tests use synthetic accounts and a simulated client. World still uses
-private lab commands for entry, character selection and map messages.
-Compatibility with the game executable remains unverified.
+## Foundation 41.3 — World character screen
+
+Only the private Login route uses the NosGM.LoadTest World codec. It sends the
+session handshake followed by the two numbered account and Gameforge mode
+packets. The marker alone grants no access. The admission runtime consumes the
+permit before the host queries active slots by the admitted account ID.
+
+The probe decodes clist_start, ordered clist rows and clist_end before sending
+select. It checks the exact fixture names, job levels, empty equipment and pet
+fields. Only a listed slot can reach the runtime's SQL ownership recheck.
+OK follows successful reservation. An invalid marker must close without a list
+or permit consumption. Selecting an inactive slot must close without OK and
+release the session.
+
+Coverage ends at OK for the client protocol. The probe then uses the existing
+lab movement and map messages. These synthetic ASCII characters have no gear
+or pets. Real equipment, mates, game_start and the game executable are untested.

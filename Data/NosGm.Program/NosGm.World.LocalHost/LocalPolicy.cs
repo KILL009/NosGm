@@ -9,7 +9,7 @@ using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
 // resolves SQL ownership and atomically consumes the live World permit.
 internal sealed class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
     Func<int, string, bool> allow = null, Action<WorldCharacterBootstrap> verify = null,
-    SemaphoreSlim slots = null, bool sqlLogin = false)
+    SemaphoreSlim slots = null, LocalCharacterScreen screen = null)
     : IModernWorldAdmissionPolicy, IModernWorldMovementPolicy
 {
     public byte MovementSpeed => 10;
@@ -17,7 +17,8 @@ internal sealed class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
 
     public ValueTask<bool> AcceptParameterAsync(ModernTcpConnection connection, int sessionId,
         ushort initialPacketId, CancellationToken token) =>
-        ValueTask.FromResult(sessionId > 0 && connection.NegotiatedWorldSessionId == 0 &&
+        ValueTask.FromResult(sessionId > 0 && (screen == null || initialPacketId == 0) &&
+            connection.NegotiatedWorldSessionId == 0 &&
             IPAddress.IsLoopback(connection.RemoteEndPoint.Address));
 
     // One policy per socket. Bound expensive admission work independently of
@@ -31,6 +32,7 @@ internal sealed class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
     public async ValueTask<WorldEntryDecision> ReadEntryAsync(ModernTcpConnection connection, string frame,
         CancellationToken token)
     {
+        if (screen != null) return screen.ReadEntry(frame, accounts);
         if (!frame.StartsWith("0 enter ", StringComparison.Ordinal) || !accounts.ContainsKey(frame[8..]) ||
             (allow != null && !allow(connection.NegotiatedWorldSessionId, frame[8..])))
             return new WorldEntryDecision(WorldEntryAction.Reject);
@@ -48,23 +50,17 @@ internal sealed class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
     }
 
     public ValueTask<byte?> ReadCharacterSlotAsync(ModernTcpConnection connection, string frame,
-        CancellationToken token) => ValueTask.FromResult<byte?>(frame switch
-        {
-            "1 select 0" => (byte)0,
-            "1 select 1" when sqlLogin => (byte)1,
-            "1 select 2" when sqlLogin => (byte)2,
-            "1 select 3" when sqlLogin => (byte)3,
-            _ => null
-        });
+        CancellationToken token) => ValueTask.FromResult<byte?>(screen != null
+            ? screen.Select(frame) : frame == "1 select 0" ? (byte)0 : null);
 
     public ValueTask AccountReadyAsync(ModernTcpConnection connection, long accountId, CancellationToken token)
-        => ValueTask.CompletedTask;
+        => screen?.ShowAsync(connection, accountId, token) ?? ValueTask.CompletedTask;
     public ValueTask CharacterPreparedAsync(ModernTcpConnection connection, WorldCharacterBootstrap bootstrap,
         CancellationToken token)
     {
         FinishEntry();
         verify?.Invoke(bootstrap);
-        return ValueTask.CompletedTask;
+        return screen?.ConfirmAsync(connection, token) ?? ValueTask.CompletedTask;
     }
     public ValueTask ClosedAsync(ModernTcpConnection connection, TcpCloseReason reason, Result releaseResult)
     {

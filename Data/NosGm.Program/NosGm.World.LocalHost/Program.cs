@@ -154,7 +154,7 @@ try
                         Slot = 0, State = (byte)CharacterState.Active, MapId = 20001, Level = 1, Hp = 100, Mp = 100 });
                     if (sqlLogin && i < 2)
                         db.Character.Add(new Character { Account = account, Name = i == 0 ? "LabSecond" : "LabRetired",
-                            Slot = 1, State = (byte)(i == 0 ? CharacterState.Active : CharacterState.Inactive),
+                            Slot = 1, JobLevel = 2, State = (byte)(i == 0 ? CharacterState.Active : CharacterState.Inactive),
                             MapId = 20001, Level = 1, Hp = 100, Mp = 100 });
                 }
                 db.SaveChanges();
@@ -252,7 +252,8 @@ try
         {
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
             if (!transfer)
-                return ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts, slots: admissionSlots, sqlLogin: sqlLogin), timing);
+                return ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts,
+                    slots: admissionSlots, screen: sqlLogin ? new LocalCharacterScreen(Open) : null), timing);
             ModernWorldSessionAdmission active = null;
             var policy = new LocalPolicy(accounts, (sessionId, name) =>
                 origin.TrySetResult((active, sessionId, name)));

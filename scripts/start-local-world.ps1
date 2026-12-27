@@ -280,7 +280,9 @@ try {
                 @($snapshot.events | Where-Object kind -eq 'NoS0577').Count -ne 10)) {
                 throw "Unexpected Login counters"
             }
-            if ($side -eq 'World' -and ($snapshot.frames -ne 13 -or 'Walk' -notin $snapshot.events.kind)) {
+            if ($side -eq 'World' -and ($snapshot.frames -ne 20 -or 'Walk' -notin $snapshot.events.kind -or
+                @($snapshot.events | Where-Object kind -eq 'Select').Count -ne 4 -or
+                @($snapshot.events | Where-Object kind -eq 'Parameter').Count -ne 5)) {
                 throw "Unexpected World frames"
             }
         }
