@@ -11,12 +11,13 @@ using Auth = NosGm.Cluster.Contracts.Authentication.Runtime.AuthenticationTransp
 using static SyntheticWorldFrames;
 
 if (args.Length != 4 || !Guid.TryParseExact(args[0], "N", out Guid run) || run == Guid.Empty ||
-    !int.TryParse(args[1], out int limit) || limit is < 2 or > 250 ||
+    !int.TryParse(args[1], out int limit) || limit is < 2 or > 252 ||
     args[2] is not ("check" or "transfer" or "handoff" or "authority" or "hold" or "load") || args[3] != "--private") return 2;
 
 bool handoff = args[2] == "handoff";
 bool restart = args[2] == "authority";
-if ((handoff || restart) && limit != 6) return 2;
+bool wave = restart && (limit is 10 or 50 or 252);
+if (((handoff || restart) && !wave && limit != 6) || (!wave && limit > 250)) return 2;
 if (restart && (!Console.IsInputRedirected || !Console.IsOutputRedirected ||
     !Guid.TryParseExact(Environment.GetEnvironmentVariable(LocalIdentity.GenerationVariable), "D", out _))) return 2;
 bool load = args[2] == "load";
@@ -26,8 +27,9 @@ if (load && limit is not (10 or 50 or 84 or 100)) return 2;
 string stage = "start";
 void Require(bool ok, string label)
 {
+    if (ok) return;
     stage = label;
-    if (!ok) throw new InvalidOperationException();
+    throw new InvalidOperationException();
 }
 
 var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "World", "NosGm.World.LocalHost.exe"))
@@ -43,7 +45,8 @@ if (handoff) start.Environment["NOSGM_LAB_HANDOFF"] = "source";
 if (restart) start.Environment["NOSGM_LAB_HANDOFF"] = "catalog";
 start.ArgumentList.Add("--isolated");
 start.ArgumentList.Add(run.ToString("N"));
-start.ArgumentList.Add(limit.ToString());
+if (wave) start.Environment["NOSGM_LAB_RECOVERY_PLAYERS"] = limit.ToString();
+start.ArgumentList.Add((wave ? (limit + 2) / 3 : limit).ToString());
 using var child = Process.Start(start);
 using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(soak ? 35 : load ? 10 : 4));
 var ct = timeout.Token;
@@ -73,11 +76,11 @@ try
     using var registry = new GrpcClusterCommunicationTransport(options);
     int channelIndex = int.Parse(Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") ?? "0");
     Require(channelIndex is >= 0 and <= 2, "channel range");
-    var used = new HashSet<int>();
+    var used = new System.Collections.Concurrent.ConcurrentDictionary<int, byte>();
     int NextSession()
     {
         int id;
-        do { id = RandomNumberGenerator.GetInt32(1000000, 34000000) + channelIndex * 33000000; } while (!used.Add(id));
+        do { id = RandomNumberGenerator.GetInt32(1000000, 34000000) + channelIndex * 33000000; } while (!used.TryAdd(id, 0));
         return id;
     }
     Task Register(int index, int session) => RegisterOn(registry, index, session);
@@ -139,7 +142,7 @@ try
     if (restart)
     {
         stage = "authority recovery";
-        await AuthorityRecovery.Execute(start, child, rows, issuer, login, registry,
+        await AuthorityRecovery.Execute(start, child, sqlPid, rows, issuer, login, registry,
             AuthenticateOn, ConnectAt, NextSession, ct);
         return 0;
     }

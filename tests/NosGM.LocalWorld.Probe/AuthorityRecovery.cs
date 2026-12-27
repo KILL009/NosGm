@@ -7,7 +7,7 @@ using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
 using Auth = NosGm.Cluster.Contracts.Authentication.Runtime.AuthenticationTransportResultCode;
 using static SyntheticWorldFrames;
 
-internal static class AuthorityRecovery
+internal static partial class AuthorityRecovery
 {
     private const string Loopback = "127.0.0.1";
 
@@ -18,7 +18,7 @@ internal static class AuthorityRecovery
         throw new InvalidOperationException();
     }
 
-    internal static async Task Execute(ProcessStartInfo start, Process catalog, List<(string Name, long Id)> rows,
+    internal static async Task Execute(ProcessStartInfo start, Process catalog, int sqlPid, List<(string Name, long Id)> rows,
         GrpcGameforgeAuthenticationTransport issuer, GrpcGameforgeAuthenticationTransport login,
         GrpcClusterCommunicationTransport registry,
         Func<int, GrpcGameforgeAuthenticationTransport, GrpcGameforgeAuthenticationTransport,
@@ -113,6 +113,12 @@ internal static class AuthorityRecovery
 
         try
         {
+            if (rows.Count != 6)
+            {
+                await ExecuteWave(start, catalog, sqlPid, rows, issuer, login, registry, authenticate, connect,
+                    Launch, Positions, Stop, sockets, ct);
+                return;
+            }
             var east = await Launch("east");
             var west = await Launch("west");
             await JoinPair(0, east.Port, false, issuer, login, registry);

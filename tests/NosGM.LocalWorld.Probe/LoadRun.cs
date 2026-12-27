@@ -5,7 +5,7 @@ using static SyntheticWorldFrames;
 
 internal static class LoadRun
 {
-    private sealed class Peer : IDisposable
+    internal sealed class Peer : IDisposable
     {
         public readonly TcpClient Socket = new(AddressFamily.InterNetwork) { NoDelay = true };
         public StreamReader Reader;

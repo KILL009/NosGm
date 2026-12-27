@@ -24,10 +24,16 @@ string stage = "configuration";
 try
 {
     string side = Environment.GetEnvironmentVariable("NOSGM_LAB_HANDOFF");
-    bool recovery = side is "catalog" or "east" or "west";
+    string waveSize = Environment.GetEnvironmentVariable("NOSGM_LAB_RECOVERY_PLAYERS");
+    bool wave = waveSize != null;
+    bool recovery = side is "catalog" or "east" or "west" || (wave && side == "central");
+    int fixturesCount = limit;
+    if (wave && (!recovery || !int.TryParse(waveSize, out fixturesCount) ||
+        fixturesCount is not (10 or 50 or 252) || limit != (fixturesCount + 2) / 3))
+        throw new InvalidOperationException("Invalid private three-channel recovery configuration.");
     if (recovery != (Environment.GetEnvironmentVariable(LocalIdentity.GenerationVariable) != null))
         throw new InvalidOperationException("Recovery requires explicit generation and side.");
-    if (side != null && ((!recovery && side is not ("source" or "target")) || limit != 6 ||
+    if (side != null && ((!recovery && side is not ("source" or "target")) || (!wave && limit != 6) ||
         Environment.GetEnvironmentVariable("NOSGM_LAB_CHANNEL") != null ||
         Environment.GetEnvironmentVariable("NOSGM_MEASURE_WORLD") != "0" ||
         Environment.GetEnvironmentVariable("NOSGM_SHARED_LAB") == "1" ||
@@ -134,7 +140,7 @@ try
                         : "DBCC CHECKIDENT ('dbo.Account', RESEED, 2001); DBCC CHECKIDENT ('dbo.Character', RESEED, 2001);");
                 }
                 string suffix = shared ? seed.ToString() : channelText;
-                for (int i = 0; i < limit; i++)
+                for (int i = 0; i < fixturesCount; i++)
                 {
                     var account = new Account { Name = $"Lab{run.ToString("N")[..8]}{suffix}{i:D3}",
                         Authority = AuthorityType.User, Language = "en" };
@@ -166,25 +172,37 @@ try
         using (var db = Open())
         {
             var all = db.Account.ToList();
-            if (all.Count != limit * (shared ? 3 : 1)) throw new InvalidOperationException("Fixture count");
+            if (all.Count != fixturesCount * (shared ? 3 : 1)) throw new InvalidOperationException("Fixture count");
             foreach (var row in all.Where(r => r.Name.StartsWith(prefix, StringComparison.Ordinal)))
                 accounts.Add(row.Name, row.AccountId);
-            if (accounts.Count != limit) throw new InvalidOperationException("Fixture ownership");
+            if (accounts.Count != fixturesCount) throw new InvalidOperationException("Fixture ownership");
         }
         if (side == "catalog")
         {
-            // Keep the disposable schema alive while both World processes are replaced.
-            // This owner never listens on TCP and only accepts readback and shutdown.
+            // Keep the disposable schema alive while the World processes are replaced.
+            // This owner never listens on TCP. Row blocking is exclusive to the wave test.
             foreach (var pair in accounts) Console.WriteLine($"ROW {pair.Key} {pair.Value}");
+            if (wave)
+            {
+                using var monitor = Open();
+                var pid = monitor.Database.SqlQuery<int>("SELECT CAST(SERVERPROPERTY('ProcessID') AS int)").Single();
+                Console.WriteLine($"SQLPID {pid}");
+            }
             Console.WriteLine("CATALOG");
             Console.Out.Flush();
             while (await Console.In.ReadLineAsync() is string instruction)
             {
                 if (instruction == "stop") return 0;
+                if (wave && instruction.Split(' ') is ["block", var accountText] &&
+                    long.TryParse(accountText, out long held) && accounts.ContainsValue(held))
+                {
+                    await RecoveryCatalog.HoldCheckpointAsync(builder.ConnectionString, held);
+                    continue;
+                }
                 if (instruction != "positions") throw new InvalidOperationException("Unknown catalog request");
                 using var readback = Open();
                 var positions = readback.Character.ToList();
-                if (positions.Count != limit || positions.Any(c => c.MapId != 20001))
+                if (positions.Count != fixturesCount || positions.Any(c => c.MapId != 20001))
                     throw new InvalidOperationException("Unexpected catalog state");
                 Console.WriteLine(string.Join(" ", positions.Select(c => $"{c.AccountId},{c.CharacterId},{c.MapX},{c.MapY}")));
                 Console.Out.Flush();
@@ -202,10 +220,11 @@ try
         }
         using var scope = new RuntimePersistenceScope(() => new NosGmContext(ReadCommittedConnection.Create(runtimeSql)));
         var id = Guid.NewGuid();
-        if (measure) ModernWorldSessionAdmission.EnableLabCheckpointPacing(scope);
+        if (measure || wave) ModernWorldSessionAdmission.EnableLabCheckpointPacing(scope);
+        using var admissionSlots = wave ? new SemaphoreSlim(2, 2) : null;
         var timing = new WorldAdmissionIngressOptions(2, TimeSpan.FromSeconds(30),
             // Leave room for logins, confirmations and release in the shared replay window.
-            TimeSpan.FromMilliseconds(channelText == null ? 1000 : 1750), TimeSpan.FromSeconds(side == null ? 300 : 30));
+            TimeSpan.FromMilliseconds(channelText == null && !wave ? 1000 : 1750), TimeSpan.FromSeconds(side == null || wave ? 300 : 30));
         bool transfer = Environment.GetEnvironmentVariable("NOSGM_LAB_TRANSFER") == "1";
         if (transfer && (measure || shared || channelText != null)) throw new InvalidOperationException();
         var origin = new TaskCompletionSource<(ModernWorldSessionAdmission Admission, int Session, string Name)>(
@@ -215,7 +234,7 @@ try
         {
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
             if (!transfer)
-                return ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts), timing);
+                return ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts, slots: admissionSlots), timing);
             ModernWorldSessionAdmission active = null;
             var policy = new LocalPolicy(accounts, (sessionId, name) =>
                 origin.TrySetResult((active, sessionId, name)));
@@ -223,7 +242,7 @@ try
         }
         stage = "loopback registration";
         await using var server = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0), true,
-            limit, measure && limit >= 84 ? 128 : 64, 65536, TimeSpan.FromSeconds(30), Source);
+            limit, (measure || wave) && limit >= 84 ? 128 : 64, 65536, TimeSpan.FromSeconds(30), Source);
         var drain = new Lazy<Task>(async () => await server.StopAsync());
         long startedRegistration = System.Diagnostics.Stopwatch.GetTimestamp();
         var registration = side == null
@@ -237,7 +256,8 @@ try
             stage = "serving";
             if (shared) File.WriteAllText(Marker($"world-{channel}"), id.ToString("N"));
             if (side != null) Console.WriteLine($"WORLD {id:D}");
-            foreach (var pair in accounts) Console.WriteLine($"ROW {pair.Key} {pair.Value}");
+            if (!wave)
+                foreach (var pair in accounts) Console.WriteLine($"ROW {pair.Key} {pair.Value}");
             Console.WriteLine($"READY {server.LocalEndPoint.Port}");
             Console.Out.Flush();
             // EOF from the supervising process also drains all live connections.
@@ -415,9 +435,17 @@ try
                     using var trace = File.Open(Path.Combine(AppContext.BaseDirectory, "timings.bin"), FileMode.CreateNew, FileAccess.Write);
                     WorldTiming.Export(trace);
                 }
-                using var db = Open();
-                foreach (var row in db.Character.ToList().Where(r => owned.Contains(r.AccountId)))
-                    Console.WriteLine($"SAVED {row.AccountId} {row.MapX} {row.MapY}");
+                if (wave)
+                {
+                    // The independent catalog owner checks every row after all three exits.
+                    if (admissionSlots.CurrentCount != 2) throw new InvalidOperationException("Unreleased admission slot");
+                }
+                else
+                {
+                    using var db = Open();
+                    foreach (var row in db.Character.ToList().Where(r => owned.Contains(r.AccountId)))
+                        Console.WriteLine($"SAVED {row.AccountId} {row.MapX} {row.MapY}");
+                }
             }
             finally
             {

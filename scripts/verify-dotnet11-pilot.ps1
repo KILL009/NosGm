@@ -223,6 +223,11 @@ try {
             if (Test-Path -LiteralPath $certDir) { Remove-Item -LiteralPath $certDir -Recurse -Force }
         }
         Write-Host "[PASS] Foundation 4.0 live .NET 11 gRPC and gRPC-Web mTLS."
+        # Use the same managed certificate generator and pinned SDK. Each wave
+        # owns a fresh LocalDB instance. Keep the full Persistence suite separate.
+        foreach ($clients in 10,50,252) {
+            & ./scripts/start-local-world.ps1 -Connections $clients -Mode authority
+        }
     }
 
     if ($Phase -in @("All", "CoreRuntime")) {

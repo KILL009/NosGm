@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateRange(2,250)][int]$Connections,
+    [Parameter(Mandatory)][ValidateRange(2,252)][int]$Connections,
     [Parameter(Mandatory)][ValidateSet("check","hold","load","transfer","handoff","authority")][string]$Mode,
     [ValidateSet("GRPCWEB","HTTP2")][string]$Wire = "GRPCWEB",
     [switch]$SqlPooling,
@@ -12,7 +12,10 @@ param(
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
-if (($Mode -in 'handoff','authority') -and $Connections -ne 6) { throw "Recovery checks require -Connections 6" }
+$wave = $Mode -eq 'authority' -and $Connections -ne 6
+if ($Mode -eq 'handoff' -and $Connections -ne 6) { throw "Handoff requires -Connections 6" }
+if ($wave -and $Connections -notin 10,50,252) { throw "Authority requires 6 fixtures or a wave of 10, 50 or 252 players" }
+if (-not $wave -and $Connections -gt 250) { throw "Only a three-World authority wave may exceed 250" }
 if ($SharedCatalog -and ($Mode -ne 'load' -or $Channels -ne 3 -or $Connections -notin 10,84)) {
     throw "SharedCatalog requires load with three channels of 10 or 84"
 }
@@ -137,7 +140,7 @@ try {
             $client.Environment["NOSGM_AUTH_GRPC_LIVE_${name}_CERT_PASSWORD"] = [Net.NetworkCredential]::new("",$credentials.$role).Password
         }
     }
-    if ($Mode -eq 'load') {
+    if ($Mode -eq 'load' -or $wave) {
         $server.Environment["Logging__LogLevel__Default"] = "Warning"
         $report = Join-Path $HOME "NosGM-Reports/$run"
         New-Item -ItemType Directory -Path $report | Out-Null
@@ -231,6 +234,7 @@ try {
             $next = Read-AuthorityGeneration $auth
             if ($next -eq $generation) { throw "Authority generation reused" }
             $probe.StandardInput.WriteLine($next)
+            if ($wave) { $probe.StandardInput.WriteLine([string]$auth.Id) }
             $probe.StandardInput.Flush()
             $restarted = $true
         }
@@ -241,6 +245,12 @@ try {
         if (-not $probe.WaitForExit(330000)) { throw "Probe timeout" }
     } else { $probe.WaitForExit() }
     foreach ($p in $probes) { if ($p.ExitCode -ne 0) { throw "Local World probe failed" } }
+    if ($wave) {
+        $result = Get-Content -Raw -LiteralPath (Join-Path $report "recovery.json") | ConvertFrom-Json
+        if (-not $result.passed -or $result.clients -ne $Connections -or $result.channels -ne 3 -or
+            $result.reentryMs.count -ne $Connections -or $result.restored -ne $Connections -or
+            $result.saved -ne $Connections -or $result.released -ne $Connections) { throw "Incomplete recovery report" }
+    }
     if ($Mode -eq 'load') {
         $drives = Get-ChildItem -LiteralPath $report -Recurse -Filter summary.json -File |
             ForEach-Object { (Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json).sqlFiles } |

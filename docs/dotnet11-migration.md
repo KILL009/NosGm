@@ -1255,3 +1255,50 @@ test. The exclusion mechanism covers cooperating processes in this lab on
 one Windows machine. It provides no distributed election or durable SQL
 fence against independent supervisors. This scenario does not establish
 production failover, client compatibility or player capacity.
+
+### Foundation 40.3-E — three-channel recovery during a blocked SQL checkpoint
+
+Use PowerShell 7 on Windows with the pinned SDK and LocalDB. The original
+six-fixture authority check remains in Persistence. The GrpcLive job runs
+the following additional checks in order, each with its own temporary
+instance, certificates, catalog, authority and three leased Worlds.
+
+```powershell
+foreach ($clients in 10,50,252) {
+    pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Mode authority -Connections $clients
+    if ($LASTEXITCODE -ne 0) { throw "Recovery failed at $clients" }
+}
+```
+
+For these three cases the number is the total across all channels.
+The probe submits every player to one queue with at most 12 sign-ins in
+flight. Each lab World admits up to two concurrent account and character
+preparations behind its TCP cap (at most 84 sockets per channel). Admission
+waits expire after ten seconds. Selection and early closure return a slot
+once. Drain verifies all slots returned. There is no retry of an uncertain
+mutation and these controls do not change the default game hosts.
+
+The independent catalog owner checks every player at (1,0), locks a row
+in the private fixture and waits for SQL Server to report the real checkpoint
+query blocked by that session after movement to (2,0). Only then does the
+supervisor kill its authority and start a fresh generation. The catalog
+releases its lock, all former Worlds must exit with code 3, and no position
+may have changed. The probe checks every former session is absent and
+tries a stale login on each replacement. Fresh sessions must see every
+other character on their own map at (1,0) exactly once. A second channel
+cannot admit a connected account. All peers check ordered movement to
+(0,0), followed by full SQL readback, release and process cleanup.
+
+Each successful wave prints a metric and writes `recovery.json` under
+the displayed report directory. Times use the nearest-rank percentiles
+already used by the load probe. `reentryMs` spans the restart request
+through the first map frame for each client, including drain, checks and
+new process startup. `queueMs` starts when the fresh wave is enqueued.
+`serviceMs` starts at dispatch and ends at the first map frame.
+`readyMs` and `drainedMs` use the restart request as their origin.
+CPU milliseconds and sampled working set and private memory peaks cover
+the fresh admission wave through membership and registration checks.
+Samples include both endpoints and a 250 ms timer. Short peaks can be missed.
+The data describes one synthetic recovery per size on one machine. It does
+not measure steady capacity, independent client retries, distributed
+failover, a crash after lease confirmation, or the complete game server.
