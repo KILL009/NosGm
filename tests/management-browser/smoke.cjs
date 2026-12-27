@@ -36,6 +36,9 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
                     inspected:"100",inventoryTruncated:true,activityTruncated:false,
                     signals:[{reason:"RepeatedSlot",slot:"0",itemVNum:"12",amount:"3",id:"fixture"}],
                     activity:[{auditId:"5",occurredAtUtc:new Date().toISOString(),outcome:"Denied"}]}});
+            if(url.pathname==="/api/economy/1001")return reply(200,{data:{hasMore:false,items:[
+                {kind:"Trade",goldDelta:"9007199254740993",bankDelta:"-20",amount:"1",signal:null},
+                {kind:"Purchase",goldDelta:"-2",bankDelta:"0",amount:"2",signal:"StockMismatch",listingId:"45"}]}});
             if (url.pathname === "/api/reviews/101"){
                 if(route.request().method()==="POST"){
                     const body=route.request().postDataJSON();
@@ -145,7 +148,20 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         assert.equal(report.characterId,"9007199254740993");
         assert.equal(report.signals[0].slot,"0");
         await file.delete();
+        await page.locator("[data-view=economy]").click();
+        await page.locator("#target-id").fill("1001");
+        await page.locator("#query-form button").click();
+        await page.getByText("Descuadre de unidades").waitFor();
+        assert.match(await page.locator("#economy-summary").innerText(),/9007199254740991.*Banco -20.*Señales 1/);
+        const economicDownload=page.waitForEvent("download");
+        await page.locator("#export-economy").click();
+        const economicFile=await economicDownload;
+        const economicReport=JSON.parse(fs.readFileSync(await economicFile.path(),"utf8"));
+        assert.equal(economicReport.rows[0].goldDelta,"9007199254740993");
+        assert.equal(economicReport.totals.gold,"9007199254740991");
+        await economicFile.delete();
         await page.locator("[data-view=reviews]").click();
+        assert.equal(await page.locator("#economy-summary").textContent(),"");
         assert.equal(await page.locator("#signals").textContent(),"");
         await page.locator("#target-id").fill("101");
         await page.locator("#query-form button").click();

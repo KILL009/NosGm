@@ -37,3 +37,6 @@
 #case-panel p {color:var(--muted)}
 #signals {padding-left:1.25rem;line-height:1.6}
 #signals li {margin-bottom:.55rem}
+
+#economy-panel {padding:1rem;overflow-wrap:anywhere}
+#economy-summary {margin:0 0 1rem;color:var(--accent)}

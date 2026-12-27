@@ -174,6 +174,29 @@ internal static class ManagementSqlHostChecks
                 try { Require((await gm.GetAsync(url)).StatusCode == HttpStatusCode.Forbidden); }
                 finally { Execute(admin, "UPDATE dbo.StaffPermissionProfile SET PermissionMask=127 WHERE AccountId=1;"); }
             });
+            await Verify("economic history projects both trade sides and four bazaar operations", async () =>
+            {
+                Execute(admin, @"
+INSERT dbo.TradeOperation VALUES(NEWID(),1001,2001,50,40,0,0,20,30,1,1,0,'20260101');
+INSERT dbo.TradeOperation VALUES(NEWID(),2001,1001,50,40,0,0,20,31,1,1,0,'20260102');
+INSERT dbo.BazaarListingOperation VALUES(NEWID(),11,101,1001,NEWID(),NEWID(),12,5,2,3,20,5,40,35,0,'20260103');
+INSERT dbo.BazaarPriceChangeOperation VALUES(NEWID(),11,101,1001,NEWID(),12,2,20,21,'20260104');
+INSERT dbo.BazaarPurchaseOperation VALUES(NEWID(),12,101,1001,2001,NEWID(),14,1,20,50,30,0,0,4,2,1,'20260105');
+INSERT dbo.BazaarRecollectOperation VALUES(NEWID(),11,1001,NEWID(),12,2,1,1,21,2,19,30,49,'20260106');");
+                const string url = "/api/economy/1001";
+                Require((await investigator.GetAsync(url)).StatusCode == HttpStatusCode.Forbidden);
+                Require((await gm.GetAsync("/api/economy/7001")).StatusCode == HttpStatusCode.Forbidden);
+                using var result = JsonDocument.Parse(await gm.GetStringAsync(url + "?size=6"));
+                var rows = result.RootElement.GetProperty("data").GetProperty("items");
+                Require(rows.GetArrayLength() == 6 && rows[0].GetProperty("goldDelta").GetString() == "19" &&
+                    rows[1].GetProperty("signal").GetString() == "StockMismatch" &&
+                    rows[2].GetProperty("kind").GetString() == "PriceChange" &&
+                    rows[3].GetProperty("goldDelta").GetString() == "-5" &&
+                    rows[4].GetProperty("signal").GetString() == "GoldMismatch" &&
+                    rows[4].GetProperty("goldDelta").GetString() == "11" &&
+                    rows[5].GetProperty("goldDelta").GetString() == "-10");
+                Require(Count(admin, "SELECT COUNT(*) FROM dbo.ManagementReadAudit WHERE Operation=8 AND Stage=2 AND Outcome=0") > 0);
+            });
             await Verify("SQL profile revocation while logged in blocks the next HTTP read", async () =>
             {
                 Execute(admin, "UPDATE dbo.StaffPermissionProfile SET IsEnabled=0 WHERE AccountId=1;");

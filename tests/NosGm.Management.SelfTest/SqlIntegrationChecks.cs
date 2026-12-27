@@ -53,7 +53,8 @@ internal static class SqlIntegrationChecks
             Execute(admin, FixtureSchema);
             foreach (string migration in new[] {
                 "20260720_StaffPermissionProfile.sql", "20260720_GmCommandAudit.sql", "20261227_ManagementReadAudit.sql",
-                "20261227_ManagementReadAuditSessionEligibility.sql", "20261228_ManagementReadAuditPermissionReview.sql" })
+                "20261227_ManagementReadAuditSessionEligibility.sql", "20261228_ManagementReadAuditPermissionReview.sql",
+                "20260720_TradeOperation.sql", "20260720_BazaarListingOperation.sql", "20260720_BazaarPurchaseOperation.sql", "20260720_BazaarPriceChangeOperation.sql", "20260720_BazaarRecollectOperation.sql", "20261229_ManagementReadAuditEconomy.sql" })
             {
                 string sql = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SqlMigrations", migration));
                 Execute(admin, sql);
@@ -363,6 +364,11 @@ VALUES (NEWID(),'2026-01-01T00:00:00',1,2,'synthetic','not-returned',2,1,1),
 (NEWID(),'2026-01-03T00:00:00',2,2,'synthetic','not-returned',2,1,1);";
 
     private const string Grants = @"
+GRANT SELECT ON OBJECT::dbo.BazaarListingOperation (OperationId,BazaarItemId,SellerCharacterId,ItemVNum,AmountBefore,ListedAmount,AmountAfter,Tax,GoldBefore,GoldAfter,CompletedAtUtc) TO [mgmt_reader];
+GRANT SELECT ON OBJECT::dbo.BazaarPriceChangeOperation (OperationId,BazaarItemId,SellerCharacterId,ItemVNum,Amount,NewUnitPrice,CompletedAtUtc) TO [mgmt_reader];
+GRANT SELECT ON OBJECT::dbo.BazaarPurchaseOperation (OperationId,BazaarItemId,BuyerCharacterId,ItemVNum,UnitPrice,Amount,GoldBefore,GoldAfter,GoldBankBefore,GoldBankAfter,BazaarAmountBefore,BazaarAmountAfter,CompletedAtUtc) TO [mgmt_reader];
+GRANT SELECT ON OBJECT::dbo.BazaarRecollectOperation (OperationId,BazaarItemId,SellerCharacterId,ItemVNum,UnitPrice,ListingAmount,RemainingAmount,SoldAmount,Tax,Proceeds,GoldBefore,GoldAfter,CompletedAtUtc) TO [mgmt_reader];
+GRANT SELECT ON OBJECT::dbo.TradeOperation (OperationId,FirstCharacterId,SecondCharacterId,FirstGoldBefore,FirstGoldAfter,FirstGoldBankBefore,FirstGoldBankAfter,SecondGoldBefore,SecondGoldAfter,SecondGoldBankBefore,SecondGoldBankAfter,AffectedItemCount,CompletedAtUtc) TO [mgmt_reader];
 GRANT SELECT ON OBJECT::dbo.Account (AccountId,[Name],Authority) TO [mgmt_reader];
 GRANT SELECT ON OBJECT::dbo.[Character] (CharacterId,AccountId,[Name],[Level],JobLevel,HeroLevel) TO [mgmt_reader];
 GRANT SELECT ON OBJECT::dbo.ItemInstance (Id,CharacterId,[Type],[Slot],ItemVNum,Amount) TO [mgmt_reader];

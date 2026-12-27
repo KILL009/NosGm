@@ -43,12 +43,13 @@
           <button data-view="account" aria-pressed="true"><span>◉</span> Cuenta</button>
           <button data-view="characters" aria-pressed="false"><span>≡</span> Personajes de cuenta</button>
           <button data-view="character" aria-pressed="false"><span>◇</span> Personaje</button>
+          <button data-view="economy" aria-pressed="false">Historial económico</button>
           <button data-view="investigation" aria-pressed="false">Investigar personaje</button>
           <button data-view="inventory" aria-pressed="false"><span>▦</span> Inventario</button>
           <button data-view="reviews" aria-pressed="false">Revisión de permisos</button>
           <button data-view="audit" aria-pressed="false"><span>◷</span> Auditoría de comandos</button>
         </nav>
-        <div class="sidebar-foot">NosGM Management<br><span>Foundation 12.0 · local</span></div>
+        <div class="sidebar-foot">NosGM Management<br><span>Foundation 13.0 · local</span></div>
       </aside>
       <div class="workspace">
         <div class="workspace-head"><div><div class="small-title">CENTRO DE INVESTIGACIÓN</div><h1 id="view-title">Consultar cuenta</h1><p id="view-description">Busca una cuenta por su identificador exacto.</p></div></div>
@@ -76,6 +77,10 @@
         </section>
         <section id="result" class="result" aria-live="polite" hidden>
           <div class="result-head"><strong>Resultado</strong><span id="result-count"></span></div>
+          <section id="economy-panel" hidden>
+            <p id="economy-summary"></p>
+            <button type="button" class="secondary" id="export-economy">Descargar página JSON</button>
+          </section>
           <section id="case-panel" hidden>
             <strong id="case-heading"></strong>
             <p id="coverage"></p>

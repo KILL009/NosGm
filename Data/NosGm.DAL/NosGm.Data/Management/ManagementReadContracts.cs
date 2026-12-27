@@ -128,6 +128,24 @@ namespace NosGm.Data.Management
 
     // Trusted data adapter contract. A null access profile means no enabled staff account;
     // a storage error must throw, never masquerade as an empty successful result.
+    public interface IEconomyHistoryStore
+    {
+        IReadOnlyList<EconomyEntry> EconomyHistory(long characterId, int offset, int take);
+    }
+
+    public sealed class EconomyEntry
+    {
+        public Guid OperationId { get; set; }
+        public DateTime CompletedAtUtc { get; set; }
+        public string Kind { get; set; }
+        public decimal? GoldDelta { get; set; }
+        public decimal? BankDelta { get; set; }
+        public long? ListingId { get; set; }
+        public short? ItemVNum { get; set; }
+        public int Amount { get; set; }
+        public string Signal { get; set; }
+    }
+
     public interface IManagementReadStore
     {
         ManagementStaffAccess LoadStaffAccess(long actorId);

@@ -210,6 +210,11 @@ internal static class ManagementHost
             return Results.Json(new { checkMs = timer.ElapsedMilliseconds, sample, validMs });
         })).RequireRateLimiting("api");
 
+        app.MapGet("/api/economy/{id}", (HttpContext context, string id) =>
+            Read(context, service => TryId(id, out long target) && TryPage(context, out int offset, out int size)
+                ? Response(service.EconomyHistory(target, offset, size)) : Failure(400, "InvalidRequest")))
+            .RequireRateLimiting("api");
+
         app.MapGet("/api/investigations/{id}", (HttpContext context, string id) =>
             Read(context, service =>
             {

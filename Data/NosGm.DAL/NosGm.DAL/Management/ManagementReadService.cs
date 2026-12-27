@@ -70,6 +70,12 @@ namespace NosGm.DAL.Management
                 () => _store.FindCharacter(characterId) == null ? null :
                     Page(_store.ListInventory(characterId, type, offset, size + 1), size));
 
+        public ManagementReadResult<ManagementPage<EconomyEntry>> EconomyHistory(long characterId, int offset, int size) =>
+            Execute(ManagementReadOperation.EconomyHistory, characterId,
+                StaffPermission.Investigation | StaffPermission.Economy | StaffPermission.Security,
+                characterId > 0 && ValidPage(offset, size) && _targetScope == ManagementReadTargetScope.LowerAuthorityOrSelf,
+                () => Page(((IEconomyHistoryStore)_store).EconomyHistory(characterId, offset, size + 1), size));
+
         public ManagementReadResult<ManagementPage<ManagementAuditEntry>> GetAudit(long accountId, int offset, int size) =>
             Execute(ManagementReadOperation.CommandAudit, accountId, StaffPermission.Security,
                 accountId > 0 && ValidPage(offset, size),
@@ -178,7 +184,7 @@ namespace NosGm.DAL.Management
             long target, long actorId, AuthorityType actorAuthority)
         {
             long ownerId = operation == ManagementReadOperation.SessionEligibility ? actorId : target;
-            if (operation == ManagementReadOperation.Character || operation == ManagementReadOperation.Inventory)
+            if (operation == ManagementReadOperation.Character || operation == ManagementReadOperation.Inventory || operation == ManagementReadOperation.EconomyHistory)
             {
                 ManagementCharacter character = _store.FindCharacter(target);
                 if (character == null) return (ManagementReadStatus.NotFound, 0);

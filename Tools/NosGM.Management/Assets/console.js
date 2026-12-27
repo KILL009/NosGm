@@ -1,6 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const views = {
+  economy:{title:"Historial económico",description:"Intercambios y bazar por personaje. Los totales cubren solo esta página. Las señales requieren revisión manual.",label:"Identificador de personaje",page:true,path:id=>"/api/economy/"+id},
   investigation:{title:"Investigar personaje",description:"Revisa un inventario y los últimos comandos administrativos de la cuenta. Las señales requieren verificación manual.",label:"Identificador de personaje",inventory:true,path:id=>"/api/investigations/"+id},
   reviews:{title:"Revisión de permisos",description:"Las propuestas requieren otro revisor. No cambian permisos del juego. Últimas 100 solicitudes de las últimas 24 horas. Las pendientes vencen en 30 minutos.",label:"Identificador de cuenta",path:id=>"/api/reviews/"+id},
   server:{title:"Estado del servidor",description:"Cuentas conectadas por canal y memoria del Master en la última muestra.",label:""},
@@ -211,6 +212,8 @@ async function runQuery(){
       $("item-tools").hidden=false;
       $("item-context").textContent="Personaje "+active.target+" · "+types.find(([key])=>key===active.type)[1]+" · Solo esta página";
       filterInventory();
+    }else if(view==="economy"){
+      showEconomy(active,rows,data.data.hasMore);
     }else{
       renderRows(rows);
       $("result-count").textContent=rows.length+" registro(s)";
@@ -222,6 +225,8 @@ async function runQuery(){
 let caseReport=null;
 function clearCase(){
   caseReport=null;
+  $("economy-panel").hidden=true;
+  $("economy-summary").textContent="";
   $("case-panel").hidden=true;
   for(const id of ["case-heading","coverage","signals"])$(id).replaceChildren();
 }
@@ -245,15 +250,31 @@ function showCase(report){
   caseReport=report;
   status("query-status","Consulta registrada. Protege el archivo si lo descargas.");
 }
-$("export-case").addEventListener("click",()=>{
-  if(!caseReport||view!=="investigation"||busy)return;
+function showEconomy(active,rows,hasMore){
+  const names={Trade:"Intercambio",Listing:"Publicación",PriceChange:"Cambio de precio",Purchase:"Compra",Recollect:"Cobro"};
+  const flags={StockMismatch:"Descuadre de unidades",GoldMismatch:"Descuadre de oro",InvalidTrade:"Intercambio irregular",InvalidPrice:"Precio negativo"};
+  const sum=key=>rows.reduce((total,row)=>total+BigInt(row[key]??0),0n).toString();
+  const totals={gold:sum("goldDelta"),bank:sum("bankDelta")};
+  const signals=rows.filter(row=>row.signal).length;
+  $("economy-summary").textContent="Personaje "+active.target+" · Variación de oro "+totals.gold+" · Banco "+totals.bank+" · Señales "+signals;
+  $("economy-panel").hidden=false;
+  $("result-count").textContent=rows.length+" operaciones";
+  renderRows(rows.map(row=>({"Fecha UTC":row.completedAtUtc,"Movimiento":names[row.kind],"Revisión":flags[row.signal]??"—",
+    "Δ oro":row.goldDelta,"Δ banco":row.bankDelta,"Anuncio":row.listingId,"VNum":row.itemVNum,
+    "Unidades o ítems afectados":row.amount,"Operación":row.operationId})));
+  caseReport={characterId:active.target,generatedUtc:new Date().toISOString(),page:page+1,pageSize:active.size,hasMore,totals,signals,rows};
+}
+$("export-economy").addEventListener("click",downloadReport);
+$("export-case").addEventListener("click",downloadReport);
+function downloadReport(){
+  if(!caseReport||!["investigation","economy"].includes(view)||busy)return;
   const link=document.createElement("a");
   const url=URL.createObjectURL(new Blob([JSON.stringify(caseReport,null,2)],{type:"application/json"}));
   link.href=url;
-  link.download="investigacion-"+caseReport.characterId+".json";
+  link.download=(view==="economy"?"economia-":"investigacion-")+caseReport.characterId+".json";
   link.click();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
-});
+}
 const permissions={Investigation:"Investigación",Moderation:"Moderación",Economy:"Economía",Events:"Eventos",Content:"Contenido",Operations:"Operaciones",Security:"Seguridad"};
 for(const [key,name] of Object.entries(permissions))$("permission").add(new Option(name,key));
 let effective=[];
@@ -371,6 +392,7 @@ function relatedActions(item){
     add("Abrir ficha","character",item.characterId);
   }else if(view==="character"){
     add("Ver cuenta","account",item.accountId);
+    add("Ver economía","economy",item.characterId);
     add("Investigar","investigation",item.characterId);
     add("Ver inventario","inventory",item.characterId);
   }
