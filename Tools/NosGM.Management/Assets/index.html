@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NosGM · Consola administrativa</title>
+  <link rel="stylesheet" href="/console.css">
+  <script src="/console.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <div class="brand"><span class="brand-mark">N</span><div><strong>NosGM</strong><span>Consola administrativa</span></div></div>
+      <div class="top-info"><span class="mode"><i></i> Solo lectura</span><span id="session-label" hidden></span><button id="logout" class="secondary" hidden>Cerrar sesión</button></div>
+    </header>
+    <section id="login" class="login">
+      <div class="sign-in">
+        <div class="small-title">ACCESO DEL PERSONAL</div>
+        <h1>Bienvenido a NosGM.</h1>
+        <p>Usa tu clave de acceso administrativo. No introduzcas la contraseña del juego.</p>
+        <form id="login-form">
+          <label for="login-id">ID de cuenta administrativa</label>
+          <input id="login-id" inputmode="numeric" pattern="[0-9]+" required autocomplete="username">
+          <label for="login-key">Clave administrativa</label>
+          <input id="login-key" type="password" required autocomplete="current-password" maxlength="43">
+          <button class="primary" type="submit">Iniciar sesión</button>
+        </form>
+        <p id="login-status" class="status" role="status"></p>
+        <div class="note"><span class="dot"></span> La sesión caduca en 15 minutos. Las consultas admitidas se registran en auditoría.</div>
+      </div>
+      <aside class="login-info">
+        <div class="mini-brand">N<span>OS</span>GM</div>
+        <h2>Visibilidad sin modificar el mundo.</h2>
+        <p>Consulta información autorizada de cuentas, personajes e inventario desde un entorno aislado y de solo lectura.</p>
+        <div class="capabilities"><div>Permisos verificados</div><div>Auditoría persistente</div><div>Acceso HTTPS local</div></div>
+      </aside>
+    </section>
+    <section id="console" class="console" hidden>
+      <aside class="sidebar">
+        <span class="small-title">CONSULTAS</span>
+        <nav aria-label="Consultas administrativas">
+          <button data-view="account" aria-pressed="true"><span>◉</span> Cuenta</button>
+          <button data-view="characters" aria-pressed="false"><span>≡</span> Personajes de cuenta</button>
+          <button data-view="character" aria-pressed="false"><span>◇</span> Personaje</button>
+          <button data-view="inventory" aria-pressed="false"><span>▦</span> Inventario</button>
+          <button data-view="audit" aria-pressed="false"><span>◷</span> Auditoría de comandos</button>
+        </nav>
+        <div class="sidebar-foot">NosGM Management<br><span>Foundation 3.0 · local</span></div>
+      </aside>
+      <div class="workspace">
+        <div class="workspace-head"><div><div class="small-title">CENTRO DE INVESTIGACIÓN</div><h1 id="view-title">Consultar cuenta</h1><p id="view-description">Busca una cuenta por su identificador exacto.</p></div></div>
+        <form id="query-form" class="query">
+          <div class="field"><label for="target-id" id="target-label">Identificador de cuenta</label><input id="target-id" inputmode="numeric" pattern="[0-9]+" required placeholder="Ej. 101"></div>
+          <div id="inventory-field" class="field" hidden><label for="inventory-type">Tipo de inventario</label><select id="inventory-type"></select></div>
+          <div id="size-field" class="field compact" hidden><label for="page-size">Filas</label><select id="page-size"><option>10</option><option selected>25</option><option>50</option><option>100</option></select></div>
+          <button type="submit" class="primary">Consultar</button>
+        </form>
+        <p id="query-status" class="status" role="status">Introduce un identificador para comenzar.</p>
+        <section id="result" class="result" aria-live="polite" hidden>
+          <div class="result-head"><strong>Resultado</strong><span id="result-count"></span></div>
+          <div class="table-scroll"><table><thead id="table-head"></thead><tbody id="table-body"></tbody></table></div>
+          <div class="pagination" id="pagination" hidden><button id="previous" class="secondary">Anterior</button><span id="page-label"></span><button id="next" class="secondary">Siguiente</button></div>
+        </section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -6,9 +6,14 @@ using NosGm.Domain;
 
 namespace NosGm.DAL.Management
 {
+    public enum ManagementReadTargetScope
+    {
+        CapabilityOnly, LowerAuthorityOrSelf
+    }
+
     /// <summary>
-    /// Read-only game-data application boundary. Every admitted access is audited before
-    /// data is read and before a result is returned. No network endpoint.
+    /// Read-only game-data boundary. Every admitted access is audited before
+    /// data is read and before a result is returned.
     /// </summary>
     public sealed class ManagementReadService
     {
@@ -19,15 +24,24 @@ namespace NosGm.DAL.Management
         private readonly IManagementReadStore _store;
         private readonly IManagementReadAuditSink _audit;
         private readonly ManagementReadConcurrencyGate _gate;
+        private readonly ManagementReadTargetScope _targetScope;
 
         public ManagementReadService(IManagementActorContext actor, IManagementReadStore store,
-            IManagementReadAuditSink audit, ManagementReadConcurrencyGate gate)
+            IManagementReadAuditSink audit, ManagementReadConcurrencyGate gate,
+            ManagementReadTargetScope targetScope = ManagementReadTargetScope.CapabilityOnly)
         {
             _actor = actor ?? throw new ArgumentNullException(nameof(actor));
             _store = store ?? throw new ArgumentNullException(nameof(store));
             _audit = audit ?? throw new ArgumentNullException(nameof(audit));
             _gate = gate ?? throw new ArgumentNullException(nameof(gate));
+            if (!Enum.IsDefined(typeof(ManagementReadTargetScope), targetScope))
+                throw new ArgumentOutOfRangeException(nameof(targetScope));
+            _targetScope = targetScope;
         }
+
+        public ManagementReadResult<ManagementSessionEligibility> CheckSessionEligibility() =>
+            Execute(ManagementReadOperation.SessionEligibility, 0, StaffPermission.None, true,
+                () => new ManagementSessionEligibility());
 
         public ManagementReadResult<ManagementAccount> GetAccount(long accountId) =>
             Execute(ManagementReadOperation.Account, accountId, StaffPermission.Investigation, accountId > 0,
@@ -82,7 +96,7 @@ namespace NosGm.DAL.Management
                     _audit.Append(new ManagementReadAuditEvent(requestId, ManagementReadAuditStage.Started,
                         DateTime.UtcNow, actorId, targetId, operation, null));
 
-                    ManagementReadResult<T> result = Evaluate(actorId, identityUnavailable, required, valid, query);
+                    ManagementReadResult<T> result = Evaluate(actorId, identityUnavailable, required, valid, operation, target, query);
 
                     // A result, including a denial, is released only after its outcome is acknowledged.
                     _audit.Append(new ManagementReadAuditEvent(requestId, ManagementReadAuditStage.Completed,
@@ -98,24 +112,44 @@ namespace NosGm.DAL.Management
         }
 
         private ManagementReadResult<T> Evaluate<T>(long? actorId, bool identityUnavailable,
-            StaffPermission required, bool valid, Func<T> query) where T : class
+            StaffPermission required, bool valid, ManagementReadOperation operation, long target, Func<T> query) where T : class
         {
             try
             {
                 if (identityUnavailable) return ManagementReadResult<T>.Failure(ManagementReadStatus.Unavailable);
                 if (!actorId.HasValue) return ManagementReadResult<T>.Failure(ManagementReadStatus.Unauthorized);
 
-                if (!HasAccess(actorId.Value, required))
+                ManagementStaffAccess access = GetAccess(actorId.Value, required);
+                if (access == null)
                     return ManagementReadResult<T>.Failure(ManagementReadStatus.Forbidden);
 
                 if (!valid) return ManagementReadResult<T>.Failure(ManagementReadStatus.InvalidRequest);
+
+                long ownerId = 0;
+                if (_targetScope == ManagementReadTargetScope.LowerAuthorityOrSelf)
+                {
+                    var decision = CheckTarget(operation, target, actorId.Value, access.Authority);
+                    if (decision.Status != ManagementReadStatus.Ok)
+                        return ManagementReadResult<T>.Failure(decision.Status);
+                    ownerId = decision.OwnerId;
+                }
 
                 T value = query();
 
                 // Re-evaluate persisted access before releasing a target result, including NotFound.
                 // This narrows but does not eliminate the in-flight revocation window.
-                if (!HasAccess(actorId.Value, required))
+                access = GetAccess(actorId.Value, required);
+                if (access == null)
                     return ManagementReadResult<T>.Failure(ManagementReadStatus.Forbidden);
+                if (_targetScope == ManagementReadTargetScope.LowerAuthorityOrSelf)
+                {
+                    var decision = CheckTarget(operation, target, actorId.Value, access.Authority);
+                    if (decision.Status != ManagementReadStatus.Ok || decision.OwnerId != ownerId ||
+                        (value is ManagementCharacter character && character.AccountId != ownerId) ||
+                        (value is ManagementPage<ManagementCharacter> characters &&
+                            characters.Items.Any(c => c.AccountId != ownerId)))
+                        return ManagementReadResult<T>.Failure(ManagementReadStatus.Forbidden);
+                }
 
                 return value == null ? ManagementReadResult<T>.Failure(ManagementReadStatus.NotFound) :
                     ManagementReadResult<T>.Success(value);
@@ -126,12 +160,35 @@ namespace NosGm.DAL.Management
             }
         }
 
-        private bool HasAccess(long actorId, StaffPermission required)
+        private ManagementStaffAccess GetAccess(long actorId, StaffPermission required)
         {
             ManagementStaffAccess access = _store.LoadStaffAccess(actorId);
             return access != null && access.ProfileEnabled && IsStaff(access.Authority) &&
-                (access.Permissions & ~StaffPermission.All) == 0 &&
-                (access.Permissions & required) == required;
+                access.Permissions != StaffPermission.None && (access.Permissions & ~StaffPermission.All) == 0 &&
+                (access.Permissions & required) == required ? access : null;
+        }
+
+        private (ManagementReadStatus Status, long OwnerId) CheckTarget(ManagementReadOperation operation,
+            long target, long actorId, AuthorityType actorAuthority)
+        {
+            long ownerId = operation == ManagementReadOperation.SessionEligibility ? actorId : target;
+            if (operation == ManagementReadOperation.Character || operation == ManagementReadOperation.Inventory)
+            {
+                ManagementCharacter character = _store.FindCharacter(target);
+                if (character == null) return (ManagementReadStatus.NotFound, 0);
+                if (character.CharacterId != target || character.AccountId <= 0)
+                    return (ManagementReadStatus.Unavailable, 0);
+                ownerId = character.AccountId;
+            }
+
+            ManagementAccount owner = _store.FindAccount(ownerId);
+            if (owner == null) return (ManagementReadStatus.NotFound, 0);
+            if (owner.AccountId != ownerId || !Enum.IsDefined(typeof(AuthorityType), owner.Authority))
+                return (ManagementReadStatus.Forbidden, 0);
+            // Self is allowed subject to capability checks. Other accounts must be strictly lower.
+            return ownerId == actorId || owner.Authority < actorAuthority
+                ? (ManagementReadStatus.Ok, ownerId)
+                : (ManagementReadStatus.Forbidden, 0);
         }
 
         private static bool IsStaff(AuthorityType authority) =>

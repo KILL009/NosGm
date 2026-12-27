@@ -1,0 +1,7 @@
+{
+  "name": "nosgm-management-browser-check",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "test": "node smoke.cjs" },
+  "devDependencies": { "playwright": "1.62.1" }
+}

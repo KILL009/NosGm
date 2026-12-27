@@ -1,0 +1,78 @@
+using System.Net;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.Data.SqlClient;
+using NosGm.DAL.Management;
+using NosGM.Management;
+
+if (args.SequenceEqual(new[] { "--self-test" }))
+{
+    await ManagementHostSelfTest.Run();
+    return;
+}
+if (args.SequenceEqual(new[] { "--generate-key" }))
+{
+    string key = StaffKeyRegistry.NewToken();
+    Console.WriteLine("Store the access key privately. Configure only its SHA-256 digest.");
+    Console.WriteLine("Access key: " + key);
+    Console.WriteLine("SHA-256: " + StaffKeyRegistry.Digest(key));
+    return;
+}
+if (args.Length != 0 || Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_ENABLE_LOCAL") != "1")
+{
+    Console.Error.WriteLine("Management host disabled. See docs/ManagementToolFoundation.md for local-only setup.");
+    Environment.ExitCode = 1;
+    return;
+}
+
+try
+{
+    if (!int.TryParse(Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_PORT") ?? "7443", out int port) ||
+        port is < 1024 or > 65535)
+        throw new InvalidOperationException("Invalid local port.");
+
+    using var certificate = X509CertificateLoader.LoadPkcs12FromFile(
+        Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_TLS_PFX") ?? throw new InvalidOperationException("TLS certificate required."),
+        Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_TLS_PFX_PASSWORD"));
+    if (!certificate.HasPrivateKey || certificate.NotBefore.ToUniversalTime() > DateTime.UtcNow ||
+        certificate.NotAfter.ToUniversalTime() <= DateTime.UtcNow)
+        throw new InvalidOperationException("Valid TLS private key/certificate required.");
+
+    var keys = StaffKeyRegistry.FromJson(Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_KEYS"));
+    var reader = ValidateConnection("NOSGM_MANAGEMENT_READ_CONNECTION");
+    var writer = ValidateConnection("NOSGM_MANAGEMENT_AUDIT_CONNECTION");
+    if (!string.Equals(reader.DataSource, writer.DataSource, StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(reader.InitialCatalog, writer.InitialCatalog, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(reader.UserID, writer.UserID, StringComparison.OrdinalIgnoreCase))
+        throw new InvalidOperationException("Reader and writer must be distinct SQL principals for the same database.");
+
+    var factory = new ManagementReadFactory(() => new SqlConnection(reader.ConnectionString),
+        () => new SqlConnection(writer.ConnectionString), new ManagementReadConcurrencyGate(),
+        ManagementReadTargetScope.LowerAuthorityOrSelf);
+    var sessions = new ManagementSessions(TimeProvider.System, TimeSpan.FromMinutes(15));
+    var app = ManagementHost.Build(port, certificate, keys, sessions, factory.Create);
+    Console.WriteLine($"NosGM Management listens locally at https://127.0.0.1:{port}. No public bind.");
+    await app.RunAsync();
+}
+catch (Exception)
+{
+    // No input, connection strings, certificate paths, or exception messages in host output.
+    Console.Error.WriteLine("Management host refused startup or encountered an internal error. Check local configuration.");
+    Environment.ExitCode = 1;
+}
+
+static SqlConnectionStringBuilder ValidateConnection(string name)
+{
+    var connection = new SqlConnectionStringBuilder(Environment.GetEnvironmentVariable(name) ??
+        throw new InvalidOperationException("Separate SQL connections required."));
+    // Operator supplies explicit least-privilege SQL identities and a real trusted server certificate.
+    if (string.IsNullOrWhiteSpace(connection.DataSource) || string.IsNullOrWhiteSpace(connection.InitialCatalog) ||
+        string.IsNullOrWhiteSpace(connection.UserID) || string.IsNullOrWhiteSpace(connection.Password) ||
+        string.Equals(connection.UserID, "sa", StringComparison.OrdinalIgnoreCase) ||
+        connection.IntegratedSecurity || connection.TrustServerCertificate ||
+        connection.Encrypt == SqlConnectionEncryptOption.Optional || !string.IsNullOrEmpty(connection.AttachDBFilename))
+        throw new InvalidOperationException("Encrypted least-privilege SQL connection required.");
+    connection.PersistSecurityInfo = false;
+    connection.Enlist = false;
+    connection.ConnectTimeout = 5;
+    return connection;
+}

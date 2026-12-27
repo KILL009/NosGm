@@ -52,7 +52,8 @@ internal static class SqlIntegrationChecks
 
             Execute(admin, FixtureSchema);
             foreach (string migration in new[] {
-                "20260720_StaffPermissionProfile.sql", "20260720_GmCommandAudit.sql", "20261227_ManagementReadAudit.sql" })
+                "20260720_StaffPermissionProfile.sql", "20260720_GmCommandAudit.sql", "20261227_ManagementReadAudit.sql",
+                "20261227_ManagementReadAuditSessionEligibility.sql" })
             {
                 string sql = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SqlMigrations", migration));
                 Execute(admin, sql);
@@ -111,6 +112,32 @@ internal static class SqlIntegrationChecks
                 Failure(Service(2).GetAudit(1, 0, 1), ManagementReadStatus.Forbidden);
                 Failure(Service(6).GetAccount(101), ManagementReadStatus.Forbidden);
                 Failure(Service(1).GetAccount(9999), ManagementReadStatus.NotFound);
+            });
+            Verify("external scope enforces self or strictly lower persisted authority", () =>
+            {
+                var strict = new ManagementReadFactory(() => new SqlConnection(reader), () => new SqlConnection(writer),
+                    gate, ManagementReadTargetScope.LowerAuthorityOrSelf);
+                var gm = strict.Create(new Actor(1));
+                var administrator = strict.Create(new Actor(7));
+                Require(gm.GetAccount(1).Status == ManagementReadStatus.Ok &&
+                    gm.GetAccount(101).Status == ManagementReadStatus.Ok &&
+                    administrator.GetAccount(1).Status == ManagementReadStatus.Ok);
+                Failure(gm.GetAccount(2), ManagementReadStatus.Forbidden);
+                Failure(gm.GetCharacters(7, 0, 5), ManagementReadStatus.Forbidden);
+                Failure(gm.GetCharacter(7001), ManagementReadStatus.Forbidden);
+                Failure(gm.GetInventory(7001, InventoryType.Main, 0, 5), ManagementReadStatus.Forbidden);
+                Failure(gm.GetAudit(2, 0, 5), ManagementReadStatus.Forbidden);
+                Failure(administrator.GetAccount(3), ManagementReadStatus.Forbidden);
+                Failure(gm.GetAudit(999, 0, 5), ManagementReadStatus.NotFound);
+            });
+            Verify("session eligibility is persisted, audited and fails closed", () =>
+            {
+                var strict = new ManagementReadFactory(() => new SqlConnection(reader), () => new SqlConnection(writer),
+                    gate, ManagementReadTargetScope.LowerAuthorityOrSelf);
+                Require(strict.Create(new Actor(1)).CheckSessionEligibility().Status == ManagementReadStatus.Ok);
+                Failure(strict.Create(new Actor(4)).CheckSessionEligibility(), ManagementReadStatus.Forbidden);
+                Failure(strict.Create(new Actor(5)).CheckSessionEligibility(), ManagementReadStatus.Forbidden);
+                Require(Count(admin, "SELECT COUNT(*) FROM dbo.ManagementReadAudit WHERE Stage=2 AND Operation=6;") == 3);
             });
             Verify("SQL revocation and recovery on the same service", () =>
             {
@@ -317,11 +344,11 @@ CREATE TABLE dbo.ItemInstance
     private const string Seed = @"
 INSERT dbo.Account (AccountId,[Name],Authority,[Password]) VALUES
 (1,'staff-all',2,NULL),(2,'staff-investigation',2,NULL),(3,'staff-no-profile',4,NULL),
-(4,'non-staff',0,NULL),(5,'staff-disabled',3,NULL),(6,'staff-security',2,NULL),
+(4,'non-staff',0,NULL),(5,'staff-disabled',3,NULL),(6,'staff-security',2,NULL),(7,'staff-admin',3,NULL),
 (101,'synthetic-target',0,'synthetic-not-a-real-secret'),(102,'synthetic-other',0,NULL);
 INSERT dbo.StaffPermissionProfile (AccountId,PermissionMask,IsEnabled) VALUES
-(1,127,1),(2,1,1),(4,127,1),(5,127,0),(6,64,1);
-INSERT dbo.[Character] VALUES (1001,101,'synthetic-char',10,5,0),(1002,101,NULL,11,6,1),(2001,102,'other-char',12,7,0);
+(1,127,1),(2,1,1),(4,127,1),(5,127,0),(6,64,1),(7,127,1);
+INSERT dbo.[Character] VALUES (1001,101,'synthetic-char',10,5,0),(1002,101,NULL,11,6,1),(2001,102,'other-char',12,7,0),(7001,7,'staff-char',12,7,0);
 INSERT dbo.ItemInstance VALUES
 (NEWID(),1001,1,3,12,4),(NEWID(),1001,1,1,13,2),(NEWID(),1001,2,0,14,1),(NEWID(),2001,1,0,15,1);
 INSERT dbo.GmCommandAudit (CorrelationId, OccurredAtUtc, AccountId, Authority, CommandHeader, CommandText, RequiredAuthority, Outcome, ChannelId)

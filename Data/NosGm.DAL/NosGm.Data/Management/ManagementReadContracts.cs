@@ -49,6 +49,12 @@ namespace NosGm.Data.Management
         bool TryGetAuthenticatedAccountId(out long accountId);
     }
 
+    // Identity eligibility only; no account projection or credential is returned.
+    public sealed class ManagementSessionEligibility
+    {
+        public bool Enabled => true;
+    }
+
     public sealed class ManagementStaffAccess
     {
         public ManagementStaffAccess(AuthorityType authority, bool profileEnabled, StaffPermission permissions)

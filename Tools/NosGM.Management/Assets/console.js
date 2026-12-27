@@ -1,0 +1,51 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const views = {
+  account: {title:"Consultar cuenta", description:"Busca una cuenta por su identificador exacto.", label:"Identificador de cuenta", path:id=>"/api/accounts/"+id},
+  characters: {title:"Personajes de cuenta", description:"Lista los personajes persistidos asociados a una cuenta.", label:"Identificador de cuenta", path:id=>"/api/accounts/"+id+"/characters", page:true},
+  character: {title:"Consultar personaje", description:"Revisa los datos básicos y niveles de un personaje.", label:"Identificador de personaje", path:id=>"/api/characters/"+id},
+  inventory: {title:"Consultar inventario", description:"Consulta objetos persistidos por personaje y tipo de inventario.", label:"Identificador de personaje", path:id=>"/api/characters/"+id+"/inventory", page:true, inventory:true},
+  audit: {title:"Auditoría de comandos", description:"Consulta los resultados de comandos administrativos asociados a una cuenta.", label:"Identificador de cuenta", path:id=>"/api/accounts/"+id+"/command-audit", page:true}
+};
+const types = [["Equipment","Equipo"],["Main","Principal"],["Etc","Otros"],["Miniland","Miniland"],["Specialist","Especialista"],["Costume","Disfraces"],["Wear","Equipado"],["Bazaar","Bazar"],["Warehouse","Almacén"],["FamilyWareHouse","Almacén familiar"],["PetWarehouse","Almacén mascota"],["Raid","Raid"]];
+for(let i=0;i<10;i++) types.push([["First","Second","Third","Fourth","Fifth","Sixth","Seventh","Eighth","Ninth","Tenth"][i]+"PartnerInventory","Compañero "+(i+1)]);
+for(const [value,label] of types){const option=document.createElement("option");option.value=value;option.textContent=label;$("inventory-type").append(option);}
+$("inventory-type").value="Main";
+const labels={accountId:"Cuenta",characterId:"Personaje",name:"Nombre",authority:"Autoridad",level:"Nivel",jobLevel:"Profesión",heroLevel:"Héroe",id:"Instancia",type:"Tipo",slot:"Ranura",itemVNum:"Objeto",amount:"Cantidad",auditId:"Auditoría",occurredAtUtc:"Fecha UTC",outcome:"Resultado"};
+let view="account",page=0,lastQuery=null,busy=false,sessionGeneration=0,queryGeneration=0;
+let controller=null;
+function status(id,message,error=false){const element=$(id);element.textContent=message;element.classList.toggle("error",error);}
+function clearResult(){queryGeneration++;controller?.abort();controller=null;busy=false;lastQuery=null;$("result").hidden=true;$("table-head").replaceChildren();$("table-body").replaceChildren();$("query-form").querySelector("button").disabled=false;$("next").disabled=true;$("previous").disabled=true;}
+function showSession(session){sessionGeneration++;clearResult();$("login").hidden=true;$("console").hidden=false;$("logout").hidden=false;$("session-label").hidden=false;$("session-label").textContent="Cuenta "+session.accountId;$("login-key").value="";status("login-status","");}
+function hideSession(message=""){sessionGeneration++;clearResult();$("login").hidden=false;$("console").hidden=true;$("logout").hidden=true;$("session-label").hidden=true;$("login-key").value="";status("login-status",message,!!message);}
+async function request(path,options={}){const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options});let data=null;if(response.headers.get("content-type")?.includes("application/json")) data=await response.json();return {response,data};}
+function mutation(body){return {method:"POST",headers:{"Content-Type":"application/json","X-NosGM-Request":"management"},body:JSON.stringify(body)};}
+async function checkSession(){const generation=sessionGeneration;try{const {response,data}=await request("/api/session");if(generation!==sessionGeneration)return;if(response.ok&&data){showSession(data);}else if(!$("console").hidden){hideSession("La sesión ha caducado. Inicia sesión nuevamente.");}}catch{if(generation===sessionGeneration)hideSession("El servicio no está disponible.");}}
+$("login-form").addEventListener("submit",async event=>{
+  event.preventDefault();const button=event.currentTarget.querySelector("button");button.disabled=true;status("login-status","Verificando acceso…");
+  const accountId=$("login-id").value.trim(),key=$("login-key").value;$("login-key").value="";
+  try{const {response,data}=await request("/api/session/login",mutation({accountId,key}));if(response.ok&&data)showSession(data);else status("login-status",response.status===429?"Demasiados intentos. Espera un minuto.":"No se pudo iniciar sesión.",true);}
+  catch{status("login-status","El servicio no está disponible.",true);}finally{button.disabled=false;}
+});
+$("logout").addEventListener("click",async()=>{const button=$("logout");button.disabled=true;try{const {response}=await request("/api/session/logout",mutation({}));if(response.ok||response.status===401)hideSession();else status("query-status","No se pudo cerrar la sesión; inténtalo nuevamente.",true);}catch{status("query-status","No se pudo cerrar la sesión; inténtalo nuevamente.",true);}finally{button.disabled=false;}});
+function selectView(key){view=key;clearResult();page=0;const settings=views[key];$("view-title").textContent=settings.title;$("view-description").textContent=settings.description;$("target-label").textContent=settings.label;$("target-id").value="";$("inventory-field").hidden=!settings.inventory;$("size-field").hidden=!settings.page;for(const button of document.querySelectorAll("[data-view]"))button.setAttribute("aria-pressed",String(button.dataset.view===key));status("query-status","Introduce un identificador para comenzar.");}
+for(const button of document.querySelectorAll("[data-view]"))button.addEventListener("click",()=>selectView(button.dataset.view));
+$("query-form").addEventListener("submit",event=>{event.preventDefault();if(busy)return;const target=$("target-id").value.trim();if(!/^[0-9]+$/.test(target)){status("query-status","Identificador no válido.",true);return;}page=0;lastQuery={view,target,type:$("inventory-type").value,size:Number($("page-size").value)};runQuery();});
+$("previous").addEventListener("click",()=>{if(!busy&&lastQuery&&page>0){page--;runQuery();}});
+$("next").addEventListener("click",()=>{if(!busy&&lastQuery){page++;runQuery();}});
+async function runQuery(){
+  if(!lastQuery||busy)return;const active=lastQuery,generation=++queryGeneration,session=sessionGeneration;controller?.abort();controller=new AbortController();const signal=controller.signal;
+  const settings=views[active.view];let path=settings.path(encodeURIComponent(active.target));if(settings.page){const params=new URLSearchParams({offset:String(page*active.size),size:String(active.size)});if(settings.inventory)params.set("type",active.type);path+="?"+params;}
+  busy=true;$("query-form").querySelector("button").disabled=true;$("previous").disabled=true;$("next").disabled=true;$("result").hidden=true;status("query-status","Consultando…");
+  try{
+    const {response,data}=await request(path,{signal});if(generation!==queryGeneration||session!==sessionGeneration)return;
+    if(response.status===401){hideSession("La sesión ha caducado. Inicia sesión nuevamente.");return;}
+    if(!response.ok||!data){const messages={400:"Consulta no válida.",403:"No tienes permiso para esta consulta.",404:"No se encontró el registro.",429:"Límite temporal de consultas alcanzado.",503:"Servicio no disponible o consulta no admitida."};status("query-status",messages[response.status]||"No fue posible realizar la consulta.",true);return;}
+    const rows=settings.page?data.data.items:[data.data];renderRows(rows);$("result-count").textContent=rows.length+" registro(s)";$("result").hidden=false;$("pagination").hidden=!settings.page;$("page-label").textContent="Página "+(page+1);$("previous").disabled=page===0;$("next").disabled=!data.data.hasMore||(page+1)*active.size>10000;status("query-status","Consulta registrada.");
+  }catch(error){if(error.name!=="AbortError"&&generation===queryGeneration)status("query-status","No fue posible realizar la consulta.",true);}
+  finally{if(generation===queryGeneration){busy=false;$("query-form").querySelector("button").disabled=false;}}
+}
+function renderRows(rows){const head=$("table-head"),body=$("table-body");head.replaceChildren();body.replaceChildren();if(!rows.length){const row=document.createElement("tr"),cell=document.createElement("td");cell.textContent="No hay registros en esta página.";row.append(cell);body.append(row);return;}const keys=Object.keys(rows[0]);const header=document.createElement("tr");for(const key of keys){const th=document.createElement("th");th.scope="col";th.textContent=labels[key]||key;header.append(th);}head.append(header);for(const item of rows){const row=document.createElement("tr");for(const key of keys){const td=document.createElement("td");td.textContent=item[key]??"—";row.append(td);}body.append(row);}}
+checkSession();setInterval(()=>{if(!$("console").hidden){const generation=sessionGeneration;request("/api/session").then(({response})=>{if(generation===sessionGeneration&&response.status===401)hideSession("La sesión ha caducado. Inicia sesión nuevamente.");}).catch(()=>{});}},30000);
+
+window.addEventListener("pageshow",event=>{if(event.persisted){hideSession();checkSession();}});

@@ -1,9 +1,11 @@
-# Management Tool Foundation 2.0
+# Management Tool Foundation 3.0
 
 Independent staff application boundary for the existing NosGM SQL Server schema.
 It does not contain or restore an external application's database. Game data
 remains strictly read-only; the only write surface is an append-only audit
-table. No network listener, UI, game data mutation or deployment is introduced.
+table. Foundation 3.0 adds an explicitly enabled loopback-only HTTPS host and
+an original embedded Spanish console. No public bind, game data mutation,
+server configuration change or deployment is introduced.
 
 ## Components and composition
 
@@ -30,7 +32,14 @@ required known permission bits. No DEV fallback. Re-check persisted access
 after fetching target data and before attempting to record the outcome; failures
 or revocation discard any payload. This narrows, but does not eliminate, the
 in-flight revocation window: authorization and audit acknowledgement are not a
-single transaction. Existing command authorization elsewhere is unchanged.
+single transaction. Existing command authorization elsewhere is unchanged. The HTTP host opts into
+LowerAuthorityOrSelf target scope: a current, known account is required, and
+non-self targets must have strictly lower persisted authority. Character and
+inventory owners are resolved and rechecked within the audited boundary.
+Historical deleted-account command audit remains available only to the existing
+capability-only in-process service, not to the HTTP console. No request may
+choose its own actor or scope. Checks narrow but do not eliminate concurrent
+role, ownership, or session changes.
 
 | Operation | Permission | Data |
 |---|---|---|
@@ -50,7 +59,8 @@ HasMore); offset pagination is not snapshot-consistent during mutations.
 
 Apply the **new, explicit** migration
 `Database/Migrations/20261227_ManagementReadAudit.sql` before any trusted host
-uses the factory. No code applies it automatically. Each admitted attempt has
+uses the factory. Apply `Database/Migrations/20261227_ManagementReadAuditSessionEligibility.sql`
+next for the new SessionEligibility audit operation. No code applies it automatically. Each admitted attempt has
 a server-generated correlation ID and two append-only stages: Started (before
 any authorization/game-data SQL) and Completed (before a result may leave the
 boundary). The primary key is (RequestId, Stage). Completion stores the result
@@ -62,7 +72,9 @@ whose delayed durability is not explicitly disabled. Production deployment
 must configure retention/backups.
 
 Metadata: actor ID only from trusted context; positive target ID only when an
-authenticated actor is known; operation, UTC timestamp, stage and outcome.
+authenticated actor is known; operation, UTC timestamp, stage and outcome. Successful credential verification triggers an audited
+persisted session-eligibility check before issuing a session; its target is null.
+Incorrect keys and transport-rejected requests never reach the database.
 The audit sink never gets names, passwords, raw requests, commands, IPs or SQL
 exception details. Unauthenticated traffic uses one gate bucket. Saturated
 requests are rejected with Unavailable without hitting either database; gate
@@ -83,8 +95,8 @@ a disposable SQL Server 2022 Developer container with a random masked
 credential, loopback-only published port, unique test database and independent
 column-scoped reader and INSERT-only writer users. No production configuration is
 read. The harness tests a minimal account/character/item schema slice matching
-the current EF types and applies the real staff profile, command audit and new
-management audit migrations twice. It verifies projections, stable pages,
+the current EF types and applies the real staff profile, command audit, management audit and
+session-eligibility migrations twice. It verifies projections, stable pages,
 permissions, revocation, exceptions, SQL grants, concurrent actors, correlated
 rows and durable start with failed completion. It cleans up the fixture and
 container. This is not a full real-server gameplay, production-schema migration,
@@ -98,14 +110,96 @@ The CI job launches the resulting executable with `--sql-integration` and
 ephemeral environment variables. It refuses arbitrary host/database connection
 strings and requires explicit isolation and a loopback port.
 
-## Remaining gates before external host integration
+## Local HTTPS console
 
-1. Trusted request-scoped authenticated identity, secure transport, session
-   lifetime, separate DB credentials and review target-level staff-account policy.
-2. Green isolated SQL Server integration, Windows/legacy build and all security
-   checks. Review actual deployment database schema and migration separately.
-3. Operational audit retention, restricted review access, alert on orphaned
-   Started records and database outage, per-actor transport rate limits, diagnostic
-   monitoring and distributed concurrency if multiple hosts expose the tool.
-4. Explicit approval before deploying, exposing a network API or connecting to
-   real NosGM data. No merge/deploy as part of this foundation.
+The separate .NET 10 host in `Tools/NosGM.Management` source-links the real
+production policy, DTOs and SQL adapters; it does not duplicate the policy or
+change the legacy .NET Framework target. It serves a same-origin embedded
+console with account, character, inventory and command-audit views; no mutation
+routes, externally loaded assets, third-party scripts, browser-stored credential,
+or CORS policy. It preserves 64-bit IDs as JSON strings. All displayed response
+fields are inserted as text, not HTML.
+
+- Disabled unless explicitly opted in. Bound only to 127.0.0.1 over HTTPS, exact
+  Host and Origin checks, no forwarded identity, no config-based endpoint overrides.
+- Generate separate high-entropy operator keys locally (never game passwords).
+  Registry contains SHA-256 digests and provisioned account IDs, not raw keys.
+  Credential lookup uses fixed-time digest comparison and persisted, audited
+  GM/ADMIN/DEV role + enabled nonempty known capability profile.
+- Random 256-bit session tokens, digest-only server memory storage; one session
+  per account, absolute 15-minute lifetime, revocation on logout/rotation,
+  128 total, no refresh or persistence across process restart. Cookie has
+  Secure, HttpOnly, SameSite=Strict and __Host- prefix. POST requests require
+  exact same Origin and X-NosGM-Request header. Session is rechecked after reads.
+- No-store responses, restrictive CSP and frame denial, bounded headers/body,
+  10 login attempts/minute globally (loopback), 120 API requests/minute per
+  authenticated account, 30/minute unauthenticated; no queues. Existing
+  shared read gate remains 32 total / 4 per actor. Rate/identity rejection
+  before the audited service does not generate a database audit record.
+
+### Operator setup (only a separately reviewed isolated database)
+
+1. Provision an actual trusted local TLS PFX with IP SAN 127.0.0.1 and private
+   key. Do not disable TLS verification. The SQL Server certificate must
+   also validate normally; a trusted administrator supplies distinct
+   column-scoped read-only and INSERT-only SQL logins (not sa or integrated
+   privileged login). The host validates the explicit encrypted connection
+   configuration; actual grants are a deployment responsibility.
+2. Apply the audit migrations explicitly to the isolated database; provision
+   staff permission profiles through the existing authorized process.
+3. Generate a separate key locally with:
+   ```sh
+   dotnet run --project Tools/NosGM.Management/NosGM.Management.csproj -c Release -- --generate-key
+   ```
+   The key is shown **once**; store privately and configure only its digest.
+   Do not use this command in CI, chat, or shared logs.
+4. Set process environment variables (no committed values):
+   - NOSGM_MANAGEMENT_ENABLE_LOCAL=1 (explicit opt-in).
+   - NOSGM_MANAGEMENT_PORT (default 7443, loopback only).
+   - NOSGM_MANAGEMENT_TLS_PFX and NOSGM_MANAGEMENT_TLS_PFX_PASSWORD
+     (local certificate path and optional secret).
+   - NOSGM_MANAGEMENT_KEYS: JSON array of objects with string
+     accountId and keySha256 fields. Use generated digests and authorized IDs.
+     Limit 128; no duplicate IDs or keys.
+   - NOSGM_MANAGEMENT_READ_CONNECTION and NOSGM_MANAGEMENT_AUDIT_CONNECTION:
+     distinct SQL-authenticated encrypted connection strings for the same
+     reviewed database, with valid server certificate, no attach-file or
+     TrustServerCertificate bypass. Never use production credentials for tests.
+5. Run `dotnet run --project Tools/NosGM.Management/NosGM.Management.csproj -c Release`,
+   then open https://127.0.0.1:7443 (or configured port). It does not run
+   migrations or automatically connect to any preexisting configuration.
+   Connection factories open SQL only when an audited request is admitted.
+
+### Host verification
+
+```sh
+dotnet run --project Tools/NosGM.Management/NosGM.Management.csproj -c Release -- --self-test
+```
+
+This launches the actual host on an ephemeral loopback HTTPS port with a
+freshly generated pinned test certificate, synthetic credentials and game data,
+then exercises HTTP endpoints and closes the server. It does not use the
+operator environment or SQL credentials. CI also runs the actual isolated SQL
+Server integration suite, including strict target policy and eligibility.
+A separate, locked Playwright browser smoke check in CI uses the actual embedded
+assets and synthetic intercepted API responses to verify the login, session
+cleanup, text-only rendering, character table and mobile layout; uploads
+synthetic desktop/mobile screenshots. It cannot reach external sites.
+Neither suite connects to the real game server. The combined host + real DB
+deployment is not approved.
+
+## Remaining gates before any nonlocal or production use
+
+- Green host, isolated SQL Server, legacy Windows and all existing security
+  checks. Review actual deployment schema and both migrations independently.
+- Independently provision and inspect real grants, TLS trust, identity/key
+  provisioning and rotation process (consider centrally managed SSO/MFA before
+  any network-facing deployment); no public bind or trusted reverse proxy
+  integration in this phase.
+- Operational audit retention/backups, restricted review access, alert on
+  incomplete Started records and database outage; separate durable security
+  telemetry for invalid-key attempts, transport rejections and logout;
+  distributed/session rate limits if multi-host.
+- Final target/ownership checks and session revalidation narrow race windows
+  but do not create a single transactional authorization barrier.
+- Obtain explicit approval before deployment or touching real NosGM data.

@@ -22,6 +22,45 @@ jobs:
       - name: Run production policy and SQL adapter with synthetic data
         run: dotnet run --project tests/NosGm.Management.SelfTest/NosGm.Management.SelfTest.csproj --configuration Release
 
+  https-host:
+    name: Management HTTPS host self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Run actual loopback HTTPS host with synthetic identities and data
+        run: dotnet run --project Tools/NosGM.Management/NosGM.Management.csproj -c Release -- --self-test
+
+  browser-console:
+    name: Management console browser smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tests/management-browser
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install locked browser test dependencies without package scripts
+        run: npm ci --ignore-scripts
+      - name: Ensure browser is available
+        shell: bash
+        run: |
+          if ! command -v google-chrome >/dev/null && ! command -v google-chrome-stable >/dev/null && ! command -v chromium >/dev/null; then
+            npx --no-install playwright install --with-deps chromium
+          fi
+      - name: Verify original embedded UI against synthetic API fixtures
+        run: npm test
+      - name: Upload synthetic desktop and mobile previews
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: management-console-preview
+          path: ${{ runner.temp }}/nosgm-management-preview
+          if-no-files-found: ignore
+
   sql-integration:
     name: Isolated SQL Server management integration
     runs-on: ubuntu-latest

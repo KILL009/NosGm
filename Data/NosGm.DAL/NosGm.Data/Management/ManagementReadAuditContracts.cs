@@ -4,7 +4,7 @@ namespace NosGm.Data.Management
 {
     public enum ManagementReadOperation : byte
     {
-        Account = 1, Character = 2, AccountCharacters = 3, Inventory = 4, CommandAudit = 5
+        Account = 1, Character = 2, AccountCharacters = 3, Inventory = 4, CommandAudit = 5, SessionEligibility = 6
     }
 
     public enum ManagementReadAuditStage : byte

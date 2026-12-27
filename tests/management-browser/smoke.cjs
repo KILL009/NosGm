@@ -1,0 +1,70 @@
+"use strict";
+const { chromium } = require("playwright");
+const fs = require("node:fs");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const assets = path.resolve(__dirname, "../../Tools/NosGM.Management/Assets");
+const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-management-preview");
+
+(async () => {
+    fs.mkdirSync(output, { recursive: true });
+    const executablePath = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"]
+        .find(p => fs.existsSync(p));
+    const browser = await chromium.launch({ ...(executablePath ? { executablePath } : {}), headless: true });
+    try {
+        const page = await browser.newPage({ viewport: { width: 1365, height: 900 }, deviceScaleFactor: 1 });
+        let session = false;
+        const errors = [];
+        page.on("pageerror", error => errors.push(error.message));
+        // Browser-only fixture, never a network listener or real backend. Use the actual embedded assets.
+        await page.route("https://127.0.0.1:7443/**", async route => {
+            const url = new URL(route.request().url());
+            const local = { "/": ["index.html", "text/html"], "/console.css": ["console.css", "text/css"],
+                "/console.js": ["console.js", "text/javascript"] }[url.pathname];
+            if (local) return route.fulfill({ status: 200, contentType: local[1], body: fs.readFileSync(path.join(assets, local[0]), "utf8"),
+                headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'" } });
+            const reply = (status, value) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(value) });
+            if (url.pathname === "/api/session/login") {
+                session = true;
+                return reply(200, { accountId: "42", expiresAt: new Date(Date.now() + 900000).toISOString() });
+            }
+            if (url.pathname === "/api/session") return reply(session ? 200 : 401, session ? { accountId: "42" } : { status: "Unauthorized" });
+            if (url.pathname === "/api/session/logout") { session = false; return route.fulfill({ status: 204 }); }
+            if (!session) return reply(401, { status: "Unauthorized" });
+            if (url.pathname === "/api/accounts/101") return reply(200,
+                { status: "Ok", data: { accountId: "101", name: "<img src=x onerror=alert(1)>", authority: "User" } });
+            if (url.pathname === "/api/accounts/101/characters") return reply(200,
+                { status: "Ok", data: { hasMore: false, items: [{ characterId: "1001", accountId: "101",
+                    name: "Prueba sintética", level: "81", jobLevel: "50", heroLevel: "15" }] } });
+            return reply(404, { status: "NotFound" });
+        });
+        // Refuse any off-origin requests: screenshots cannot retrieve external content.
+        await page.route(url => url.origin !== "https://127.0.0.1:7443", route => route.abort());
+        await page.goto("https://127.0.0.1:7443/");
+        await page.locator("#login").waitFor({ state: "visible" });
+        await page.screenshot({ path: path.join(output, "login.png"), fullPage: true });
+        await page.locator("#login-id").fill("42");
+        await page.locator("#login-key").fill("A".repeat(43)); // synthetic browser fixture, not a credential
+        await page.getByRole("button", { name: "Iniciar sesión" }).click();
+        await page.locator("#console").waitFor({ state: "visible" });
+        assert.equal(await page.locator("#login-key").inputValue(), "");
+        await page.locator("#target-id").fill("101");
+        await page.getByRole("button", { name: "Consultar", exact: true }).click();
+        await page.locator("#result").waitFor({ state: "visible" });
+        assert.match(await page.locator("#table-body").innerText(), /<img src=x onerror=alert\(1\)>/);
+        assert.equal(await page.locator("#table-body img").count(), 0);
+        await page.getByRole("button", { name: "Personajes de cuenta" }).click();
+        await page.locator("#target-id").fill("101");
+        await page.getByRole("button", { name: "Consultar", exact: true }).click();
+        await page.getByText("Prueba sintética").waitFor();
+        await page.screenshot({ path: path.join(output, "console.png"), fullPage: true });
+        await page.setViewportSize({ width: 390, height: 844 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+        await page.screenshot({ path: path.join(output, "mobile.png"), fullPage: true });
+        await page.getByRole("button", { name: "Cerrar sesión" }).click();
+        await page.locator("#login").waitFor({ state: "visible" });
+        assert.equal(await page.locator("#table-body").innerText(), "");
+        assert.deepEqual(errors, []);
+        console.log("PASS browser fixture: login, key cleanup, literal untrusted text, character page, mobile overflow and logout.");
+    } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -12,16 +12,19 @@ namespace NosGm.DAL.Management
         private readonly ManagementReadDAO _store;
         private readonly ManagementReadAuditDAO _audit;
         private readonly ManagementReadConcurrencyGate _gate;
+        private readonly ManagementReadTargetScope _targetScope;
 
         public ManagementReadFactory(Func<DbConnection> readConnectionFactory,
-            Func<DbConnection> auditConnectionFactory, ManagementReadConcurrencyGate gate)
+            Func<DbConnection> auditConnectionFactory, ManagementReadConcurrencyGate gate,
+            ManagementReadTargetScope targetScope = ManagementReadTargetScope.CapabilityOnly)
         {
             _store = new ManagementReadDAO(readConnectionFactory);
             _audit = new ManagementReadAuditDAO(auditConnectionFactory);
             _gate = gate ?? throw new ArgumentNullException(nameof(gate));
+            _targetScope = targetScope;
         }
 
         public ManagementReadService Create(IManagementActorContext authenticatedActor) =>
-            new ManagementReadService(authenticatedActor, _store, _audit, _gate);
+            new ManagementReadService(authenticatedActor, _store, _audit, _gate, _targetScope);
     }
 }
