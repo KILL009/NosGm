@@ -1,0 +1,23 @@
+name: Management read foundation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  self-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Run production policy and SQL adapter with synthetic data
+        run: dotnet run --project tests/NosGm.Management.SelfTest/NosGm.Management.SelfTest.csproj --configuration Release

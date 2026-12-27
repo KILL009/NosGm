@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Data/NosGm.Domain/AuthorityType.cs" Link="Production/AuthorityType.cs" />
+    <Compile Include="../../Data/NosGm.Domain/InventoryType.cs" Link="Production/InventoryType.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.Data/Management/ManagementReadContracts.cs" Link="Production/ManagementReadContracts.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.DAL/Management/ManagementReadService.cs" Link="Production/ManagementReadService.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.DAL.DAO/ManagementReadDAO.cs" Link="Production/ManagementReadDAO.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.DAL/Management/ManagementReadFactory.cs" Link="Production/ManagementReadFactory.cs" />
+  </ItemGroup>
+</Project>

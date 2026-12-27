@@ -93,6 +93,7 @@
     <Compile Include="ItemDAO.cs" />
     <Compile Include="ItemInstanceDAO.cs" />
     <Compile Include="ItemTraceDAO.cs" />
+    <Compile Include="ManagementReadDAO.cs" />
     <Compile Include="TradeCommitDAO.cs" />
     <Compile Include="TradeTransaction.cs" />
     <Compile Include="MailDAO.cs" />
