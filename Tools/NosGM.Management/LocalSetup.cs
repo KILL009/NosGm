@@ -10,7 +10,7 @@ internal static class LocalSetup
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess ||
             Console.IsInputRedirected || Console.IsOutputRedirected)
             throw new InvalidOperationException();
-        Console.WriteLine("NosGM Management · Configuración temporal para pruebas locales");
+        Console.WriteLine("NosGM Management · Configuración para pruebas locales");
         Console.WriteLine("Usa una base aislada. No se crean usuarios, certificados ni tablas. Esc cancela una contraseña.");
     }
 
@@ -35,12 +35,12 @@ internal static class LocalSetup
         }
     }
 
-    internal static string Connection(string host, string catalog, string role)
+    internal static string Connection(LocalProfile profile, string host, string catalog, string role)
     {
         return new SqlConnectionStringBuilder
         {
             DataSource = host, InitialCatalog = catalog,
-            UserID = Ask("Usuario SQL de " + role), Password = Secret("Contraseña SQL de " + role),
+            UserID = profile.Ask("Usuario SQL de " + role), Password = profile.Secret("Contraseña SQL de " + role),
             Encrypt = SqlConnectionEncryptOption.Mandatory, TrustServerCertificate = false
         }.ConnectionString;
     }

@@ -287,6 +287,17 @@ internal static class ManagementHost
                 } });
             })).RequireRateLimiting("api");
 
+        app.MapPost("/api/lookup/{kind}", async (HttpContext context, string kind) =>
+        {
+            if (kind is not ("account" or "character") || !context.Request.HasJsonContentType())
+                return Failure(400, "InvalidRequest");
+            string name;
+            try { name = await context.Request.ReadFromJsonAsync<string>(context.RequestAborted); }
+            catch (System.Text.Json.JsonException) { return Failure(400, "InvalidRequest"); }
+            return Read(context, service => kind == "account"
+                ? Response(service.AccountByName(name)) : Response(service.CharacterByName(name)));
+        }).RequireRateLimiting("api");
+
         app.MapGet("/api/accounts/{id}", (HttpContext context, string id) =>
             Read(context, service => TryId(id, out long target) ? Response(service.GetAccount(target)) : Failure(400, "InvalidRequest")))
             .RequireRateLimiting("api");

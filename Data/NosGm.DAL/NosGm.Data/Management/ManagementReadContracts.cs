@@ -4,6 +4,11 @@ using NosGm.Domain;
 
 namespace NosGm.Data.Management
 {
+    public interface IManagementNameLookup
+    {
+        long ResolveName(string name, bool character);
+    }
+
     public enum ManagementReadStatus
     {
         Ok = 0, Unauthorized = 1, Forbidden = 2, InvalidRequest = 3, NotFound = 4, Unavailable = 5

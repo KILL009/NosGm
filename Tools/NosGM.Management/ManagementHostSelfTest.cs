@@ -139,6 +139,12 @@ internal static class ManagementHostSelfTest
                     setCookie.Contains("httponly", StringComparison.OrdinalIgnoreCase) &&
                     setCookie.Contains("samesite=strict", StringComparison.OrdinalIgnoreCase) &&
                     !setCookie.Contains("domain=", StringComparison.OrdinalIgnoreCase));
+                using var named = await Post(gm, "/api/lookup/character", "synthetic-character", origin);
+                using var denied = await Post(gm, "/api/lookup/character", "synthetic-admin", origin);
+                using var account = await Post(gm, "/api/lookup/account", "synthetic-target", origin);
+                using var missing = await Post(gm, "/api/lookup/account", "%", origin);
+                Require(named.IsSuccessStatusCode && account.IsSuccessStatusCode &&
+                    (int)denied.StatusCode == 403 && (int)missing.StatusCode == 404);
                 firstCookie = setCookie.Split(';')[0];
                 using var session = await gm.GetAsync("/api/session");
                 using var document = JsonDocument.Parse(await session.Content.ReadAsStringAsync());
@@ -408,8 +414,15 @@ internal static class ManagementHostSelfTest
         }
     }
 
-    private sealed class FakeStore : IManagementReadStore
+    private sealed class FakeStore : IManagementReadStore, IManagementNameLookup
     {
+        public long ResolveName(string name, bool character) => (name, character) switch
+        {
+            ("synthetic-character", true) => 1001,
+            ("synthetic-admin", true) => 2002,
+            ("synthetic-target", false) => 101,
+            _ => 0
+        };
         public volatile bool Revoked, PromoteOnSecondRead;
         private int _targetReads;
         private readonly Dictionary<long, AuthorityType> _authority = new()

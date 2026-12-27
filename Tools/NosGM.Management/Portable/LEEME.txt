@@ -1,4 +1,4 @@
-NosGM Management · Foundation 17.0 · Windows x64
+NosGM Management · Foundation 18.0 · Windows x64
 Prueba local portátil, sin instalación del SDK. Extrae el ZIP completo en una carpeta privada. No ejecutes como administrador.
 
 1. Abre PowerShell desde la carpeta extraída. Comprueba el ejecutable y prueba la consola sin conectar al juego.
@@ -29,3 +29,7 @@ session directory — ruta absoluta existente con permiso de escritura.
 SQL reader / SQL writer — comprueba conectividad, autenticación y certificado de SQL Server.
 local host — comprueba puerto ocupado y acceso a la clave privada.
 El diagnóstico SQL usa SELECT 1. Verifica aparte tablas, permisos y auditoría en la copia de pruebas. El asistente no crea certificados, tablas ni usuarios. Los registros y expedientes permanecen en la carpeta privada. Para métricas del Master y configuración de varias cuentas consulta la guía adjunta.
+
+Opcional en una cuenta privada de Windows: GuardarPerfil.cmd valida los datos y pide GUARDAR. Iniciar.cmd los recupera y vuelve a comprobar certificado, SQL y registros antes de pedir INICIAR. DPAPI protege las contraseñas SQL y PFX y el resumen administrativo bajo la cuenta de Windows. Otros programas bajo tu identidad pueden descifrarlos. La clave de acceso al panel se conserva por separado. Para retirar o reemplazar el perfil elimina únicamente %LOCALAPPDATA%\NosGM\management-v1.dpapi y vuelve a configurar. Configurar.cmd sigue siendo temporal.
+
+En Cuenta o Personaje selecciona Nombre exacto. En Inventario abre Catálogo local e importa una lista JSON de hasta 2 MB. Ejemplo ficticio: [{"vnum":123,"name":"Objeto de prueba","icon":"◆"}]. Solo se admiten iconos de texto. El catálogo permanece en memoria durante la sesión y sus etiquetas no son evidencia del servidor.

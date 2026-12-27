@@ -12,7 +12,7 @@ namespace NosGm.DAL.DAO
     /// SQL Server read adapter for the existing schema. Explicitly supplied, fresh
     /// connections avoid EF database initialization and implicit schema creation.
     /// </summary>
-    public sealed class ManagementReadDAO : IManagementReadStore, IEconomyHistoryStore
+    public sealed class ManagementReadDAO : IManagementReadStore, IEconomyHistoryStore, IManagementNameLookup
     {
         private readonly Func<DbConnection> _connectionFactory;
 
@@ -30,6 +30,15 @@ WHERE a.AccountId = @AccountId;",
                 r => new ManagementStaffAccess((AuthorityType)r.GetInt16(0), r.GetBoolean(1),
                     (StaffPermission)r.GetInt64(2)),
                 ("@AccountId", DbType.Int64, actorId)).SingleOrDefault();
+
+        public long ResolveName(string name, bool character)
+        {
+            var ids = Query(character
+                ? "SELECT TOP (2) CharacterId FROM dbo.[Character] WHERE [Name] = @Name"
+                : "SELECT TOP (2) AccountId FROM dbo.Account WHERE [Name] = @Name",
+                r => r.GetInt64(0), ("@Name", DbType.String, name)).ToArray();
+            return ids.Length == 1 ? ids[0] : 0;
+        }
 
         public ManagementAccount FindAccount(long accountId) =>
             Query(@"

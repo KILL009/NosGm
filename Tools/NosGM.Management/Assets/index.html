@@ -50,7 +50,7 @@
           <button data-view="reviews" aria-pressed="false">Revisión de permisos</button>
           <button data-view="audit" aria-pressed="false"><span>◷</span> Auditoría de comandos</button>
         </nav>
-        <div class="sidebar-foot">NosGM Management<br><span>Foundation 16.0 · local</span></div>
+        <div class="sidebar-foot">NosGM Management<br><span>Foundation 18.0 · local</span></div>
       </aside>
       <div class="workspace">
         <div class="workspace-head"><div><div class="small-title">CENTRO DE INVESTIGACIÓN</div><h1 id="view-title">Consultar cuenta</h1><p id="view-description">Busca una cuenta por su identificador exacto.</p></div></div>
@@ -79,6 +79,7 @@
           <div class="pagination"><button class="secondary" id="batch-prev">Anterior</button><span id="batch-label"></span><button class="secondary" id="batch-next">Siguiente</button></div>
         </section>
         <form id="query-form" class="query">
+          <label id="search-mode" hidden>Buscar por<select id="lookup"><option value="id">Identificador</option><option value="name">Nombre exacto</option></select></label>
           <div class="field"><label for="target-id" id="target-label">Identificador de cuenta</label><input id="target-id" inputmode="numeric" pattern="[0-9]+" required placeholder="Ej. 101"></div>
           <div id="inventory-field" class="field" hidden><label for="inventory-type">Tipo de inventario</label><select id="inventory-type"></select></div>
           <div id="size-field" class="field compact" hidden><label for="page-size">Filas</label><select id="page-size"><option>10</option><option selected>25</option><option>50</option><option>100</option></select></div>
@@ -95,7 +96,7 @@
           </details>
         </section>
         <section id="result" class="result" aria-live="polite" hidden>
-          <div class="result-head"><strong>Resultado</strong><span id="result-count"></span></div>
+          <div id="sheet" hidden></div><div class="result-head"><strong>Resultado</strong><span id="result-count"></span></div>
           <section id="economy-panel" hidden>
             <p id="economy-summary"></p>
             <button type="button" class="secondary" id="export-economy">Descargar página y casos JSON</button>
@@ -129,7 +130,10 @@
               <label>Orden<select name="order"><option value="slot">Ranura</option><option value="amount">Mayor cantidad</option><option value="vnum">VNum</option></select></label>
               <button type="button" id="reset-items" class="secondary">Limpiar filtros</button>
             </form>
-            <p id="item-summary" role="status"></p>
+            <details><summary>Catálogo local de objetos</summary>
+            <label>Archivo JSON de nombres e iconos<input type="file" id="catalog" accept=".json"></label>
+            <p id="catalog-status" role="status">Opcional. Solo se usa en esta sesión.</p></details>
+            <p id="item-summary" role="status"></p><div id="slots" class="tiles"></div>
           </section>
           <div class="table-scroll"><table><thead id="table-head"></thead><tbody id="table-body"></tbody></table></div>
           <div class="pagination" id="pagination" hidden><button id="previous" class="secondary">Anterior</button><span id="page-label"></span><button id="next" class="secondary">Siguiente</button></div>

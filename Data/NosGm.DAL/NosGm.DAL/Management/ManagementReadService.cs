@@ -49,6 +49,28 @@ namespace NosGm.DAL.Management
                 () => GetAccess(target, StaffPermission.None) ??
                     new ManagementStaffAccess(AuthorityType.User, false, StaffPermission.None));
 
+        public ManagementReadResult<ManagementAccount> AccountByName(string name) =>
+            ByName(name, ManagementReadOperation.Account, _store.FindAccount, a => a.Name);
+
+        public ManagementReadResult<ManagementCharacter> CharacterByName(string name) =>
+            ByName(name, ManagementReadOperation.Character, _store.FindCharacter, c => c.Name);
+
+        private ManagementReadResult<T> ByName<T>(string name, ManagementReadOperation operation,
+            Func<long, T> find, Func<T, string> getName) where T : class
+        {
+            long id = 0;
+            return Execute(operation, 0, StaffPermission.Investigation,
+                _targetScope == ManagementReadTargetScope.LowerAuthorityOrSelf &&
+                !string.IsNullOrWhiteSpace(name) && name.Length <= 64 && !name.Any(char.IsControl),
+                () =>
+                {
+                    var row = find(id);
+                    return row != null && string.Equals(getName(row), name, StringComparison.OrdinalIgnoreCase)
+                        ? row : null;
+                },
+                () => id = ((IManagementNameLookup)_store).ResolveName(name, operation == ManagementReadOperation.Character));
+        }
+
         public ManagementReadResult<ManagementAccount> GetAccount(long accountId) =>
             Execute(ManagementReadOperation.Account, accountId, StaffPermission.Investigation, accountId > 0,
                 () => _store.FindAccount(accountId));
@@ -82,7 +104,7 @@ namespace NosGm.DAL.Management
                 () => Page(_store.ListAudit(accountId, offset, size + 1), size));
 
         private ManagementReadResult<T> Execute<T>(ManagementReadOperation operation, long target,
-            StaffPermission required, bool valid, Func<T> query) where T : class
+            StaffPermission required, bool valid, Func<T> query, Func<long> resolve = null) where T : class
         {
             long? actorId = null;
             bool identityUnavailable = false;
@@ -108,7 +130,7 @@ namespace NosGm.DAL.Management
                     _audit.Append(new ManagementReadAuditEvent(requestId, ManagementReadAuditStage.Started,
                         DateTime.UtcNow, actorId, targetId, operation, null));
 
-                    ManagementReadResult<T> result = Evaluate(actorId, identityUnavailable, required, valid, operation, target, query);
+                    ManagementReadResult<T> result = Evaluate(actorId, identityUnavailable, required, valid, operation, target, query, resolve == null ? (Func<long>)null : () => { var id = resolve(); if (id > 0) targetId = id; return id; });
 
                     // A result, including a denial, is released only after its outcome is acknowledged.
                     _audit.Append(new ManagementReadAuditEvent(requestId, ManagementReadAuditStage.Completed,
@@ -124,7 +146,7 @@ namespace NosGm.DAL.Management
         }
 
         private ManagementReadResult<T> Evaluate<T>(long? actorId, bool identityUnavailable,
-            StaffPermission required, bool valid, ManagementReadOperation operation, long target, Func<T> query) where T : class
+            StaffPermission required, bool valid, ManagementReadOperation operation, long target, Func<T> query, Func<long> resolve) where T : class
         {
             try
             {
@@ -137,6 +159,11 @@ namespace NosGm.DAL.Management
 
                 if (!valid) return ManagementReadResult<T>.Failure(ManagementReadStatus.InvalidRequest);
 
+                if (resolve != null)
+                {
+                    target = resolve();
+                    if (target <= 0) return ManagementReadResult<T>.Failure(ManagementReadStatus.NotFound);
+                }
                 long ownerId = 0;
                 if (_targetScope == ManagementReadTargetScope.LowerAuthorityOrSelf)
                 {

@@ -24,7 +24,7 @@ let expiry;
 function clearResult(){clearCase();resetReview();clearTimeout(expiry);clearInventory();queryGeneration++;controller?.abort();controller=null;busy=false;lastQuery=null;$("result").hidden=true;$("table-head").replaceChildren();$("table-body").replaceChildren();$("query-form").querySelector("button").disabled=false;$("next").disabled=true;$("previous").disabled=true;}
 let staffId=null;
 function showSession(session){staffId=session.accountId;eraseHistory();sessionGeneration++;clearResult();$("login").hidden=true;$("console").hidden=false;$("logout").hidden=false;$("session-label").hidden=false;$("session-label").textContent="Cuenta "+session.accountId;$("login-key").value="";status("login-status","");}
-function hideSession(message=""){staffId=null;eraseHistory();sessionGeneration++;selectView("account");$("session-label").textContent="";$("login-id").value="";$("login").hidden=false;$("console").hidden=true;$("logout").hidden=true;$("session-label").hidden=true;$("login-key").value="";status("login-status",message,!!message);}
+function hideSession(message=""){staffId=null;resetCatalog();eraseHistory();sessionGeneration++;selectView("account");$("session-label").textContent="";$("login-id").value="";$("login").hidden=false;$("console").hidden=true;$("logout").hidden=true;$("session-label").hidden=true;$("login-key").value="";status("login-status",message,!!message);}
 async function request(path,options={}){const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options});let data=null;if(response.headers.get("content-type")?.includes("application/json")) data=await response.json();return {response,data};}
 function mutation(body){return {method:"POST",headers:{"Content-Type":"application/json","X-NosGM-Request":"management"},body:JSON.stringify(body)};}
 async function checkSession(){const generation=sessionGeneration;try{const {response,data}=await request("/api/session");if(generation!==sessionGeneration)return;if(response.ok&&data){showSession(data);}else if(!$("console").hidden){hideSession("La sesión ha caducado. Inicia sesión nuevamente.");}}catch{if(generation===sessionGeneration)hideSession("El servicio no está disponible.");}}
@@ -36,9 +36,74 @@ $("login-form").addEventListener("submit",async event=>{
 });
 $("logout").addEventListener("click",async()=>{const button=$("logout");button.disabled=true;try{const {response}=await request("/api/session/logout",mutation({}));if(response.ok||response.status===401)hideSession();else status("query-status","No se pudo cerrar la sesión; inténtalo nuevamente.",true);}catch{status("query-status","No se pudo cerrar la sesión; inténtalo nuevamente.",true);}finally{button.disabled=false;}});
 let inventoryRows=[];
+const catalog=new Map();
+let catalogVersion=0;
+function resetCatalog(){
+  catalogVersion++;
+  catalog.clear();
+  $("catalog").value="";
+  $("catalog-status").textContent="Opcional. Solo se usa en esta sesión.";
+}
+$("catalog").addEventListener("change",async event=>{
+  const file=event.target.files[0];
+  if(!file)return;
+  resetCatalog();
+  const version=catalogVersion;
+  try{
+    if(file.size>2000000)throw Error();
+    const data=JSON.parse(await file.text());
+    if(version!==catalogVersion)return;
+    if(!Array.isArray(data)||data.length>32768)throw Error();
+    for(const {vnum,name,icon=""} of data){
+      if(!Number.isInteger(vnum)||vnum<0||vnum>32767||catalog.has(String(vnum))||
+        typeof name!=="string"||!name.trim()||name.length>80||typeof icon!=="string"||icon.length>12||
+        /[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(name+icon))throw Error();
+      catalog.set(String(vnum),{name,icon});
+    }
+    $("catalog-status").textContent="Catálogo local · "+catalog.size+" objetos";
+  }catch{
+    if(version!==catalogVersion)return;
+    catalog.clear();
+    $("catalog-status").textContent="Catálogo inválido. Usa una lista JSON con vnum, name e icon opcional.";
+  }
+  if(view==="inventory"&&inventoryRows.length)filterInventory();
+});
+function tile(parent,title,detail){
+  const card=document.createElement("div"),caption=document.createElement("small"),value=document.createElement("strong");
+  caption.textContent=title;
+  value.textContent=detail;
+  card.append(caption,value);
+  parent.append(card);
+}
+function showSheet(row){
+  const parent=$("sheet");
+  parent.hidden=false;
+  parent.replaceChildren();
+  const grid=document.createElement("div");
+  grid.className="tiles";
+  for(const key of ["name","characterId","accountId","level","jobLevel","heroLevel"])tile(grid,labels[key],row[key]??"—");
+  parent.append(grid);
+}
+function searchMode(){
+  const allowed=view==="account"||view==="character";
+  $("search-mode").hidden=!allowed;
+  const byName=allowed&&$("lookup").value==="name";
+  const field=$("target-id");
+  field.pattern=byName?".{1,64}":"[0-9]+";
+  field.inputMode=byName?"text":"numeric";
+  field.maxLength=byName?64:19;
+  field.placeholder=byName?"Nombre completo":"Ej. 101";
+  $("target-label").textContent=byName?"Nombre exacto":views[view].label;
+  field.value="";
+}
+$("lookup").addEventListener("change",()=>{clearResult();searchMode();});
+
 const filters=$("item-filters");
 function clearInventory(){
   inventoryRows=[];
+  $("slots").replaceChildren();
+  $("sheet").hidden=true;
+  $("sheet").replaceChildren();
   $("item-tools").hidden=true;
   $("item-summary").textContent="";
   $("item-context").textContent="";
@@ -57,7 +122,14 @@ function filterInventory(){
   renderRows(rows);
   $("result-count").textContent=rows.length+" de "+inventoryRows.length+" filas";
   const units=rows.reduce((sum,item)=>sum+Number(item.amount),0);
-  $("item-summary").textContent=units+" unidades · "+new Set(rows.map(item=>item.itemVNum)).size+" VNum distintos en las filas visibles";
+  const distinct=new Set(rows.map(item=>item.itemVNum)).size;
+  $("item-summary").textContent=units+(units===1?" unidad":" unidades")+" · "+distinct+" VNum "+(distinct===1?"distinto":"distintos")+" en las filas visibles";
+  $("slots").replaceChildren();
+  for(const item of rows){
+    const entry=catalog.get(String(item.itemVNum));
+    tile($("slots"),"Ranura "+item.slot+" · ×"+item.amount,
+      (entry?entry.icon+" "+entry.name+" · ":"")+"#"+item.itemVNum);
+  }
   if(!rows.length&&inventoryRows.length)$("table-body").querySelector("td").textContent="Sin coincidencias en esta página.";
 }
 filters.addEventListener("input",filterInventory);
@@ -170,6 +242,7 @@ function selectView(key,linked=false){
   $("monitor-actions").hidden=key!=="server";
   $("history").hidden=true;
   view=key;clearResult();page=0;const settings=views[key];$("view-title").textContent=settings.title;$("view-description").textContent=settings.description;$("target-label").textContent=settings.label;$("target-id").value="";$("inventory-field").hidden=!settings.inventory;$("size-field").hidden=!settings.page;for(const button of document.querySelectorAll("[data-view]"))button.setAttribute("aria-pressed",String(button.dataset.view===key));status("query-status","Introduce un identificador para comenzar.");
+  $("lookup").value="id";searchMode();
   if(key==="server")loadServer();
   if(key==="inbox")loadInbox(0);
 }
@@ -284,7 +357,7 @@ async function loadServer(){
   }
 }
 for(const button of document.querySelectorAll("[data-view]"))button.addEventListener("click",()=>selectView(button.dataset.view));
-$("query-form").addEventListener("submit",event=>{event.preventDefault();if(busy)return;const target=$("target-id").value.trim();if(!/^[0-9]+$/.test(target)){status("query-status","Identificador no válido.",true);return;}page=0;lastQuery={view,target,type:$("inventory-type").value,size:Number($("page-size").value)};runQuery();});
+$("query-form").addEventListener("submit",event=>{event.preventDefault();if(busy)return;const target=$("target-id").value.trim();const byName=(view==="account"||view==="character")&&$("lookup").value==="name";if(byName?!target:!/^[0-9]+$/.test(target)){status("query-status","Identificador no válido.",true);return;}page=0;lastQuery={view,target,byName,type:$("inventory-type").value,size:Number($("page-size").value)};runQuery();});
 $("previous").addEventListener("click",()=>{if(!busy&&lastQuery&&page>0){page--;runQuery();}});
 $("next").addEventListener("click",()=>{if(!busy&&lastQuery){page++;runQuery();}});
 async function runQuery(){
@@ -294,7 +367,10 @@ async function runQuery(){
   if(active.view==="investigation")path+="?type="+encodeURIComponent(active.type);
   busy=true;$("query-form").querySelector("button").disabled=true;$("previous").disabled=true;$("next").disabled=true;$("result").hidden=true;status("query-status","Consultando…");
   try{
-    const {response,data}=await request(path,{signal});if(generation!==queryGeneration||session!==sessionGeneration)return;
+    const {response,data}=active.byName
+      ?await request("/api/lookup/"+active.view,{...mutation(active.target),signal})
+      :await request(path,{signal});
+    if(generation!==queryGeneration||session!==sessionGeneration)return;
     if(response.status===401){hideSession("La sesión ha caducado. Inicia sesión nuevamente.");return;}
     if(!response.ok||!data){const messages={400:"Consulta no válida.",403:"No tienes permiso para esta consulta.",404:"No se encontró el registro.",429:"Límite temporal de consultas alcanzado.",503:"Servicio no disponible o consulta no admitida."};status("query-status",messages[response.status]||"No fue posible realizar la consulta.",true);return;}
     if(view==="investigation"){
@@ -313,6 +389,7 @@ async function runQuery(){
     }else if(view==="economy"){
       showEconomy(active,rows,data.data.hasMore,data.data.cases,data.data.supervisor);
     }else{
+      if(view==="character")showSheet(rows[0]);
       renderRows(rows);
       $("result-count").textContent=rows.length+" registro(s)";
     }
@@ -516,6 +593,7 @@ function showReviews(target,items,current){
 }
 function openRelated(query){
   selectView(query.view,true);
+  if(query.byName){$("lookup").value="name";searchMode();}
   $("target-id").value=query.target;
   $("page-size").value=String(query.size);
   $("inventory-type").value=query.type;

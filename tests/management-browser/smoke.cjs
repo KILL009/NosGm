@@ -32,6 +32,9 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
             if (url.pathname === "/api/session") return reply(session ? 200 : 401, session ? { accountId: "42" } : { status: "Unauthorized" });
             if (url.pathname === "/api/session/logout") { session = false; return route.fulfill({ status: 204 }); }
             if (!session) return reply(401, { status: "Unauthorized" });
+            if (url.pathname === "/api/lookup/account" && route.request().method()==="POST" &&
+                route.request().postDataJSON()==="Prueba")
+                return reply(200,{data:{accountId:"101",name:"Prueba",authority:"User"}});
             if (url.pathname === "/api/investigations/9007199254740993" && url.searchParams.get("type")==="Main")
                 return reply(200,{data:{generatedUtc:new Date().toISOString(),characterId:"9007199254740993",accountId:"101",type:"Main",
                     inspected:"100",inventoryTruncated:true,activityTruncated:false,
@@ -92,6 +95,11 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         await page.getByRole("button", { name: "Iniciar sesión" }).click();
         await page.locator("#console").waitFor({ state: "visible" });
         assert.equal(await page.locator("#login-key").inputValue(), "");
+        await page.locator("#lookup").selectOption("name");
+        await page.locator("#target-id").fill("Prueba");
+        await page.locator("#query-form button").click();
+        await page.locator("#table-body").getByText("Prueba",{exact:true}).waitFor();
+        await page.locator("#lookup").selectOption("id");
         await page.locator("#target-id").fill("101");
         await page.getByRole("button", { name: "Consultar", exact: true }).click();
         await page.locator("#result").waitFor({ state: "visible" });
@@ -117,13 +125,13 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         }));
         assert.ok(overflow.pageWidth <= overflow.viewportWidth, JSON.stringify(overflow));
         await page.getByText("Abrir ficha").click();
-        await page.getByText("Ficha de prueba").waitFor();
+        await page.locator("#sheet").getByText("Ficha de prueba").waitFor();
         assert.equal(await page.locator("#target-id").inputValue(),"9007199254740993");
         await page.getByText("Ver inventario").click();
         await page.getByText("No tienes permiso para esta consulta.").waitFor();
         assert.equal(await page.locator("#table-body tr").count(),0);
         await page.locator("#back").click();
-        await page.getByText("Ficha de prueba").waitFor();
+        await page.locator("#sheet").getByText("Ficha de prueba").waitFor();
         await page.locator("#back").click();
         await page.getByText("Prueba sintética").waitFor();
         await page.getByText("Abrir ficha").click();
@@ -133,6 +141,11 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         await page.locator("#target-id").fill("12");
         await page.locator("#query-form button").click();
         await page.getByText("11 unidades", {exact:false}).waitFor();
+        assert.equal(await page.locator("#slots > div").count(),3);
+        await page.locator("#catalog").setInputFiles({name:"local.json",mimeType:"application/json",
+            buffer:Buffer.from(JSON.stringify([{vnum:77,name:"<i>Objeto</i>",icon:"◆"}]))});
+        await page.locator("#slots strong").filter({hasText:"<i>Objeto</i>"}).first().waitFor();
+        assert.equal(await page.locator("#slots i").count(),0);
         await page.locator("[name=order]").selectOption("amount");
         assert.equal(await page.locator("#table-body td").first().innerText(),"1");
         await page.locator("[name=vnum]").fill("77");

@@ -303,3 +303,9 @@ dotnet run --project $project -c Release --no-build
 ## Foundation 17.0 · Paquete portátil
 
 En la ejecución de Management read foundation descarga NosGM-Management-win-x64. Extrae todos los archivos y sigue LEEME.txt. Configurar.cmd llama al asistente interactivo --setup para una cuenta. La ejecución sin argumentos sigue desactivada por defecto. El asistente reutiliza las validaciones de configuración y verifica el certificado para 127.0.0.1. Solo inicia el servicio tras confirmar INICIAR. No instala certificados ni realiza migraciones. La configuración manual de Foundation 16.0 sigue disponible.
+
+## Foundation 18.0
+
+Exact account and character names travel in same-origin JSON POST bodies, never query strings. Names are not added to the audit. A durable start with null target precedes resolution. The completion records the resolved ID where available. Existing operations 1 and 2, role checks, read limits and target rechecks apply. Ambiguous names give no match. No new SQL grants or schema changes.
+
+Inventory tiles and character sheets project the current authorized page. Optional private JSON labels are untrusted text, never HTML or URLs. Labels clear at logout. See Portable/LEEME.txt for the schema and optional Windows per-user DPAPI profile. Interactive --setup remains temporary. --save-setup requires GUARDAR after validation and refuses overwrite. --resume still requires INICIAR and separate web authentication. Never use a shared Windows account for protected profiles.
