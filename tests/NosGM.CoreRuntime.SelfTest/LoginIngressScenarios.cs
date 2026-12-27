@@ -78,9 +78,14 @@ internal static class LoginIngressScenarios
         await using (var server = Serve(TimeSpan.FromMilliseconds(500), 256))
         {
             using var peer = new TcpClient(AddressFamily.InterNetwork);
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
             await peer.ConnectAsync(server.LocalEndPoint.Address, server.LocalEndPoint.Port, ct);
             await peer.GetStream().WriteAsync(packet.AsMemory(0, 20), ct);
-            Check(await peer.GetStream().ReadAsync(new byte[1], ct) == 0 && calls == 2, "partial timeout");
+            // Windows may return WSAECONNRESET rather than EOF when the
+            // absolute deadline closes a socket with a pending ReceiveAsync.
+            await Foundation17Scenarios.CheckClosedSocketAsync(peer, ct);
+            Check(elapsed.Elapsed >= TimeSpan.FromMilliseconds(300) &&
+                elapsed.Elapsed < TimeSpan.FromSeconds(5) && calls == 2, "partial timeout without dispatch");
         }
         Console.WriteLine("[PASS] 41.0 Login packet splits, single dispatch, size, timeout and critical write.");
     }

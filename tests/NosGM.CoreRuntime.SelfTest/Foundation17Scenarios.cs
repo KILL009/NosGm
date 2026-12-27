@@ -270,7 +270,7 @@ internal static class Foundation17Scenarios
         Check(collected.SequenceEqual(expected), "raw ordered bytes preserved regardless of socket chunk boundaries");
     }
 
-    private static async Task CheckClosedSocketAsync(TcpClient client, CancellationToken token)
+    internal static async Task CheckClosedSocketAsync(TcpClient client, CancellationToken token)
     {
         try
         {
