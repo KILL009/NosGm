@@ -59,7 +59,9 @@ internal static class ManagementSqlHostChecks
             () => new SqlConnection(Volatile.Read(ref failCompletion) == 1 && Interlocked.Increment(ref writerAttempt) == 2 ? reader : writer),
             new ManagementReadConcurrencyGate(16, 4), ManagementReadTargetScope.LowerAuthorityOrSelf);
 
-        await using var app = ManagementHost.Build(0, certificate, keys, sessions, factory.Create);
+        var folder = Directory.CreateTempSubdirectory();
+        var journal = new SessionJournal(folder.FullName);
+        await using var app = ManagementHost.Build(0, certificate, keys, sessions, factory.Create, journal);
         await app.StartAsync();
         var origin = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>().Addresses.Single();
         Require(origin.StartsWith("https://127.0.0.1:", StringComparison.Ordinal));
@@ -236,9 +238,16 @@ ISNULL(s.ActorAccountId,0)<>ISNULL(c.ActorAccountId,0) OR ISNULL(s.TargetId,0)<>
                 Require((await gm.GetAsync("/api/session")).StatusCode == HttpStatusCode.Unauthorized);
                 Require((await Login(gm, "1", key1)).IsSuccessStatusCode);
             });
+            await Verify("monitor detects aged incomplete operations only", () =>
+            {
+                int before = Count(admin, AuditMonitor.Pending);
+                Execute(admin, "INSERT dbo.ManagementReadAudit(RequestId,Stage,OccurredAtUtc,Operation) VALUES(NEWID(),1,DATEADD(minute,-10,SYSUTCDATETIME()),1),(NEWID(),1,SYSUTCDATETIME(),1)");
+                Require(Count(admin, AuditMonitor.Pending) == before + 1);
+                return Task.CompletedTask;
+            });
             Console.WriteLine($"PASS: {passed} integrated real HTTPS + SQL Server management scenarios.");
         }
-        finally { resumeRead.Set(); await app.StopAsync(); }
+        finally { resumeRead.Set(); await app.StopAsync(); folder.Delete(true); }
     }
 
     private static void Require(bool value)

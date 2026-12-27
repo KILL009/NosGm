@@ -38,8 +38,10 @@ internal static class ManagementHostSelfTest
         var store = new FakeStore();
         var audit = new FakeAudit();
         var admission = new ManagementReadConcurrencyGate();
+        var folder = Directory.CreateTempSubdirectory();
+        var journal = new SessionJournal(folder.FullName);
         await using var app = ManagementHost.Build(0, certificate, keys, sessions,
-            actor => new ManagementReadService(actor, store, audit, admission, ManagementReadTargetScope.LowerAuthorityOrSelf));
+            actor => new ManagementReadService(actor, store, audit, admission, ManagementReadTargetScope.LowerAuthorityOrSelf), journal);
         await app.StartAsync();
         string origin = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>().Addresses.Single();
         Require(origin.StartsWith("https://127.0.0.1:", StringComparison.Ordinal));
@@ -286,9 +288,27 @@ internal static class ManagementHostSelfTest
                 Require(isolated.Create(2).Session != null && isolated.Resolve(one.Token) == null);
                 return Task.CompletedTask;
             });
+            await Verify("persistent minimal session events", () =>
+            {
+                var lines = Directory.GetFiles(folder.FullName).SelectMany(File.ReadAllLines).ToArray();
+                Require(lines.Any(x => x.Contains("InvalidCredential") && x.Contains("\"actor\":null")));
+                Require(lines.Any(x => x.Contains("Issued")) && lines.Any(x => x.Contains("Logout")) &&
+                    lines.Any(x => x.Contains("Denied")));
+                Require(lines.All(x => !x.Contains(gmKey) && !x.Contains(adminKey) &&
+                    System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(x).Count == 3));
+                return Task.CompletedTask;
+            });
+            await Verify("concurrent journal writes and unavailable directory", async () =>
+            {
+                var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(i =>
+                    Task.Run(() => journal.Record(SessionEvent.Unavailable, 1234))));
+                Require(results.All(x => x));
+                Require(Directory.GetFiles(folder.FullName).SelectMany(File.ReadAllLines).Count(x => x.Contains("\"actor\":1234}")) == 8);
+                Require(!new SessionJournal(Path.Combine(folder.FullName, "absent")).Record(SessionEvent.Issued, 1));
+            });
             Console.WriteLine($"PASS: {passed} real HTTPS loopback management host scenarios (synthetic game data).");
         }
-        finally { await app.StopAsync(); }
+        finally { await app.StopAsync(); folder.Delete(true); }
     }
 
     private static void Require(bool condition)

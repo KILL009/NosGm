@@ -155,6 +155,7 @@ fields are inserted as text, not HTML.
    The key is shown **once**; store privately and configure only its digest.
    Do not use this command in CI, chat, or shared logs.
 4. Set process environment variables (no committed values):
+   - NOSGM_MANAGEMENT_SESSION_DIR must point to an existing absolute private directory writable by the host. See Foundation 5.0 below.
    - NOSGM_MANAGEMENT_ENABLE_LOCAL=1 (explicit opt-in).
    - NOSGM_MANAGEMENT_PORT (default 7443, loopback only).
    - NOSGM_MANAGEMENT_TLS_PFX and NOSGM_MANAGEMENT_TLS_PFX_PASSWORD
@@ -217,3 +218,11 @@ production deployment.
 - Final target/ownership checks and session revalidation narrow race windows
   but do not create a single transactional authorization barrier.
 - Obtain explicit approval before deployment or touching real NosGM data.
+
+## Foundation 5.0 local operations
+
+Run the host with --check-config before enabling it. This checks local settings, certificate dates and key presence, probes a temporary file in the journal directory and runs SELECT 1 on both connections without opening a listener. Review schema, grants and certificate trust separately.
+
+Restrict the directory to the service identity and authorized operators. Use one directory per instance. Daily UTC JSONL files contain event name, timestamp and verified account ID when available. Invalid credentials omit identity. Issuance requires a flushed event. Logout revokes first even if disk writes fail. Monitor stderr for lost events, protect archives and set retention externally. Malformed requests, throttling and passive expiry are outside this journal.
+
+For scheduled checks run --audit-status separately with NOSGM_MANAGEMENT_MONITOR_CONNECTION, a dedicated encrypted SQL login with SELECT on dbo.ManagementReadAudit. Keep this credential outside the web host. Exit 0 means clear, 1 indicates an error and 2 reports starts older than five minutes lacking completion. Investigate long reads or failed completions before taking action. No automatic repair or deletion.

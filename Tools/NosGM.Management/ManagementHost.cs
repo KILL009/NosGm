@@ -20,7 +20,7 @@ internal static class ManagementHost
     private const string SessionItem = "NosGM.Management.Session";
 
     internal static WebApplication Build(int port, X509Certificate2 certificate, StaffKeyRegistry keys,
-        ManagementSessions sessions, Func<IManagementActorContext, ManagementReadService> serviceFactory)
+        ManagementSessions sessions, Func<IManagementActorContext, ManagementReadService> serviceFactory, SessionJournal journal)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -135,16 +135,27 @@ internal static class ManagementHost
             catch (BadHttpRequestException) { return Failure(400, "InvalidRequest"); }
 
             if (request == null || !keys.Verify(request.AccountId, request.Key, out long actorId))
+            {
+                journal.Record(SessionEvent.InvalidCredential);
                 return Failure(401, "Unauthorized");
+            }
             // A provisioned credential is necessary but insufficient. This uses the same
             // pre/post persisted checks and mandatory audit as every management read.
             var eligibility = serviceFactory(new RequestActor(actorId)).CheckSessionEligibility();
             if (eligibility.Status != ManagementReadStatus.Ok)
+            {
+                journal.Record(eligibility.Status == ManagementReadStatus.Unavailable ? SessionEvent.Unavailable : SessionEvent.Denied, actorId);
                 return eligibility.Status == ManagementReadStatus.Unavailable
                     ? Failure(503, "Unavailable") : Failure(401, "Unauthorized");
+            }
             sessions.Revoke(Current(context));
             var created = sessions.Create(actorId);
             if (created.Session == null) return Failure(503, "Unavailable");
+            if (!journal.Record(SessionEvent.Issued, actorId))
+            {
+                sessions.Revoke(created.Session);
+                return Failure(503, "Unavailable");
+            }
             context.Response.Cookies.Append(CookieName, created.Token, CookieOptionsFor(created.Session.ExpiresAt));
             return Results.Json(new { accountId = created.Session.AccountId, expiresAt = created.Session.ExpiresAt });
         }).RequireRateLimiting("login");
@@ -161,6 +172,7 @@ internal static class ManagementHost
         {
             var session = Current(context);
             sessions.Revoke(session);
+            if (session != null) journal.Record(SessionEvent.Logout, session.AccountId);
             context.Response.Cookies.Delete(CookieName, CookieOptionsFor(null));
             return Results.NoContent();
         }).RequireRateLimiting("api");

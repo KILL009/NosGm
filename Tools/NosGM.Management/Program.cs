@@ -25,19 +25,35 @@ if (args.SequenceEqual(new[] { "--generate-key" }))
     Console.WriteLine("SHA-256: " + StaffKeyRegistry.Digest(key));
     return;
 }
-if (args.Length != 0 || Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_ENABLE_LOCAL") != "1")
+var monitor = args.SequenceEqual(new[] { "--audit-status" });
+var check = args.SequenceEqual(new[] { "--check-config" });
+if (!monitor && !check && (args.Length != 0 || Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_ENABLE_LOCAL") != "1"))
 {
     Console.Error.WriteLine("Management host disabled. See docs/ManagementToolFoundation.md for local-only setup.");
     Environment.ExitCode = 1;
     return;
 }
 
+string stage = "port";
 try
 {
+    if (monitor)
+    {
+        stage = "audit monitor";
+        var config = ValidateConnection("NOSGM_MANAGEMENT_MONITOR_CONNECTION");
+        using var sql = new SqlConnection(config.ConnectionString);
+        await sql.OpenAsync();
+        using var query = new SqlCommand(AuditMonitor.Pending, sql) { CommandTimeout = 10 };
+        int pending = (int)await query.ExecuteScalarAsync();
+        Console.WriteLine($"Audit starts older than five minutes without completion = {pending}");
+        Environment.ExitCode = pending == 0 ? 0 : 2;
+        return;
+    }
     if (!int.TryParse(Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_PORT") ?? "7443", out int port) ||
         port is < 1024 or > 65535)
         throw new InvalidOperationException("Invalid local port.");
 
+    stage = "TLS certificate";
     using var certificate = X509CertificateLoader.LoadPkcs12FromFile(
         Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_TLS_PFX") ?? throw new InvalidOperationException("TLS certificate required."),
         Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_TLS_PFX_PASSWORD"));
@@ -45,7 +61,9 @@ try
         certificate.NotAfter.ToUniversalTime() <= DateTime.UtcNow)
         throw new InvalidOperationException("Valid TLS private key/certificate required.");
 
+    stage = "staff keys";
     var keys = StaffKeyRegistry.FromJson(Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_KEYS"));
+    stage = "SQL settings";
     var reader = ValidateConnection("NOSGM_MANAGEMENT_READ_CONNECTION");
     var writer = ValidateConnection("NOSGM_MANAGEMENT_AUDIT_CONNECTION");
     if (!string.Equals(reader.DataSource, writer.DataSource, StringComparison.OrdinalIgnoreCase) ||
@@ -53,18 +71,41 @@ try
         string.Equals(reader.UserID, writer.UserID, StringComparison.OrdinalIgnoreCase))
         throw new InvalidOperationException("Reader and writer must be distinct SQL principals for the same database.");
 
+    stage = "session directory";
+    var directory = Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_SESSION_DIR");
+    if (string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory) || !Directory.Exists(directory))
+        throw new InvalidOperationException();
+    var journal = new SessionJournal(directory);
+    if (check)
+    {
+        using var probe = new FileStream(Path.Combine(directory, Path.GetRandomFileName()),
+            FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.DeleteOnClose);
+        probe.WriteByte(0);
+        probe.Flush(true);
+        foreach (var config in new[] { reader, writer })
+        {
+            stage = config == reader ? "SQL reader" : "SQL writer";
+            using var connection = new SqlConnection(config.ConnectionString);
+            await connection.OpenAsync();
+            using var command = new SqlCommand("SELECT 1", connection) { CommandTimeout = 5 };
+            await command.ExecuteScalarAsync();
+        }
+        Console.WriteLine("Configuration, journal probe and both SQL connections passed. Grants and schema require separate review.");
+        return;
+    }
+    stage = "local host";
     var factory = new ManagementReadFactory(() => new SqlConnection(reader.ConnectionString),
         () => new SqlConnection(writer.ConnectionString), new ManagementReadConcurrencyGate(),
         ManagementReadTargetScope.LowerAuthorityOrSelf);
     var sessions = new ManagementSessions(TimeProvider.System, TimeSpan.FromMinutes(15));
-    var app = ManagementHost.Build(port, certificate, keys, sessions, factory.Create);
+    var app = ManagementHost.Build(port, certificate, keys, sessions, factory.Create, journal);
     Console.WriteLine($"NosGM Management listens locally at https://127.0.0.1:{port}. No public bind.");
     await app.RunAsync();
 }
 catch (Exception)
 {
     // No input, connection strings, certificate paths, or exception messages in host output.
-    Console.Error.WriteLine("Management host refused startup or encountered an internal error. Check local configuration.");
+    Console.Error.WriteLine($"Management check failed at {stage}. See docs/ManagementToolFoundation.md.");
     Environment.ExitCode = 1;
 }
 
