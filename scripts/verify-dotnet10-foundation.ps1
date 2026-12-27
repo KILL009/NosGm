@@ -167,6 +167,7 @@ foreach ($project in $net11LegacyPilot) {
 }
 # .NET 11 pilot profiles are explicitly inventoried, never built by the .NET 10 job.
 $net11PilotProjects = @(
+    "Data\NosGM.PacketInspector\NosGM.PacketInspector.csproj",
     "Data\NosGm.Master.Library\Modern\NosGm.Master.Library.csproj",
     "tests\NosGM.CoreRuntime.SelfTest\NosGM.CoreRuntime.SelfTest.csproj",
     "Data\NosGm.DAL\Modern\NosGm.DAL.Interface\NosGm.DAL.Interface.csproj",
@@ -216,8 +217,8 @@ foreach ($project in $deferredModern) {
     Write-Host "[DEFERRED] $project" -ForegroundColor Yellow
 }
 
-if ($allProjects.Count -ne 67) {
-    throw "Project inventory changed: expected 67 projects but found $($allProjects.Count). Review the migration matrix."
+if ($allProjects.Count -ne 68) {
+    throw "Project inventory changed: expected 68 projects but found $($allProjects.Count). Review the migration matrix."
 }
 if ($net11PilotCount -ne $net11PilotProjects.Count) {
     throw "Explicit .NET 11 pilot inventory changed: expected $($net11PilotProjects.Count) but found $net11PilotCount."
