@@ -21,3 +21,42 @@ jobs:
           global-json-file: global.json
       - name: Run production policy and SQL adapter with synthetic data
         run: dotnet run --project tests/NosGm.Management.SelfTest/NosGm.Management.SelfTest.csproj --configuration Release
+
+  sql-integration:
+    name: Isolated SQL Server management integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NOSGM_SQL_CONTAINER: nosgm-management-sql-${{ github.run_id }}-${{ github.run_attempt }}
+      NOSGM_MANAGEMENT_SQL_ISOLATED: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Build opt-in SQL integration executable
+        run: dotnet build tests/NosGm.Management.SelfTest/NosGm.Management.SelfTest.csproj -c Release -p:ManagementSqlIntegration=true
+      - name: Start disposable SQL Server bound only to loopback
+        shell: bash
+        run: |
+          set -euo pipefail
+          credential="Aa1!$(openssl rand -hex 24)"
+          echo "::add-mask::$credential"
+          export MSSQL_SA_PASSWORD="$credential"
+          docker run --detach --rm --name "$NOSGM_SQL_CONTAINER" \
+            --publish 127.0.0.1::1433 --memory 5g --cpus 2 \
+            --env ACCEPT_EULA=Y --env MSSQL_PID=Developer --env MSSQL_MEMORY_LIMIT_MB=3072 \
+            --env MSSQL_SA_PASSWORD mcr.microsoft.com/mssql/server:2022-latest
+          port="$(docker port "$NOSGM_SQL_CONTAINER" 1433/tcp | awk -F: '{print $NF}')"
+          [[ "$port" =~ ^[0-9]+$ ]]
+          echo "NOSGM_MANAGEMENT_SQL_PORT=$port" >> "$GITHUB_ENV"
+          echo "NOSGM_MANAGEMENT_SQL_ADMIN_PASSWORD=$credential" >> "$GITHUB_ENV"
+      - name: Run real SQL Server suite with synthetic fixtures and separate principals
+        run: dotnet tests/NosGm.Management.SelfTest/bin/Release/net10.0/NosGm.Management.SelfTest.dll --sql-integration
+      - name: Remove disposable SQL container
+        if: always()
+        shell: bash
+        run: |
+          if docker container inspect "$NOSGM_SQL_CONTAINER" >/dev/null 2>&1; then
+            docker rm --force "$NOSGM_SQL_CONTAINER" >/dev/null
+          fi

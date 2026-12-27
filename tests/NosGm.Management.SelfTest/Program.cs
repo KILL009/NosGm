@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using NosGm.DAL.Management;
 using NosGm.Data.Management;
@@ -11,7 +12,7 @@ internal static class Program
     private static int _passed;
     private static Fixture New() => new Fixture();
 
-    private static void Main()
+    private static void Main(string[] args)
     {
         Run("unauthenticated identity never opens the data store", () =>
         {
@@ -73,7 +74,7 @@ internal static class Program
             var f = New(); Check(f.Service.GetCharacter(7).Status == ManagementReadStatus.Ok);
             f.Store.Access = new ManagementStaffAccess(AuthorityType.GM, false, StaffPermission.All);
             AssertFailure(f.Service.GetCharacter(7), ManagementReadStatus.Forbidden);
-            Check(f.Store.AuthReads == 2 && f.Store.TargetReads == 1);
+            Check(f.Store.AuthReads == 3 && f.Store.TargetReads == 1);
         });
         Run("authorization storage failure has no data or diagnostic leak", () =>
         {
@@ -200,7 +201,146 @@ internal static class Program
         Run("SQL adapter scoped inventory projection and paging", AdapterChecks.InventoryProjection);
         Run("SQL adapter minimal audit projection and paging", AdapterChecks.AuditProjection);
         Run("SQL adapter bounds and failure disposal", AdapterChecks.BoundsAndFailures);
+        Run("every admitted operation has a correlated, minimized start and completion", () =>
+        {
+            var f = New();
+            f.Service.GetAccount(1);
+            f.Service.GetCharacter(2);
+            f.Service.GetCharacters(1, 0, 1);
+            f.Service.GetInventory(2, InventoryType.Main, 0, 1);
+            f.Service.GetAudit(1, 0, 1);
+            var groups = f.Audit.Entries.GroupBy(e => e.RequestId).ToList();
+            Check(groups.Count == 5 && groups.Select(g => g.First().Operation).Distinct().Count() == 5);
+            foreach (var group in groups)
+            {
+                var entries = group.ToArray();
+                Check(entries.Length == 2 && entries[0].Stage == ManagementReadAuditStage.Started &&
+                    entries[0].Outcome == null && entries[1].Stage == ManagementReadAuditStage.Completed &&
+                    entries[1].Outcome == ManagementReadStatus.Ok && entries.All(e =>
+                        e.ActorAccountId == 42 && e.TargetId > 0 && e.OccurredAtUtc.Kind == DateTimeKind.Utc) &&
+                    entries[0].Operation == entries[1].Operation && entries[0].TargetId == entries[1].TargetId);
+            }
+            AssertProperties<ManagementReadAuditEvent>("RequestId", "Stage", "OccurredAtUtc",
+                "ActorAccountId", "TargetId", "Operation", "Outcome");
+        });
+        Run("unauthenticated attempts do not record supplied identity or target", () =>
+        {
+            var f = New(); f.Actor.Authenticated = false;
+            AssertFailure(f.Service.GetAccount(123), ManagementReadStatus.Unauthorized);
+            Check(f.Audit.Entries.Count == 2 && f.Audit.Entries.All(e =>
+                e.ActorAccountId == null && e.TargetId == null));
+            Check(f.Audit.Entries[1].Outcome == ManagementReadStatus.Unauthorized);
+        });
+        Run("denials and sanitized failures are audited", () =>
+        {
+            var f = New(); f.Store.Access = null;
+            AssertFailure(f.Service.GetAccount(123), ManagementReadStatus.Forbidden);
+            Check(f.Audit.Entries[1].Outcome == ManagementReadStatus.Forbidden && f.Store.TargetReads == 0);
+            f.Store.ThrowAuth = true;
+            AssertFailure(f.Service.GetAccount(123), ManagementReadStatus.Unavailable);
+            Check(f.Audit.Entries[3].Outcome == ManagementReadStatus.Unavailable);
+        });
+        Run("start audit failure prevents all data reads and releases admission", () =>
+        {
+            var f = New(); f.Audit.FailStage = ManagementReadAuditStage.Started;
+            AssertFailure(f.Service.GetAccount(1), ManagementReadStatus.Unavailable);
+            Check(f.Store.AuthReads == 0 && f.Store.TargetReads == 0 && f.Audit.Entries.Count == 0);
+            f.Audit.FailStage = null;
+            Check(f.Service.GetAccount(1).Status == ManagementReadStatus.Ok);
+        });
+        Run("completion audit failure withholds previously fetched result", () =>
+        {
+            var f = New(); f.Audit.FailStage = ManagementReadAuditStage.Completed;
+            AssertFailure(f.Service.GetAccount(1), ManagementReadStatus.Unavailable);
+            Check(f.Store.TargetReads == 1 && f.Audit.Entries.Count == 1 &&
+                f.Audit.Entries[0].Stage == ManagementReadAuditStage.Started);
+        });
+        Run("audit start precedes authorization and completion follows recheck", () =>
+        {
+            var f = New();
+            f.Store.OnAuth = () => Check(f.Audit.Entries.Count == 1 &&
+                f.Audit.Entries[0].Stage == ManagementReadAuditStage.Started);
+            f.Audit.OnAppend = e =>
+            {
+                if (e.Stage == ManagementReadAuditStage.Completed) Check(f.Store.AuthReads == 2);
+            };
+            Check(f.Service.GetAccount(1).Status == ManagementReadStatus.Ok);
+        });
+        Run("in-flight revocation discards target data and audits denial", () =>
+        {
+            var f = New(); f.Store.OnTarget = () => f.Store.Access = null;
+            AssertFailure(f.Service.GetAccount(1), ManagementReadStatus.Forbidden);
+            Check(f.Store.AuthReads == 2 && f.Store.TargetReads == 1 &&
+                f.Audit.Entries[1].Outcome == ManagementReadStatus.Forbidden);
+        });
+        Run("authorization storage failure on the recheck discards target data", () =>
+        {
+            var f = New(); f.Store.OnTarget = () => f.Store.ThrowAuth = true;
+            AssertFailure(f.Service.GetAccount(1), ManagementReadStatus.Unavailable);
+            Check(f.Store.AuthReads == 2 && f.Audit.Entries[1].Outcome == ManagementReadStatus.Unavailable);
+        });
+        Run("one shared gate enforces per-actor and global bounds and releases leases", () =>
+        {
+            var gate = new ManagementReadConcurrencyGate(2, 1);
+            using var enteredA = new ManualResetEventSlim();
+            using var enteredB = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var a = new Fixture(gate); var b = new Fixture(gate); b.Actor.Id = 43;
+            var same = new Fixture(gate); var other = new Fixture(gate); other.Actor.Id = 44;
+            a.Store.OnTarget = () => { enteredA.Set(); Check(release.Wait(TimeSpan.FromSeconds(10))); };
+            b.Store.OnTarget = () => { enteredB.Set(); Check(release.Wait(TimeSpan.FromSeconds(10))); };
+            Task<ManagementReadResult<ManagementAccount>> first = Task.Run(() => a.Service.GetAccount(1));
+            Task<ManagementReadResult<ManagementAccount>> second = null;
+            try
+            {
+                Check(enteredA.Wait(TimeSpan.FromSeconds(10)));
+                AssertFailure(same.Service.GetAccount(1), ManagementReadStatus.Unavailable);
+                Check(same.Store.AuthReads == 0 && same.Audit.Entries.Count == 0);
+                second = Task.Run(() => b.Service.GetAccount(1));
+                Check(enteredB.Wait(TimeSpan.FromSeconds(10)));
+                AssertFailure(other.Service.GetAccount(1), ManagementReadStatus.Unavailable);
+                Check(other.Store.AuthReads == 0 && other.Audit.Entries.Count == 0 && gate.RejectedCount == 2);
+            }
+            finally
+            {
+                release.Set();
+                Check(first.Wait(TimeSpan.FromSeconds(10)));
+                if (second != null) Check(second.Wait(TimeSpan.FromSeconds(10)));
+            }
+            Check(first.Result.Status == ManagementReadStatus.Ok && second.Result.Status == ManagementReadStatus.Ok);
+            Check(same.Service.GetAccount(1).Status == ManagementReadStatus.Ok);
+            Check(other.Service.GetAccount(1).Status == ManagementReadStatus.Ok);
+        });
+        Run("shared audit sink correlates concurrent independent actors without mixing identities", () =>
+        {
+            var sink = new AuditSink();
+            var gate = new ManagementReadConcurrencyGate(64, 1);
+            Parallel.For(1, 65, id =>
+            {
+                var f = new Fixture(gate, sink); f.Actor.Id = id;
+                Check(f.Service.GetAccount(1000 + id).Status == ManagementReadStatus.Ok);
+            });
+            var groups = sink.Entries.GroupBy(e => e.RequestId).ToArray();
+            Check(groups.Length == 64 && sink.Entries.Count == 128);
+            foreach (var group in groups)
+            {
+                var entries = group.ToArray();
+                Check(entries.Length == 2 && entries[0].Stage == ManagementReadAuditStage.Started &&
+                    entries[1].Stage == ManagementReadAuditStage.Completed &&
+                    entries[0].ActorAccountId == entries[1].ActorAccountId &&
+                    entries.All(e => e.TargetId == 1000 + e.ActorAccountId));
+            }
+        });
+        Run("SQL audit writer append statement and typed nullable parameters", AdapterChecks.AuditWriter);
+        Run("SQL audit writer rejects ambient transactions and unacknowledged inserts", AdapterChecks.AuditWriterFailsClosed);
         Console.WriteLine($"PASS: {_passed} management read tests (production policy and SQL adapter, synthetic data).");
+#if MANAGEMENT_SQL_INTEGRATION
+        if (args.Length != 1 || args[0] != "--sql-integration")
+            throw new InvalidOperationException("SQL integration build requires explicit --sql-integration.");
+        SqlIntegrationChecks.Run();
+#else
+        if (args.Length != 0) throw new InvalidOperationException("Build with ManagementSqlIntegration=true for the SQL suite.");
+#endif
     }
 
     private static void CheckDeniedAll(Fixture f)
@@ -240,7 +380,25 @@ internal static class Program
         public readonly ActorContext Actor = new ActorContext();
         public readonly Store Store = new Store();
         public readonly ManagementReadService Service;
-        public Fixture() => Service = new ManagementReadService(Actor, Store);
+        public readonly AuditSink Audit;
+        public Fixture(ManagementReadConcurrencyGate gate = null, AuditSink audit = null)
+        {
+            Audit = audit ?? new AuditSink();
+            Service = new ManagementReadService(Actor, Store, Audit, gate ?? new ManagementReadConcurrencyGate());
+        }
+    }
+
+    private sealed class AuditSink : IManagementReadAuditSink
+    {
+        public readonly List<ManagementReadAuditEvent> Entries = new List<ManagementReadAuditEvent>();
+        public ManagementReadAuditStage? FailStage;
+        public Action<ManagementReadAuditEvent> OnAppend;
+        public void Append(ManagementReadAuditEvent entry)
+        {
+            if (entry.Stage == FailStage) throw new InvalidOperationException("audit storage unavailable");
+            OnAppend?.Invoke(entry);
+            lock (Entries) Entries.Add(entry);
+        }
     }
 
     private sealed class ActorContext : IManagementActorContext
@@ -262,10 +420,12 @@ internal static class Program
         public long LastActorId, LastTargetId;
         public InventoryType LastType;
         public bool ThrowAuth, ThrowTarget, Missing, Empty, Final, Overfetch, NullPage;
+        public Action OnAuth, OnTarget;
 
         public ManagementStaffAccess LoadStaffAccess(long actorId)
         {
             AuthReads++; LastActorId = actorId;
+            OnAuth?.Invoke();
             if (ThrowAuth) throw new InvalidOperationException("private storage diagnostic");
             return Access;
         }
@@ -308,6 +468,7 @@ internal static class Program
         private void Touch(long id)
         {
             TargetReads++; LastTargetId = id;
+            OnTarget?.Invoke();
             if (ThrowTarget) throw new InvalidOperationException("private target diagnostic");
         }
 

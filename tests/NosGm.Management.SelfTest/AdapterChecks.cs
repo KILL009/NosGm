@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.Linq;
+using System.Transactions;
 using NosGm.DAL.DAO;
 using NosGm.Data.Management;
 using NosGm.Domain;
@@ -88,6 +89,47 @@ internal static class AdapterChecks
         Require(fixture.ConnectionDisposed && fixture.CommandDisposed);
     }
 
+    public static void AuditWriter()
+    {
+        using var probe = new Probe(Table(new[] { typeof(long) }, 1L));
+        var sink = new ManagementReadAuditDAO(() => new Connection(probe));
+        var entry = new ManagementReadAuditEvent(Guid.NewGuid(), ManagementReadAuditStage.Started,
+            DateTime.UtcNow, null, null, ManagementReadOperation.Account, null);
+        sink.Append(entry);
+        Require(probe.OpenCount == 1 && probe.ConnectionDisposed && probe.CommandDisposed &&
+            probe.ScalarCalls == 1 && probe.Sql.Contains("INSERT INTO [dbo].[ManagementReadAudit]") &&
+            probe.Sql.Contains("SET IMPLICIT_TRANSACTIONS OFF") && probe.Sql.Contains("@@TRANCOUNT") && probe.Sql.Contains("delayed_durability = 0"));
+        var expected = new (string Name, DbType Type, object Value)[]
+        {
+            ("@RequestId", DbType.Guid, entry.RequestId), ("@Stage", DbType.Byte, (byte)1),
+            ("@OccurredAtUtc", DbType.DateTime2, entry.OccurredAtUtc), ("@ActorAccountId", DbType.Int64, DBNull.Value),
+            ("@TargetId", DbType.Int64, DBNull.Value), ("@Operation", DbType.Byte, (byte)1),
+            ("@Outcome", DbType.Byte, DBNull.Value)
+        };
+        Require(probe.Parameters.Count == expected.Length);
+        for (int i = 0; i < expected.Length; i++)
+            Require(probe.Parameters[i].ParameterName == expected[i].Name &&
+                probe.Parameters[i].DbType == expected[i].Type && Equals(probe.Parameters[i].Value, expected[i].Value));
+    }
+
+    public static void AuditWriterFailsClosed()
+    {
+        using var probe = new Probe(Table(new[] { typeof(long) }, 1L));
+        var sink = new ManagementReadAuditDAO(() => new Connection(probe));
+        var entry = new ManagementReadAuditEvent(Guid.NewGuid(), ManagementReadAuditStage.Completed,
+            DateTime.UtcNow, 42, 101, ManagementReadOperation.Account, ManagementReadStatus.Forbidden);
+        using (var scope = new TransactionScope())
+        {
+            Expect<InvalidOperationException>(() => sink.Append(entry));
+            Require(probe.OpenCount == 0);
+        }
+        probe.ScalarResult = 0;
+        Expect<InvalidOperationException>(() => sink.Append(entry));
+        Require(probe.ConnectionDisposed && probe.CommandDisposed);
+        probe.ThrowScalar = true;
+        Expect<InvalidOperationException>(() => sink.Append(entry));
+    }
+
     private static void Expect<T>(Action action) where T : Exception
     {
         try { action(); } catch (T) { return; }
@@ -113,7 +155,9 @@ internal static class AdapterChecks
         public readonly DataTable Data;
         public string Sql;
         public List<DbParameter> Parameters;
-        public int OpenCount;
+        public int OpenCount, ScalarCalls;
+        public object ScalarResult = 1;
+        public bool ThrowScalar;
         public bool ConnectionDisposed, CommandDisposed, ThrowRead;
         public Probe(DataTable data)
         {
@@ -148,7 +192,7 @@ internal static class AdapterChecks
         public override void Open() { _probe.OpenCount++; _state = ConnectionState.Open; }
         public override void Close() => _state = ConnectionState.Closed;
         public override void ChangeDatabase(string databaseName) => throw new NotSupportedException();
-        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) => throw new NotSupportedException();
+        protected override DbTransaction BeginDbTransaction(System.Data.IsolationLevel isolationLevel) => throw new NotSupportedException();
         protected override DbCommand CreateDbCommand() => new Command(_probe, this);
         protected override void Dispose(bool disposing) { if (disposing) { Close(); _probe.ConnectionDisposed = true; } base.Dispose(disposing); }
     }
@@ -168,7 +212,14 @@ internal static class AdapterChecks
         protected override DbParameterCollection DbParameterCollection => _parameters;
         public override void Cancel() => throw new NotSupportedException();
         public override int ExecuteNonQuery() => throw new InvalidOperationException("Mutations not permitted.");
-        public override object ExecuteScalar() => throw new NotSupportedException();
+        public override object ExecuteScalar()
+        {
+            Require(CommandType == CommandType.Text && CommandTimeout == 15);
+            _probe.Sql = CommandText; _probe.Parameters = _parameters.Cast<DbParameter>().ToList();
+            _probe.ScalarCalls++;
+            if (_probe.ThrowScalar) throw new InvalidOperationException("Synthetic audit SQL failure.");
+            return _probe.ScalarResult;
+        }
         public override void Prepare() => throw new NotSupportedException();
         protected override DbParameter CreateDbParameter() => new Parameter();
         protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)

@@ -6,7 +6,7 @@ namespace NosGm.Data.Management
 {
     public enum ManagementReadStatus
     {
-        Ok, Unauthorized, Forbidden, InvalidRequest, NotFound, Unavailable
+        Ok = 0, Unauthorized = 1, Forbidden = 2, InvalidRequest = 3, NotFound = 4, Unavailable = 5
     }
 
     public sealed class ManagementReadResult<T> where T : class

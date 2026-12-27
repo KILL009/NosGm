@@ -13,5 +13,17 @@
     <Compile Include="../../Data/NosGm.DAL/NosGm.DAL/Management/ManagementReadService.cs" Link="Production/ManagementReadService.cs" />
     <Compile Include="../../Data/NosGm.DAL/NosGm.DAL.DAO/ManagementReadDAO.cs" Link="Production/ManagementReadDAO.cs" />
     <Compile Include="../../Data/NosGm.DAL/NosGm.DAL/Management/ManagementReadFactory.cs" Link="Production/ManagementReadFactory.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.Data/Management/ManagementReadAuditContracts.cs" Link="Production/ManagementReadAuditContracts.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.DAL/Management/ManagementReadConcurrencyGate.cs" Link="Production/ManagementReadConcurrencyGate.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.DAL.DAO/ManagementReadAuditDAO.cs" Link="Production/ManagementReadAuditDAO.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(ManagementSqlIntegration)' == 'true'">
+    <DefineConstants>$(DefineConstants);MANAGEMENT_SQL_INTEGRATION</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ManagementSqlIntegration)' == 'true'">
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />
+    <None Include="../../Database/Migrations/20260720_StaffPermissionProfile.sql" Link="SqlMigrations/20260720_StaffPermissionProfile.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Database/Migrations/20260720_GmCommandAudit.sql" Link="SqlMigrations/20260720_GmCommandAudit.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Database/Migrations/20261227_ManagementReadAudit.sql" Link="SqlMigrations/20261227_ManagementReadAudit.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -51,6 +51,7 @@
     <Reference Include="System.ComponentModel.DataAnnotations" />
     <Reference Include="System.Core" />
     <Reference Include="System.Data" />
+    <Reference Include="System.Transactions" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="AccountDAO.cs" />
@@ -94,6 +95,7 @@
     <Compile Include="ItemInstanceDAO.cs" />
     <Compile Include="ItemTraceDAO.cs" />
     <Compile Include="ManagementReadDAO.cs" />
+    <Compile Include="ManagementReadAuditDAO.cs" />
     <Compile Include="TradeCommitDAO.cs" />
     <Compile Include="TradeTransaction.cs" />
     <Compile Include="MailDAO.cs" />
