@@ -162,6 +162,18 @@ internal static class ManagementSqlHostChecks
                 Require((await administrator.GetAsync("/api/accounts/1")).IsSuccessStatusCode);
                 Require((await administrator.GetAsync("/api/accounts/3")).StatusCode == HttpStatusCode.Forbidden);
             });
+            await Verify("investigation with real SQL requires all three permissions", async () =>
+            {
+                const string url = "/api/investigations/1001?type=Main";
+                Require((await investigator.GetAsync(url)).StatusCode == HttpStatusCode.Forbidden);
+                using var report = JsonDocument.Parse(await gm.GetStringAsync(url));
+                var data = report.RootElement.GetProperty("data");
+                Require(data.GetProperty("accountId").GetString() == "101" &&
+                    int.Parse(data.GetProperty("inspected").GetString()) > 0 && !data.TryGetProperty("name", out _));
+                Execute(admin, "UPDATE dbo.StaffPermissionProfile SET PermissionMask=5 WHERE AccountId=1;");
+                try { Require((await gm.GetAsync(url)).StatusCode == HttpStatusCode.Forbidden); }
+                finally { Execute(admin, "UPDATE dbo.StaffPermissionProfile SET PermissionMask=127 WHERE AccountId=1;"); }
+            });
             await Verify("SQL profile revocation while logged in blocks the next HTTP read", async () =>
             {
                 Execute(admin, "UPDATE dbo.StaffPermissionProfile SET IsEnabled=0 WHERE AccountId=1;");

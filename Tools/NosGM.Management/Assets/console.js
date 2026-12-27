@@ -1,6 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const views = {
+  investigation:{title:"Investigar personaje",description:"Revisa un inventario y los últimos comandos administrativos de la cuenta. Las señales requieren verificación manual.",label:"Identificador de personaje",inventory:true,path:id=>"/api/investigations/"+id},
   reviews:{title:"Revisión de permisos",description:"Las propuestas requieren otro revisor. No cambian permisos del juego. Últimas 100 solicitudes de las últimas 24 horas. Las pendientes vencen en 30 minutos.",label:"Identificador de cuenta",path:id=>"/api/reviews/"+id},
   server:{title:"Estado del servidor",description:"Cuentas conectadas por canal y memoria del Master en la última muestra.",label:""},
   account: {title:"Consultar cuenta", description:"Busca una cuenta por su identificador exacto.", label:"Identificador de cuenta", path:id=>"/api/accounts/"+id},
@@ -18,7 +19,7 @@ let view="account",page=0,lastQuery=null,busy=false,sessionGeneration=0,queryGen
 let controller=null;
 function status(id,message,error=false){const element=$(id);element.textContent=message;element.classList.toggle("error",error);}
 let expiry;
-function clearResult(){resetReview();clearTimeout(expiry);clearInventory();queryGeneration++;controller?.abort();controller=null;busy=false;lastQuery=null;$("result").hidden=true;$("table-head").replaceChildren();$("table-body").replaceChildren();$("query-form").querySelector("button").disabled=false;$("next").disabled=true;$("previous").disabled=true;}
+function clearResult(){clearCase();resetReview();clearTimeout(expiry);clearInventory();queryGeneration++;controller?.abort();controller=null;busy=false;lastQuery=null;$("result").hidden=true;$("table-head").replaceChildren();$("table-body").replaceChildren();$("query-form").querySelector("button").disabled=false;$("next").disabled=true;$("previous").disabled=true;}
 let staffId=null;
 function showSession(session){staffId=session.accountId;eraseHistory();sessionGeneration++;clearResult();$("login").hidden=true;$("console").hidden=false;$("logout").hidden=false;$("session-label").hidden=false;$("session-label").textContent="Cuenta "+session.accountId;$("login-key").value="";status("login-status","");}
 function hideSession(message=""){staffId=null;eraseHistory();sessionGeneration++;selectView("account");$("session-label").textContent="";$("login-id").value="";$("login").hidden=false;$("console").hidden=true;$("logout").hidden=true;$("session-label").hidden=true;$("login-key").value="";status("login-status",message,!!message);}
@@ -190,12 +191,17 @@ $("next").addEventListener("click",()=>{if(!busy&&lastQuery){page++;runQuery();}
 async function runQuery(){
   if(!lastQuery||busy)return;const active=lastQuery,generation=++queryGeneration,session=sessionGeneration;controller?.abort();controller=new AbortController();const signal=controller.signal;
   const settings=views[active.view];let path=settings.path(encodeURIComponent(active.target));if(settings.page){const params=new URLSearchParams({offset:String(page*active.size),size:String(active.size)});if(settings.inventory)params.set("type",active.type);path+="?"+params;}
-  resetReview();clearInventory();
+  clearCase();resetReview();clearInventory();
+  if(active.view==="investigation")path+="?type="+encodeURIComponent(active.type);
   busy=true;$("query-form").querySelector("button").disabled=true;$("previous").disabled=true;$("next").disabled=true;$("result").hidden=true;status("query-status","Consultando…");
   try{
     const {response,data}=await request(path,{signal});if(generation!==queryGeneration||session!==sessionGeneration)return;
     if(response.status===401){hideSession("La sesión ha caducado. Inicia sesión nuevamente.");return;}
     if(!response.ok||!data){const messages={400:"Consulta no válida.",403:"No tienes permiso para esta consulta.",404:"No se encontró el registro.",429:"Límite temporal de consultas alcanzado.",503:"Servicio no disponible o consulta no admitida."};status("query-status",messages[response.status]||"No fue posible realizar la consulta.",true);return;}
+    if(view==="investigation"){
+      showCase(data.data);
+      return;
+    }
     if(view==="reviews"){
       showReviews(active.target,data.data.items,data.data.effective);
       return;
@@ -213,6 +219,41 @@ async function runQuery(){
   }catch(error){if(error.name!=="AbortError"&&generation===queryGeneration)status("query-status","No fue posible realizar la consulta.",true);}
   finally{if(generation===queryGeneration){busy=false;$("query-form").querySelector("button").disabled=false;}}
 }
+let caseReport=null;
+function clearCase(){
+  caseReport=null;
+  $("case-panel").hidden=true;
+  for(const id of ["case-heading","coverage","signals"])$(id).replaceChildren();
+}
+function showCase(report){
+  const reasons={RepeatedId:"Identificador de instancia repetido",RepeatedSlot:"Ranura repetida",MissingId:"Instancia sin identificador",NonPositive:"Cantidad no positiva"};
+  const outcomes={Executed:"Ejecutado",Denied:"Denegado",Failed:"Fallido"};
+  $("case-heading").textContent="Personaje "+report.characterId+" · Cuenta "+report.accountId+" · "+report.type;
+  $("coverage").textContent=report.inspected+" filas de inventario"+(report.inventoryTruncated?" (muestra parcial)":"")+" · "+
+    report.activity.length+" comandos"+(report.activityTruncated?" (hay más)":"")+" · "+new Date(report.generatedUtc).toLocaleString("es-DO");
+  for(const item of report.signals){
+    const li=document.createElement("li");
+    li.textContent=reasons[item.reason]+" · Ranura "+item.slot+" · VNum "+item.itemVNum+" · Cantidad "+item.amount+" · "+item.id;
+    $("signals").append(li);
+  }
+  if(!report.signals.length)$("signals").textContent="Sin señales en las filas revisadas.";
+  renderRows(report.activity.map(row=>({...row,outcome:outcomes[row.outcome]||row.outcome})));
+  $("result-count").textContent=report.signals.length+" señales";
+  $("pagination").hidden=true;
+  $("case-panel").hidden=false;
+  $("result").hidden=false;
+  caseReport=report;
+  status("query-status","Consulta registrada. Protege el archivo si lo descargas.");
+}
+$("export-case").addEventListener("click",()=>{
+  if(!caseReport||view!=="investigation"||busy)return;
+  const link=document.createElement("a");
+  const url=URL.createObjectURL(new Blob([JSON.stringify(caseReport,null,2)],{type:"application/json"}));
+  link.href=url;
+  link.download="investigacion-"+caseReport.characterId+".json";
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+});
 const permissions={Investigation:"Investigación",Moderation:"Moderación",Economy:"Economía",Events:"Eventos",Content:"Contenido",Operations:"Operaciones",Security:"Seguridad"};
 for(const [key,name] of Object.entries(permissions))$("permission").add(new Option(name,key));
 let effective=[];
@@ -330,6 +371,7 @@ function relatedActions(item){
     add("Abrir ficha","character",item.characterId);
   }else if(view==="character"){
     add("Ver cuenta","account",item.accountId);
+    add("Investigar","investigation",item.characterId);
     add("Ver inventario","inventory",item.characterId);
   }
   return cell;

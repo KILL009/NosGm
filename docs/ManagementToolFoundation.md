@@ -250,3 +250,9 @@ After the session eligibility migration, apply 20261228_ManagementReadAuditPermi
 Keep the current and previous UTC reviews-YYYYMMDD.jsonl files in the private session directory, one host per directory. The first authorized review loads both files. Preserve them intact across restarts. Missing files are treated as empty. Invalid records or files above 16 MiB block reviews until repaired and restarted. Restrict write access and back up the directory externally. The journal is not tamper-proof. Do not remove decision files independently of their proposals.
 
 Up to 256 pending requests are allowed. They expire 30 minutes from creation. The UI shows the latest 100 proposals per target created within 24 hours. Changed effective masks and legacy proposals without a baseline cannot be approved. Reject or let them expire and propose again. Baselines compare current masks, not intermediate changes. On an ambiguous response check history before retrying.
+
+## Foundation 12.0 read-only investigation
+
+Choose Investigar personaje, a character ID and an inventory type. Existing audited reads require Investigation, Economy and Security. Owner identity is checked again before returning the report. Reads are sequential and do not form a transactional snapshot. Inventory coverage is the first 100 rows of one type. Activity is the latest 25 GM command outcomes by account, excluding raw commands, credentials and names. Truncation flags indicate additional rows.
+
+Repeated instance IDs, repeated slots, empty GUIDs and nonpositive amounts are review signals only. Ordinary stacks sharing a VNum are expected. The report cannot establish duplication, gold movements or player login history. No enforcement actions are triggered. JSON export copies the displayed snapshot locally without a separate download audit. Restrict access and delete downloaded files after use.

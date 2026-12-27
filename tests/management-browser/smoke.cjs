@@ -31,6 +31,11 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
             if (url.pathname === "/api/session") return reply(session ? 200 : 401, session ? { accountId: "42" } : { status: "Unauthorized" });
             if (url.pathname === "/api/session/logout") { session = false; return route.fulfill({ status: 204 }); }
             if (!session) return reply(401, { status: "Unauthorized" });
+            if (url.pathname === "/api/investigations/9007199254740993" && url.searchParams.get("type")==="Main")
+                return reply(200,{data:{generatedUtc:new Date().toISOString(),characterId:"9007199254740993",accountId:"101",type:"Main",
+                    inspected:"100",inventoryTruncated:true,activityTruncated:false,
+                    signals:[{reason:"RepeatedSlot",slot:"0",itemVNum:"12",amount:"3",id:"fixture"}],
+                    activity:[{auditId:"5",occurredAtUtc:new Date().toISOString(),outcome:"Denied"}]}});
             if (url.pathname === "/api/reviews/101"){
                 if(route.request().method()==="POST"){
                     const body=route.request().postDataJSON();
@@ -127,7 +132,21 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         await page.getByText("4 unidades", {exact:false}).waitFor();
         assert.equal(await page.locator("[name=vnum]").inputValue(),"");
         await page.screenshot({path:path.join(output,"inventory-mobile.png"),fullPage:true});
+        await page.locator("[data-view=investigation]").click();
+        await page.locator("#target-id").fill("9007199254740993");
+        await page.locator("#query-form button").click();
+        await page.getByText("Ranura repetida",{exact:false}).waitFor();
+        assert.match(await page.locator("#coverage").innerText(),/muestra parcial/);
+        assert.match(await page.locator("#table-body").innerText(),/Denegado/);
+        const pendingFile=page.waitForEvent("download");
+        await page.locator("#export-case").click();
+        const file=await pendingFile;
+        const report=JSON.parse(fs.readFileSync(await file.path(),"utf8"));
+        assert.equal(report.characterId,"9007199254740993");
+        assert.equal(report.signals[0].slot,"0");
+        await file.delete();
         await page.locator("[data-view=reviews]").click();
+        assert.equal(await page.locator("#signals").textContent(),"");
         await page.locator("#target-id").fill("101");
         await page.locator("#query-form button").click();
         await page.getByText("Retirar Seguridad").waitFor();

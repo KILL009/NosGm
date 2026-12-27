@@ -218,6 +218,20 @@ internal static class ManagementHostSelfTest
                 finally { dir.Delete(true); }
                 return Task.CompletedTask;
             });
+            await Verify("investigation separates repeated instances from ordinary stacks", async () =>
+            {
+                var id = Guid.NewGuid();
+                ManagementInventoryItem Item(Guid key, short slot, int amount) =>
+                    new(key, 1001, InventoryType.Main, slot, 12, amount);
+                var rows = new[] { Item(id, 0, 3), Item(Guid.NewGuid(), 1, 2) };
+                Require(Investigation.Inspect(rows).Length == 0);
+                var signals = Investigation.Inspect(rows.Append(Item(id, 1, 0)).Append(Item(Guid.Empty, 3, -1)));
+                Require(signals.Length == 5 && signals.Select(x => x.Reason).Distinct().Count() == 4);
+                var body = await gm.GetStringAsync("/api/investigations/1001?type=Main");
+                Require(body.Contains("Executed") && !body.Contains("synthetic-character"));
+                Require((await gm.GetAsync("/api/investigations/2002?type=Main")).StatusCode == HttpStatusCode.Forbidden);
+                Require((await gm.GetAsync("/api/investigations/1001?type=Main&type=Wear")).StatusCode == HttpStatusCode.BadRequest);
+            });
             await Verify("all five read endpoints use persisted policy and bounded parameters", async () =>
             {
                 foreach (string path in new[] { "/api/accounts/101", "/api/accounts/101/characters?size=1",

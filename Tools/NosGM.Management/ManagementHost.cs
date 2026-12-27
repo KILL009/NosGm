@@ -210,6 +210,34 @@ internal static class ManagementHost
             return Results.Json(new { checkMs = timer.ElapsedMilliseconds, sample, validMs });
         })).RequireRateLimiting("api");
 
+        app.MapGet("/api/investigations/{id}", (HttpContext context, string id) =>
+            Read(context, service =>
+            {
+                if (!TryId(id, out long characterId) ||
+                    !context.Request.Query.TryGetValue("type", out var raw) || raw.Count != 1 ||
+                    !Enum.TryParse(raw[0], false, out InventoryType type) || !Enum.IsDefined(type))
+                    return Failure(400, "InvalidRequest");
+                var character = service.GetCharacter(characterId);
+                if (character.Status != ManagementReadStatus.Ok) return Response(character);
+                var accountId = character.Value.AccountId;
+                var inventory = service.GetInventory(characterId, type, 0, 100);
+                if (inventory.Status != ManagementReadStatus.Ok) return Response(inventory);
+                var audit = service.GetAudit(accountId, 0, 25);
+                if (audit.Status != ManagementReadStatus.Ok) return Response(audit);
+                var current = service.GetCharacter(characterId);
+                if (current.Status != ManagementReadStatus.Ok) return Response(current);
+                var items = inventory.Value.Items;
+                if (current.Value.AccountId != accountId || items.Any(i => i.CharacterId != characterId || i.Type != type)
+                    || audit.Value.Items.Any(e => e.AccountId != accountId))
+                    return Failure(403, "Forbidden");
+                return Results.Json(new { data = new {
+                    generatedUtc = DateTime.UtcNow, characterId, accountId, type,
+                    inspected = items.Count, inventoryTruncated = inventory.Value.HasMore,
+                    signals = Investigation.Inspect(items), activityTruncated = audit.Value.HasMore,
+                    activity = audit.Value.Items.Select(e => new { e.AuditId, e.OccurredAtUtc, e.Outcome })
+                } });
+            })).RequireRateLimiting("api");
+
         app.MapGet("/api/accounts/{id}", (HttpContext context, string id) =>
             Read(context, service => TryId(id, out long target) ? Response(service.GetAccount(target)) : Failure(400, "InvalidRequest")))
             .RequireRateLimiting("api");
