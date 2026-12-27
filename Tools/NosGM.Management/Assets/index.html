@@ -45,7 +45,7 @@
           <button data-view="inventory" aria-pressed="false"><span>▦</span> Inventario</button>
           <button data-view="audit" aria-pressed="false"><span>◷</span> Auditoría de comandos</button>
         </nav>
-        <div class="sidebar-foot">NosGM Management<br><span>Foundation 6.0 · local</span></div>
+        <div class="sidebar-foot">NosGM Management<br><span>Foundation 7.0 · local</span></div>
       </aside>
       <div class="workspace">
         <div class="workspace-head"><div><div class="small-title">CENTRO DE INVESTIGACIÓN</div><h1 id="view-title">Consultar cuenta</h1><p id="view-description">Busca una cuenta por su identificador exacto.</p></div></div>
@@ -59,6 +59,17 @@
         <p id="query-status" class="status" role="status">Introduce un identificador para comenzar.</p>
         <section id="result" class="result" aria-live="polite" hidden>
           <div class="result-head"><strong>Resultado</strong><span id="result-count"></span></div>
+          <section id="item-tools" hidden aria-label="Inventario de esta página">
+            <strong id="item-context"></strong>
+            <form id="item-filters">
+              <label>VNum exacto<input name="vnum" inputmode="numeric" maxlength="6"></label>
+              <label>Ranura exacta<input name="slot" inputmode="numeric" maxlength="6"></label>
+              <label>Cantidad mínima<input name="minimum" type="number" min="0" step="1"></label>
+              <label>Orden<select name="order"><option value="slot">Ranura</option><option value="amount">Mayor cantidad</option><option value="vnum">VNum</option></select></label>
+              <button type="reset" class="secondary">Limpiar filtros</button>
+            </form>
+            <p id="item-summary" role="status"></p>
+          </section>
           <div class="table-scroll"><table><thead id="table-head"></thead><tbody id="table-body"></tbody></table></div>
           <div class="pagination" id="pagination" hidden><button id="previous" class="secondary">Anterior</button><span id="page-label"></span><button id="next" class="secondary">Siguiente</button></div>
         </section>

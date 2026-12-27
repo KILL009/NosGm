@@ -40,6 +40,12 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
                 return reply(200, {data:{characterId:"9007199254740993", accountId:"101", name:"Ficha de prueba", level:81}});
             if (url.pathname === "/api/characters/9007199254740993/inventory")
                 return reply(403, {status:"Forbidden"});
+            if (url.pathname === "/api/characters/12/inventory" && url.searchParams.get("type")==="Main") {
+                const next=url.searchParams.get("offset")==="25";
+                const items=(next?[[30,77,4]]:[[0,77,2],[1,78,8],[2,77,1]]).map(([slot,itemVNum,amount])=>
+                    ({slot:String(slot),itemVNum:String(itemVNum),amount:String(amount)}));
+                return reply(200,{data:{items,hasMore:!next}});
+            }
             return reply(404, { status: "NotFound" });
         });
         // Refuse any off-origin requests: screenshots cannot retrieve external content.
@@ -89,11 +95,32 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         await page.getByText("Abrir ficha").click();
         await page.getByText("Ver cuenta").click();
         await page.getByText("Ver personajes").waitFor();
+        await page.locator("[data-view=inventory]").click();
+        await page.locator("#target-id").fill("12");
+        await page.locator("#query-form button").click();
+        await page.getByText("11 unidades", {exact:false}).waitFor();
+        await page.locator("[name=order]").selectOption("amount");
+        assert.equal(await page.locator("#table-body td").first().innerText(),"1");
+        await page.locator("[name=vnum]").fill("77");
+        assert.match(await page.locator("#item-summary").innerText(),/^3 unidades/);
+        await page.locator("[name=slot]").fill("0");
+        assert.equal(await page.locator("#table-body tr").count(),1);
+        await page.locator("[name=minimum]").fill("3");
+        await page.getByText("Sin coincidencias en esta página.").waitFor();
+        await page.getByText("Limpiar filtros").click();
+        await page.getByText("11 unidades", {exact:false}).waitFor();
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await page.locator("[name=vnum]").fill("78");
+        await page.locator("#next").click();
+        await page.getByText("4 unidades", {exact:false}).waitFor();
+        assert.equal(await page.locator("[name=vnum]").inputValue(),"");
+        await page.screenshot({path:path.join(output,"inventory-mobile.png"),fullPage:true});
         await page.getByRole("button", { name: "Cerrar sesión" }).click();
         await page.locator("#login").waitFor({ state: "visible" });
         assert.equal(await page.locator("#table-body").innerText(), "");
         assert.equal(await page.locator("#target-id").inputValue(),"");
         assert.equal(await page.locator("#back").textContent(),"");
+        assert.equal(await page.locator("#item-context").textContent(),"");
         assert.deepEqual(errors, []);
         console.log("PASS browser fixture: login, key cleanup, literal untrusted text, character page, mobile overflow and logout.");
     } finally { await browser.close(); }
