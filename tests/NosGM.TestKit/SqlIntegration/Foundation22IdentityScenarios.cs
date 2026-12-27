@@ -50,6 +50,20 @@ internal static partial class TradeSqlIntegration
         var reader = runtime.WorldEntryIdentity;
         Equal(typeof(RuntimePersistenceScope).Assembly, reader.GetType().Assembly, "production identity reader");
 
+        LoginIdentityResult Login(string name, bool maintenance = false) =>
+            reader.ResolveLoginAsync(name, maintenance, default).AsTask().GetAwaiter().GetResult();
+        var loginOther = reader.ResolveAccountByName(EntryOther);
+        Equal(new LoginIdentityResult(WorldEntryIdentityStatus.Success, loginOther.AccountId, EntryOther, 1),
+            Login(EntryOther), "Login counts only owned active slots");
+        Equal(new LoginIdentityResult(WorldEntryIdentityStatus.Ambiguous), Login(EntryOwner),
+            "duplicate active slots deny Login");
+        Equal(new LoginIdentityResult(WorldEntryIdentityStatus.Ineligible), Login(EntryOther, true),
+            "maintenance denies normal users");
+        foreach (var denied in new[] { EntryUnconfirmed, EntryBanned, EntryClosed })
+            Equal(new LoginIdentityResult(WorldEntryIdentityStatus.Ineligible), Login(denied),
+                "denied authority returns no Login identity");
+        Equal(false, Login(EntryOther.ToUpperInvariant()).Status == WorldEntryIdentityStatus.Success,
+            "Login requires exact ticket name");
         var resolved = reader.ResolveAccountByName(EntryOwner);
         Equal(WorldEntryIdentityStatus.Success, resolved.Status, "eligible account before ban");
         using (var context = CreateSecondaryDefinitionContext())
@@ -58,6 +72,8 @@ internal static partial class TradeSqlIntegration
             penalty.DateEnd = DateTime.Now.AddDays(1);
             context.SaveChanges();
         }
+        Equal(new LoginIdentityResult(WorldEntryIdentityStatus.Ineligible), Login(EntryOwner),
+            "active ban denies Login before slot lookup");
         Equal(new WorldEntryIdentityResult(WorldEntryIdentityStatus.Ineligible),
             reader.ResolveAccountByName(EntryOwner), "active ban denies account lookup without returning identity");
         Equal(new WorldEntryIdentityResult(WorldEntryIdentityStatus.Ineligible),

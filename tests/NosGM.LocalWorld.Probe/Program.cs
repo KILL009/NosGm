@@ -42,6 +42,7 @@ foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("NOSGM_AUTH_G
     StringComparison.OrdinalIgnoreCase) && !k.StartsWith("NOSGM_AUTH_GRPC_LIVE_WORLD_",
     StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(key);
 start.Environment["NOSGM_MEASURE_WORLD"] = load ? "1" : "0";
+start.Environment["NOSGM_LAB_SQL_LOGIN"] = args[2] == "login" ? "1" : "0";
 start.Environment["NOSGM_LAB_TRANSFER"] = args[2] == "transfer" ? "1" : "0";
 if (handoff) start.Environment["NOSGM_LAB_HANDOFF"] = "source";
 if (restart) start.Environment["NOSGM_LAB_HANDOFF"] = "catalog";
@@ -112,12 +113,14 @@ try
         return session;
     }
     Task Connect(TcpClient client, int index, int session) => ConnectAt(client, index, session, port);
-    async Task ConnectAt(TcpClient client, int index, int session, int endpointPort)
+    Task ConnectAt(TcpClient client, int index, int session, int endpointPort) =>
+        ConnectSlot(client, index, session, endpointPort, 0);
+    async Task ConnectSlot(TcpClient client, int index, int session, int endpointPort, byte slot)
     {
         await client.ConnectAsync(IPAddress.Loopback, endpointPort, ct);
         await client.GetStream().WriteAsync(ParameterFrame($"65535 {session}")
             .Concat(PacketFrame("0 enter " + rows[index].Name, session))
-            .Concat(PacketFrame("1 select 0", session)).ToArray(), ct);
+            .Concat(PacketFrame($"1 select {slot}", session)).ToArray(), ct);
     }
     async Task Denied(int session, string label)
     {
@@ -144,7 +147,8 @@ try
     if (args[2] == "login")
     {
         stage = "private TCP Login";
-        await LoginRoute.RunAsync(run, rows, issuer, registry, port, ConnectAt, Released, child, ct);
+        rows.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+        await LoginRoute.RunAsync(run, rows, issuer, registry, port, ConnectSlot, Released, child, ct);
         return 0;
     }
     if (restart)

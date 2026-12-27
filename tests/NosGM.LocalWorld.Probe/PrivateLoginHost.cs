@@ -1,11 +1,14 @@
 using System.Net;
+using Microsoft.Data.SqlClient;
+using NosGm.DAL;
+using NosGm.DAL.EF;
 using NosGm.Cluster.Contracts.V1;
 using NosGm.Core.Networking.Modern;
 using NosGm.Master.Library.Client;
 using NosGM.PacketInspector;
 
-// The isolated Login child gets only its own role certificate. The three
-// fixture identities come from the supervisor's World catalog, never the socket.
+// The isolated Login child gets only its own role certificate. The
+// account and character lookup is confined to the private World database.
 internal static class PrivateLoginHost
 {
     internal static async Task<int> RunAsync(string run)
@@ -18,20 +21,22 @@ internal static class PrivateLoginHost
         try
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
-            var catalog = new Dictionary<string, LoginAccount>(StringComparer.Ordinal);
-            for (int i = 0; i < 3; i++)
+            // Only the disposable instance created by start-local-world for this run.
+            // No connection string, account names or IDs are accepted over the pipe.
+            var sql = new SqlConnectionStringBuilder(
+                $@"Data Source=(localdb)\NosGM401_{id:N};Initial Catalog=NosGM401_{id:N};" +
+                "Integrated Security=True;Pooling=False;Connect Timeout=10;Encrypt=True;TrustServerCertificate=True");
+            using var scope = new RuntimePersistenceScope(() => new NosGmContext(new SqlConnection(sql.ConnectionString)));
+            async ValueTask<LoginAccount> Lookup(string name, CancellationToken token)
             {
-                var row = await Console.In.ReadLineAsync(deadline.Token);
-                if (row?.Split(' ') is not [var name, var value] ||
-                    !name.StartsWith("Lab" + run[..8], StringComparison.Ordinal) ||
-                    !long.TryParse(value, out var account) || account <= 0) return 2;
-                // The third fixture is explicitly denied by the lab account policy.
-                catalog.Add(name, new LoginAccount(account, name, 1, i != 2));
+                if (!name.StartsWith("Lab" + run[..8], StringComparison.Ordinal)) return null;
+                var result = await scope.WorldEntryIdentity.ResolveLoginAsync(name, maintenance: false, token);
+                return result.Status == WorldEntryIdentityStatus.Success
+                    ? new LoginAccount(result.AccountId, result.Name, result.ActiveCharacters, true)
+                    : null;
             }
-            if (catalog.Values.Select(x => x.Id).Distinct().Count() != 3) return 2;
-            var options = LocalIdentity.For(ClusterNodeRole.Login, "local410-login");
-            using var login = new ModernGameforgeLogin(options, new Version(0, 9, 3, 3256),
-                (name, _) => ValueTask.FromResult(catalog.GetValueOrDefault(name)));
+            var options = LocalIdentity.For(ClusterNodeRole.Login, "local411-login");
+            using var login = new ModernGameforgeLogin(options, new Version(0, 9, 3, 3256), Lookup);
             var window = TimeSpan.FromSeconds(20);
             await using var report = PacketReport.Start(InspectorHost.Login);
             await using var server = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0),

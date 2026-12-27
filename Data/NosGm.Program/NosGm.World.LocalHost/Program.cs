@@ -46,6 +46,10 @@ try
     int channel = channelText == null ? 0 : int.Parse(channelText);
     if (channel is < 0 or > 2) throw new InvalidOperationException();
     bool shared = Environment.GetEnvironmentVariable("NOSGM_SHARED_LAB") == "1";
+    bool sqlLogin = Environment.GetEnvironmentVariable("NOSGM_LAB_SQL_LOGIN") == "1";
+    if (sqlLogin && (limit != 3 || side != null || shared || channelText != null ||
+        Environment.GetEnvironmentVariable("NOSGM_MEASURE_WORLD") != "0" ||
+        Environment.GetEnvironmentVariable("NOSGM_LAB_TRANSFER") != "0")) throw new InvalidOperationException();
     bool owner = recovery ? side == "catalog" : side != "target" && (!shared || channel == 0);
     string Marker(string name) => Path.Combine(Path.GetTempPath(), $"NosGM401_{run:N}", "barrier", name);
     async Task WaitFor(string name)
@@ -58,7 +62,7 @@ try
         !Directory.Exists(Path.GetDirectoryName(Marker("seeded"))))) throw new InvalidOperationException();
     if (shared && !owner) await WaitFor("seeded");
     // The supervisor starts the second process only after source readiness.
-    Guid catalog = shared || side != null ? run : Guid.NewGuid();
+    Guid catalog = sqlLogin || shared || side != null ? run : Guid.NewGuid();
     // The caller cannot supply a connection string, database name or attach path.
     var builder = new SqlConnectionStringBuilder(
         $@"Data Source=(localdb)\NosGM401_{run:N};Initial Catalog=NosGM401_{catalog:N};" +
@@ -148,8 +152,21 @@ try
                     db.Account.Add(account);
                     db.Character.Add(new Character { Account = account, Name = $"LabHero{suffix}{i:D3}",
                         Slot = 0, State = (byte)CharacterState.Active, MapId = 20001, Level = 1, Hp = 100, Mp = 100 });
+                    if (sqlLogin && i < 2)
+                        db.Character.Add(new Character { Account = account, Name = i == 0 ? "LabSecond" : "LabRetired",
+                            Slot = 1, State = (byte)(i == 0 ? CharacterState.Active : CharacterState.Inactive),
+                            MapId = 20001, Level = 1, Hp = 100, Mp = 100 });
                 }
                 db.SaveChanges();
+                if (sqlLogin)
+                {
+                    var seeded = db.Account.ToList().OrderBy(a => a.Name, StringComparer.Ordinal).ToArray();
+                    foreach (int index in new[] { 0, 2 })
+                        db.PenaltyLog.Add(new PenaltyLog { AccountId = seeded[index].AccountId, AdminName = "TestKit",
+                            DateStart = DateTime.Now.AddDays(-2), DateEnd = DateTime.Now.AddDays(index == 0 ? -1 : 1),
+                            Penalty = PenaltyType.Banned, IP = "127.0.0.1", Reason = "synthetic Login fixture" });
+                    db.SaveChanges();
+                }
             }
             if (shared)
             {
@@ -235,7 +252,7 @@ try
         {
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
             if (!transfer)
-                return ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts, slots: admissionSlots), timing);
+                return ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts, slots: admissionSlots, sqlLogin: sqlLogin), timing);
             ModernWorldSessionAdmission active = null;
             var policy = new LocalPolicy(accounts, (sessionId, name) =>
                 origin.TrySetResult((active, sessionId, name)));
@@ -446,7 +463,9 @@ try
                 {
                     using var db = Open();
                     foreach (var row in db.Character.ToList().Where(r => owned.Contains(r.AccountId)))
-                        Console.WriteLine($"SAVED {row.AccountId} {row.MapX} {row.MapY}");
+                        Console.WriteLine(sqlLogin
+                            ? $"SLOT {row.AccountId} {row.Slot} {row.MapX} {row.MapY}"
+                            : $"SAVED {row.AccountId} {row.MapX} {row.MapY}");
                 }
             }
             finally

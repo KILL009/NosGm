@@ -14,6 +14,7 @@
   </Target>
   <ItemGroup>
     <Compile Include="../../Tools/NosGM.LoadTest/NosTaleLoginCodec.Wire.cs" Link="NosTaleLoginCodec.Wire.cs" />
+    <ProjectReference Include="../../Data/NosGm.DAL/Modern/NosGm.DAL/NosGm.DAL.csproj" />
     <ProjectReference Include="../../Data/NosGm.Master.Library/Modern/NosGm.Master.Library.csproj" />
     <ProjectReference Include="../../Data/NosGm.Authentication.Client/NosGm.Authentication.Client.csproj" />
     <ProjectReference Include="../../Data/NosGm.Core/NosGm.Core.csproj" />

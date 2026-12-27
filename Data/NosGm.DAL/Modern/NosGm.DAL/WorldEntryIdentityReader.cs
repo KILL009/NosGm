@@ -3,6 +3,8 @@ using System.Data.Common;
 using System.Data.Entity;
 using System.Data.Entity.Core;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using NosGm.DAL.EF;
 using NosGm.Domain;
 
@@ -17,6 +19,9 @@ namespace NosGm.DAL
         Unavailable,
         Success
     }
+
+    public readonly record struct LoginIdentityResult(WorldEntryIdentityStatus Status,
+        long AccountId = 0, string Name = null, byte ActiveCharacters = 0);
 
     /// <summary>Minimal read result, not an authentication credential, session
     /// lease or authorization for gameplay or staff actions.</summary>
@@ -36,6 +41,51 @@ namespace NosGm.DAL
 
         internal WorldEntryIdentityReader(Func<NosGmContext> createContext) =>
             _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+
+        // A ticket establishes a canonical name, never an account id or privileges.
+        // Read a small consistent snapshot. Only the minimum channel-list fields leave the DAL.
+        // World still rechecks eligibility and ownership when consuming the permit and selecting a slot.
+        public async ValueTask<LoginIdentityResult> ResolveLoginAsync(string canonicalName,
+            bool maintenance, CancellationToken token)
+        {
+            if (string.IsNullOrWhiteSpace(canonicalName) || canonicalName.Length > 255)
+                return new(WorldEntryIdentityStatus.InvalidRequest);
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                using var context = _createContext();
+                using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
+                DateTime now = DateTime.Now;
+                var rows = await context.Account.AsNoTracking().Where(a => a.Name == canonicalName)
+                    .Select(a => new
+                    {
+                        a.AccountId, a.Name, a.Authority,
+                        Banned = context.PenaltyLog.Any(p => p.AccountId == a.AccountId &&
+                            p.Penalty == PenaltyType.Banned && p.DateEnd > now)
+                    }).Take(2).ToArrayAsync(token).ConfigureAwait(false);
+                if (rows.Length == 0) return new(WorldEntryIdentityStatus.NotFound);
+                if (rows.Length != 1) return new(WorldEntryIdentityStatus.Ambiguous);
+                var row = rows[0];
+                // SQL collation may match names that differ by case or trailing spaces.
+                if (row.AccountId <= 0 || !string.Equals(canonicalName, row.Name, StringComparison.Ordinal) ||
+                    !IsEligible(row.Authority, row.Banned) || (maintenance && row.Authority < AuthorityType.GM))
+                    return new(WorldEntryIdentityStatus.Ineligible);
+
+                long accountId = row.AccountId;
+                var slots = await context.Character.AsNoTracking()
+                    .Where(c => c.AccountId == accountId && c.State == (byte)CharacterState.Active)
+                    .Select(c => c.Slot).Take(5).ToArrayAsync(token).ConfigureAwait(false);
+                if (slots.Length > 4 || slots.Any(slot => slot > 3) || slots.Distinct().Count() != slots.Length)
+                    return new(WorldEntryIdentityStatus.Ambiguous);
+                token.ThrowIfCancellationRequested();
+                transaction.Commit();
+                return new(WorldEntryIdentityStatus.Success, accountId, row.Name, (byte)slots.Length);
+            }
+            catch (Exception ex) when (IsDataUnavailable(ex))
+            {
+                return new(WorldEntryIdentityStatus.Unavailable);
+            }
+        }
 
         public WorldEntryIdentityResult ResolveAccountByName(string canonicalName)
         {
