@@ -13,6 +13,8 @@
     <Error Text="The isolated World pilot requires the modern .NET 11 profile." />
   </Target>
   <ItemGroup>
+    <Compile Include="../../Tools/NosGM.LoadTest/NosTaleLoginCodec.Wire.cs" Link="NosTaleLoginCodec.Wire.cs" />
+    <ProjectReference Include="../../Data/NosGm.Master.Library/Modern/NosGm.Master.Library.csproj" />
     <ProjectReference Include="../../Data/NosGm.Authentication.Client/NosGm.Authentication.Client.csproj" />
     <ProjectReference Include="../../Data/NosGm.Core/NosGm.Core.csproj" />
     <Compile Include="../NosGM.CoreRuntime.SelfTest/SyntheticWorldFrames.cs" Link="SyntheticWorldFrames.cs" />

@@ -1,0 +1,90 @@
+using System.Net;
+using System.Net.Sockets;
+using NosGM.LoadTest;
+using NosGm.Core;
+using NosGm.Core.Networking.Modern;
+using NosGm.Master.Library.Client;
+
+internal static class LoginIngressScenarios
+{
+    private static void Check(bool ok, string label)
+    {
+        if (!ok) throw new InvalidOperationException("Login frame: " + label);
+    }
+
+    internal static async Task RunAsync()
+    {
+        var installation = Guid.NewGuid();
+        string code = Guid.NewGuid().ToString("D");
+        string raw = $"NoS0577 {code}  {installation:D} 0123ABCD 5\v0.9.3.3256 0 {new string('A', 32)}";
+        byte[] packet = NosTaleLoginCodec.EncodeClientPacket(raw);
+        Check(typeof(ModernLoginFrame).Assembly == typeof(ModernWorldPermitAdmission).Assembly,
+            "production assembly");
+        for (int i = 1; i < packet.Length; i++)
+        {
+            var frame = new ModernLoginFrame();
+            Check(frame.Append(packet.AsMemory(0, i), out _) == LoginFrameStatus.Pending, "partial");
+            Check(frame.Append(packet.AsMemory(i), out var payload) == LoginFrameStatus.Complete &&
+                payload.InstallationId == installation && payload.AuthToken == code &&
+                payload.CountryId == 5 && payload.Header == "NoS0577", "split");
+            Check(frame.Append(packet, out _) == LoginFrameStatus.Rejected, "second request");
+        }
+        foreach (string suffix in new[] { "\0", "\r", "\n" })
+            Check(Parse(raw + suffix) == LoginFrameStatus.Complete, "single terminator");
+        foreach (string bad in new[] { raw + raw, raw + "\0\0", raw + "X", raw[..^1] + "G",
+            raw.Replace("NoS0577", "NoS0576"), raw.Replace("5\v", "5\t"), raw.Replace("  ", "   ") })
+            Check(Parse(bad) == LoginFrameStatus.Rejected, "invalid or ambiguous frame");
+        // Keep the synthetic hex ticket even-length at the exact byte limit.
+        string wide = raw.Replace("3256 0 ", "13256 0 ");
+        string full = wide.Replace(code, new string('B', ModernLoginFrame.Capacity - wide.Length + code.Length));
+        Check(Parse(full) == LoginFrameStatus.Complete && Parse(full + "0") == LoginFrameStatus.Rejected,
+            "bounded size");
+        Check(Parse("NoS0577 " + new string('A', ModernLoginFrame.Capacity - 8)) == LoginFrameStatus.Rejected,
+            "missing tail at limit");
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = deadline.Token;
+        int calls = 0;
+        var sent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var overflow = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ModernTcpServer Serve(TimeSpan timeout, int capacity) =>
+            new(new IPEndPoint(IPAddress.Loopback, 0), false, 4, 2, capacity, timeout,
+                _ => new ModernLoginSession(timeout, async (connection, _, _) =>
+                {
+                    Interlocked.Increment(ref calls);
+                    var reply = new LoginCryptography().Encrypt("NsTeST  5 test");
+                    bool result = await connection.SendCriticalAsync(reply);
+                    (capacity > 1 ? sent : overflow).TrySetResult(result);
+                }));
+        await using (var server = Serve(TimeSpan.FromSeconds(8), 256))
+        {
+            using var peer = new TcpClient(AddressFamily.InterNetwork);
+            await peer.ConnectAsync(server.LocalEndPoint.Address, server.LocalEndPoint.Port, ct);
+            var stream = peer.GetStream();
+            await stream.WriteAsync(packet.AsMemory(0, 9), ct);
+            await stream.WriteAsync(packet.AsMemory(9), ct);
+            var reply = new byte["NsTeST  5 test".Length + 1];
+            await stream.ReadExactlyAsync(reply, ct);
+            Check(await sent.Task.WaitAsync(ct) && NosTaleLoginCodec.DecodeServerPacket(reply) == "NsTeST  5 test",
+                "critical reply");
+        }
+        await using (var server = Serve(TimeSpan.FromSeconds(8), 1))
+        {
+            using var peer = new TcpClient(AddressFamily.InterNetwork);
+            await peer.ConnectAsync(server.LocalEndPoint.Address, server.LocalEndPoint.Port, ct);
+            await peer.GetStream().WriteAsync(packet, ct);
+            Check(!await overflow.Task.WaitAsync(ct), "overflow is not a successful send");
+        }
+        await using (var server = Serve(TimeSpan.FromMilliseconds(500), 256))
+        {
+            using var peer = new TcpClient(AddressFamily.InterNetwork);
+            await peer.ConnectAsync(server.LocalEndPoint.Address, server.LocalEndPoint.Port, ct);
+            await peer.GetStream().WriteAsync(packet.AsMemory(0, 20), ct);
+            Check(await peer.GetStream().ReadAsync(new byte[1], ct) == 0 && calls == 2, "partial timeout");
+        }
+        Console.WriteLine("[PASS] 41.0 Login packet splits, single dispatch, size, timeout and critical write.");
+    }
+
+    private static LoginFrameStatus Parse(string value) =>
+        new ModernLoginFrame().Append(NosTaleLoginCodec.EncodeClientPacket(value), out _);
+}

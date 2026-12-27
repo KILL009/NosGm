@@ -10,6 +10,7 @@
   </PropertyGroup>
   <!-- Only tests are linked. All exercised production types come from compiled ProjectReferences. -->
   <ItemGroup>
+    <Compile Include="../../Tools/NosGM.LoadTest/NosTaleLoginCodec.Wire.cs" Link="NosTaleLoginCodec.Wire.cs" />
     <ProjectReference Include="../../Data/NosGm.Core/NosGm.Core.csproj" />
     <ProjectReference Include="../../Data/NosGm.Packets/NosGm.Packets.csproj" />
     <ProjectReference Include="../../Data/NosGm.PathFinder/NosGm.PathFinder.csproj" />

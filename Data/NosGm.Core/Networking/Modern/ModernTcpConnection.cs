@@ -47,8 +47,8 @@ namespace NosGm.Core.Networking.Modern
         private readonly int _maxQueuedPackets;
         private readonly int _maxQueuedBytes;
         private readonly object _queueLock = new();
-        private readonly Queue<(byte[] Data, long Queued)> _high = new();
-        private readonly Queue<(byte[] Data, long Queued)> _low = new();
+        private readonly Queue<(byte[] Data, long Queued, TaskCompletionSource<bool> Receipt)> _high = new();
+        private readonly Queue<(byte[] Data, long Queued, TaskCompletionSource<bool> Receipt)> _low = new();
         // A coalescing wakeup, not an unbounded second queue of packet notifications.
         private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(1);
         private int _queuedPackets;
@@ -72,7 +72,7 @@ namespace NosGm.Core.Networking.Modern
         }
 
         public long Id { get; }
-        internal bool ExpectsWorldParameter => _worldFrame != null;
+        public bool ExpectsWorldParameter => _worldFrame != null;
         // Return a defensive copy: IPEndPoint (and IPv6 scope) are mutable.
         // The admission bridge must always use the original socket peer.
         public IPEndPoint RemoteEndPoint
@@ -106,7 +106,18 @@ namespace NosGm.Core.Networking.Modern
         /// instead of silently losing essential state. No send promise is implied
         /// by Queued: the peer may disconnect before delivery.
         /// </summary>
-        public TcpQueueResult TryQueue(ReadOnlyMemory<byte> bytes, byte priority = 10)
+        public TcpQueueResult TryQueue(ReadOnlyMemory<byte> bytes, byte priority = 10) =>
+            Enqueue(bytes, priority, null);
+
+        // Critical one-shot replies (Login) need to distinguish enqueue from a
+        // completed socket write. This does not promise application-level receipt.
+        public Task<bool> SendCriticalAsync(ReadOnlyMemory<byte> bytes)
+        {
+            var written = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            return Enqueue(bytes, 10, written) == TcpQueueResult.Queued ? written.Task : Task.FromResult(false);
+        }
+
+        private TcpQueueResult Enqueue(ReadOnlyMemory<byte> bytes, byte priority, TaskCompletionSource<bool> receipt)
         {
             if (bytes.IsEmpty) throw new ArgumentException("Cannot queue empty bytes.", nameof(bytes));
             bool critical = priority > 5;
@@ -117,7 +128,7 @@ namespace NosGm.Core.Networking.Modern
                     ClearLowLocked();
                 if (HasCapacity(bytes.Length))
                 {
-                    (critical ? _high : _low).Enqueue((bytes.ToArray(), WorldTiming.Now()));
+                    (critical ? _high : _low).Enqueue((bytes.ToArray(), WorldTiming.Now(), receipt));
                     _queuedPackets++;
                     _queuedBytes += bytes.Length;
                     _wake.Writer.TryWrite(true);
@@ -281,7 +292,7 @@ namespace NosGm.Core.Networking.Modern
                     _wake.Reader.TryRead(out _);
                     while (IsConnected && !token.IsCancellationRequested)
                     {
-                        (byte[] Data, long Queued) item;
+                        (byte[] Data, long Queued, TaskCompletionSource<bool> Receipt) item;
                         lock (_queueLock)
                         {
                             if (!_high.TryDequeue(out item) && !_low.TryDequeue(out item)) break;
@@ -299,11 +310,13 @@ namespace NosGm.Core.Networking.Modern
                                 if (sent <= 0) throw new SocketException((int)SocketError.ConnectionReset);
                                 offset += sent;
                             }
+                            item.Receipt?.TrySetResult(true);
                         }
                         finally
                         {
                             WorldTiming.End(WorldTiming.Stage.Send, sendStarted);
                             lock (_queueLock) ReleaseLocked(data);
+                            item.Receipt?.TrySetResult(false);
                         }
                     }
                 }
@@ -324,7 +337,11 @@ namespace NosGm.Core.Networking.Modern
                 catch (SocketException) { }
                 lock (_queueLock)
                 {
-                    while (_high.TryDequeue(out var pending)) ReleaseLocked(pending.Data);
+                    while (_high.TryDequeue(out var pending))
+                    {
+                        ReleaseLocked(pending.Data);
+                        pending.Receipt?.TrySetResult(false);
+                    }
                     ClearLowLocked();
                     _wake.Writer.TryComplete();
                 }

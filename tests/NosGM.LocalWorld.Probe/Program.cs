@@ -10,10 +10,12 @@ using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
 using Auth = NosGm.Cluster.Contracts.Authentication.Runtime.AuthenticationTransportResultCode;
 using static SyntheticWorldFrames;
 
+if (args is ["--isolated-login", var lab]) return await PrivateLoginHost.RunAsync(lab);
 if (args.Length != 4 || !Guid.TryParseExact(args[0], "N", out Guid run) || run == Guid.Empty ||
     !int.TryParse(args[1], out int limit) || limit is < 2 or > 252 ||
-    args[2] is not ("check" or "transfer" or "handoff" or "authority" or "hold" or "load") || args[3] != "--private") return 2;
+    args[2] is not ("check" or "login" or "transfer" or "handoff" or "authority" or "hold" or "load") || args[3] != "--private") return 2;
 
+if (args[2] == "login" && limit != 3) return 2;
 bool handoff = args[2] == "handoff";
 bool restart = args[2] == "authority";
 bool wave = restart && (limit is 10 or 50 or 252);
@@ -138,6 +140,12 @@ try
             if (!state.Value) return;
             await Task.Delay(handoff ? 250 : 40, ct);
         }
+    }
+    if (args[2] == "login")
+    {
+        stage = "private TCP Login";
+        await LoginRoute.RunAsync(run, rows, issuer, registry, port, ConnectAt, Released, child, ct);
+        return 0;
     }
     if (restart)
     {

@@ -1,0 +1,159 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using NosGM.LoadTest;
+using NosGm.Authentication.Client;
+using NosGm.Communication.Client;
+using Auth = NosGm.Cluster.Contracts.Authentication.Runtime.AuthenticationTransportResultCode;
+using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
+using static SyntheticWorldFrames;
+
+internal static class LoginRoute
+{
+    private static void Check(bool ok, string stage)
+    {
+        if (ok) return;
+        Console.Error.WriteLine("Login route failed: " + stage);
+        throw new InvalidOperationException();
+    }
+
+    internal static async Task RunAsync(Guid run, List<(string Name, long Id)> rows,
+        GrpcGameforgeAuthenticationTransport issuer, GrpcClusterCommunicationTransport registry,
+        int expectedPort, Func<TcpClient, int, int, int, Task> connect, Func<int, int, Task> released,
+        Process world, CancellationToken ct)
+    {
+        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "NosGM.LocalWorld.Probe.exe"))
+        {
+            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true
+        };
+        foreach (var k in start.Environment.Keys.Where(k => k.StartsWith("NOSGM_AUTH_GRPC_LIVE_",
+            StringComparison.OrdinalIgnoreCase) && !k.StartsWith("NOSGM_AUTH_GRPC_LIVE_LOGIN_",
+            StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(k);
+        start.ArgumentList.Add("--isolated-login");
+        start.ArgumentList.Add(run.ToString("N"));
+        string key = AuthenticationGrpcClientOptions.AddressVariable;
+        var address = new Uri(start.Environment[key]);
+        Check(address.Scheme == "https" && address.Host == "127.0.0.1", "private authority");
+        await using var link = new LoopbackLink(address.Port);
+        start.Environment[key] = $"https://127.0.0.1:{link.Port}";
+        using var login = Process.Start(start);
+        try
+        {
+            foreach (var row in rows)
+                await login.StandardInput.WriteLineAsync($"{row.Name} {row.Id}");
+            await login.StandardInput.FlushAsync(ct);
+            string ready = await login.StandardOutput.ReadLineAsync(ct);
+            if (ready?.Split(' ') is not ["LOGIN", var value] || !int.TryParse(value, out int port) ||
+                port is < 1 or > 65535 || port == expectedPort) throw new InvalidOperationException("Login readiness");
+
+            async Task<string> Request(int index, string version = "0.9.3.3256", bool issue = true)
+            {
+                string code = Guid.NewGuid().ToString("D");
+                string installation = Guid.NewGuid().ToString("D");
+                if (issue)
+                    Check(await issuer.IssueAuthTicketAsync(rows[index].Name, code, installation, 5, ct)
+                        == Auth.Success, "issue fixture ticket");
+                return $"NoS0577 {code}  {installation} ABCD1234 5\v{version} 0 {new string('A', 32)}";
+            }
+
+            async Task<string> Exchange(string request)
+            {
+                using var client = new TcpClient(AddressFamily.InterNetwork);
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                wait.CancelAfter(TimeSpan.FromSeconds(30));
+                var token = wait.Token;
+                await client.ConnectAsync(IPAddress.Loopback, port, token);
+                byte[] bytes = NosTaleLoginCodec.EncodeClientPacket(request);
+                var stream = client.GetStream();
+                await stream.WriteAsync(bytes.AsMemory(0, 11), token);
+                await stream.WriteAsync(bytes.AsMemory(11), token);
+                var reply = new byte[8192];
+                int length = 0;
+                while (length < reply.Length)
+                {
+                    int received = await stream.ReadAsync(reply.AsMemory(length), token);
+                    if (received == 0) break;
+                    length += received;
+                }
+                if (length == 0) return null;
+                Check(length < reply.Length && reply[length - 1] == 25 &&
+                    Array.IndexOf(reply, (byte)25, 0, length) == length - 1, "single complete Login reply");
+                return NosTaleLoginCodec.DecodeServerPacket(reply.AsSpan(0, length));
+            }
+
+            async Task<(int Session, int Port)> SignIn(int index, string request)
+            {
+                string response = await Exchange(request);
+                Check(response != null && response.StartsWith($"NsTeST  5 {rows[index].Name} 2 1 1 ",
+                    StringComparison.Ordinal), "modern channel layout");
+                Check(NosTaleLoginCodec.TryParseWorldTicket(response, out int session, out string host,
+                    out int channel) && host == "127.0.0.1" && channel == expectedPort, "channel from Login");
+                var registered = await registry.IsAccountSessionRegisteredAsync(rows[index].Id, session, ct);
+                Check(registered.Result == Result.Success && registered.Value, "registered by TCP Login");
+                return (session, channel);
+            }
+
+            Check(await Exchange(await Request(0, issue: false)) == null, "unknown ticket");
+            Check(await Exchange(await Request(0, "0.0.0.1")) == null, "client version");
+            Check(await Exchange(await Request(2)) == null, "blocked account");
+            string firstRequest = await Request(0);
+            var a = await SignIn(0, firstRequest);
+            Check(await Exchange(firstRequest) == null, "duplicate ticket did not issue a second permit");
+
+            using var first = new TcpClient(AddressFamily.InterNetwork);
+            await connect(first, 0, a.Session, a.Port);
+            using var one = new StreamReader(first.GetStream());
+            Check(await one.ReadLineAsync(ct) == "Initial|", "first map");
+            Check(await Exchange(await Request(0)) == null, "active account cannot be replaced");
+            var b = await SignIn(1, await Request(1));
+            using var observer = new TcpClient(AddressFamily.InterNetwork);
+            await connect(observer, 1, b.Session, b.Port);
+            using var two = new StreamReader(observer.GetStream());
+            string initial = await two.ReadLineAsync(ct);
+            Check(initial != null && initial.StartsWith("Initial|", StringComparison.Ordinal) &&
+                initial.EndsWith(",0,0", StringComparison.Ordinal) &&
+                (await one.ReadLineAsync(ct))?.StartsWith("Enter|", StringComparison.Ordinal) == true, "two on map");
+            await first.GetStream().WriteAsync(PacketFrame("2 walk 1 0 0 10", a.Session), ct);
+            string move = await one.ReadLineAsync(ct);
+            Check(move == $"Move|{initial[8..].Split(',')[0]},1,0" && await two.ReadLineAsync(ct) == move,
+                "ordered movement");
+            first.Close();
+            Check((await two.ReadLineAsync(ct))?.StartsWith("Leave|", StringComparison.Ordinal) == true,
+                "first departure");
+            await released(0, a.Session);
+            var next = await SignIn(0, await Request(0));
+            Check(next.Session != a.Session, "fresh session");
+            using var returning = new TcpClient(AddressFamily.InterNetwork);
+            await connect(returning, 0, next.Session, next.Port);
+            using var back = new StreamReader(returning.GetStream());
+            Check((await back.ReadLineAsync(ct))?.StartsWith("Initial|", StringComparison.Ordinal) == true &&
+                await two.ReadLineAsync(ct) == "Enter|" + move[5..], "reentry at saved position");
+            returning.Close();
+            await released(0, next.Session);
+            Check(link.Connections > 0, "private Login used authenticated RPC");
+            await link.DisconnectAsync();
+            Check(await Exchange(await Request(0)) == null, "Login authority outage fails closed");
+            Check(!login.HasExited, "Login isolated rejection");
+            await login.StandardInput.WriteLineAsync("stop");
+            await login.StandardInput.FlushAsync(ct);
+            await login.WaitForExitAsync(ct);
+            Check(login.ExitCode == 0, "Login clean shutdown");
+            await world.StandardInput.WriteLineAsync("stop");
+            await world.StandardInput.FlushAsync(ct);
+            string saved = await world.StandardOutput.ReadToEndAsync(ct);
+            await world.WaitForExitAsync(ct);
+            Check(world.ExitCode == 0 && saved.Split('\n').Any(x => x.Trim() == $"SAVED {rows[0].Id} 1 0"),
+                "SQL position after shutdown");
+            await released(1, b.Session);
+            Console.WriteLine("[PASS] 41.0 TCP Login, authenticated channels, World, duplicate denial, SQL reentry and outage.");
+        }
+        finally
+        {
+            if (!login.HasExited)
+            {
+                login.StandardInput.Close();
+                if (!login.WaitForExit(15000)) { login.Kill(true); await login.WaitForExitAsync(); }
+            }
+        }
+    }
+}

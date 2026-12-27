@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateRange(2,252)][int]$Connections,
-    [Parameter(Mandatory)][ValidateSet("check","hold","load","transfer","handoff","authority")][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet("check","login","hold","load","transfer","handoff","authority")][string]$Mode,
     [ValidateSet("GRPCWEB","HTTP2")][string]$Wire = "GRPCWEB",
     [switch]$SqlPooling,
     [switch]$NoSqlPooling,
@@ -12,6 +12,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+if ($Mode -eq 'login' -and $Connections -ne 3) { throw "Login requires two active and one blocked fixture" }
 $wave = $Mode -eq 'authority' -and $Connections -ne 6
 if ($Mode -eq 'handoff' -and $Connections -ne 6) { throw "Handoff requires -Connections 6" }
 if ($wave -and $Connections -notin 10,50,252) { throw "Authority requires 6 fixtures or a wave of 10, 50 or 252 players" }
@@ -241,7 +242,7 @@ try {
         if (-not $restarted -or -not $probe.WaitForExit(30000) -or $auth.HasExited) {
             throw "Authority recovery did not complete"
         }
-    } elseif ($Mode -in 'check','transfer','handoff') {
+    } elseif ($Mode -in 'check','login','transfer','handoff') {
         if (-not $probe.WaitForExit(330000)) { throw "Probe timeout" }
     } else { $probe.WaitForExit() }
     foreach ($p in $probes) { if ($p.ExitCode -ne 0) { throw "Local World probe failed" } }

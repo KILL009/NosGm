@@ -1302,3 +1302,46 @@ Samples include both endpoints and a 250 ms timer. Short peaks can be missed.
 The data describes one synthetic recovery per size on one machine. It does
 not measure steady capacity, independent client retries, distributed
 failover, a crash after lease confirmation, or the complete game server.
+
+## Foundation 41.0 — private TCP Login to World
+
+This opt-in first-entry test puts a separate Login process between the
+synthetic client and the existing authority. No public listener, default
+launch path, production account, SCS endpoint or configuration change.
+Use Windows, PowerShell 7.2+, the pinned SDK and SQL Server LocalDB, as in
+40.1. Each execution owns a fresh three-account fixture and a private CA.
+
+~~~powershell
+foreach ($wire in "GRPCWEB","HTTP2") {
+    pwsh -NoProfile -File ./scripts/start-local-world.ps1 -Mode login -Connections 3 -Wire $wire
+    if ($LASTEXITCODE -ne 0) { throw "TCP Login failed on $wire" }
+}
+~~~
+
+* CoreRuntime checks every split of a synthetic NoS0577 packet, size and
+  format rejection, the one-request boundary, timeout and the critical
+  write result. The shared LoadTest client codec sends no delimiter. The
+  complete final 32-character field ends the frame. A second request in
+  the same buffer is rejected. A later request cannot be dispatched.
+* GrpcLive runs both wire modes. The supervisor supplies World fixture
+  names and IDs through a private pipe and denies one fixture by policy.
+  Only the Login child gets the Login role among its own credentials.
+  The probe issues an invented AuthBridge ticket and observes the registry.
+  It never registers the account or issues a World permit for this route.
+* Login checks the version and first ticket consumption, applies the
+  fixture policy and uses the authenticated channel list. The real
+  WorldChannelList formatter supplies the slot pairs and padding. A
+  failed local reply triggers bounded, exact-session compensation.
+  A successful write means the socket accepted the bytes, not that
+  the player has read them. An unreachable authority still has its TTLs.
+* The client reads the endpoint and session from NsTeST. World uses the
+  existing synthetic enter/select protocol with SQL ownership and a real
+  one-use permit. Two peers verify movement and reentry after disconnect.
+  Check unknown/duplicate tickets, wrong version, a denied fixture, a live
+  account and loss of the private Login authority link. Verify final SQL
+  position, exact session releases and both child exits.
+
+This only accepts fresh NoS0577 tickets on loopback. It does not replace
+the retail launcher, password flow, stable-ticket reselection, account
+and penalty DAO policy, public Login executable or full game World.
+The preceding recovery and load suites retain their original scope.
