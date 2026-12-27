@@ -4,6 +4,19 @@ Panel local para la prueba de Login → World del piloto de .NET 11. Se activa
 solo a petición. Usa los datos de los servidores de prueba, sin instalar
 nada en el cliente ni abrir otro puerto.
 
+## Español / English
+
+Elige **English** o **Español** en el encabezado. La selección inicial es
+español. El navegador recuerda el idioma si permite almacenamiento local.
+Cambiar de idioma conserva los filtros y la pausa. Los nombres técnicos de
+los eventos se mantienen para que coincidan con los registros.
+
+To open a bilingual report, run the command below from the repository root
+on Windows with PowerShell 7.2+, the SDK in `eng/dotnet11/global.json` and
+SQL Server LocalDB. Select **English** at the top. Use `-InspectPackets`
+instead of `-OpenInspector` to generate the report without launching a browser.
+Keep the four generated files together. Only open trusted reports.
+
 ## Abrir el panel
 
 Desde la raíz del repositorio en Windows, con PowerShell 7.2 o posterior,
@@ -52,9 +65,9 @@ Al borrar esa carpeta se elimina el informe.
 
 La fase `CoreRuntime` prueba fragmentación, agrupación, límites, privacidad,
 concurrencia, orden, alertas y escrituras fallidas. La fase `GrpcLive` verifica
-los dos informes finales en GRPCWEB y HTTP2. El escenario actual produce nueve
-solicitudes de Login, tres escrituras y seis solicitudes sin respuesta. World
-recibe tres secuencias de parámetro, entrada y selección, más un movimiento.
+los dos informes finales en GRPCWEB y HTTP2. La prueba de [Login con SQL](../../docs/dotnet11-login-sql.md)
+de la versión 41.1 comprueba diez solicitudes de Login, cuatro escrituras,
+seis solicitudes sin respuesta y trece tramas de World.
 
 Esta integración se limita al recorrido privado de Login y World. No activa
 la inspección en los ejecutables públicos, en SCS ni en pruebas de carga.

@@ -76,38 +76,40 @@ footer{padding:0 2px 12px}
 <header>
  <div class="brand">
   <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M1 17h7l4-11 7 21 4-13 3 3h5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round"/></svg>
-  <div><h1><span>NosGM /</span> PacketInspector</h1><small>Prueba local de Login y World · .NET 11</small></div>
+  <div><h1><span>NosGM /</span> PacketInspector</h1><small data-en="Local Login and World test · .NET 11">Prueba local de Login y World · .NET 11</small></div>
  </div>
- <div class="state"><span id="status" role="status">Esperando datos</span><button id="pause">Pausar</button></div>
+ <div class="state">
+  <select id="language" aria-label="Idioma" data-en-aria-label="Language"><option value="es" lang="es">Español</option><option value="en" lang="en">English</option></select>
+  <span id="status" role="status">Esperando datos</span><button id="pause">Pausar</button></div>
 </header>
-<section class="stats" aria-label="Totales de la prueba">
- <div><small>Tramas recibidas</small><strong class="in" id="frames">0</strong><small id="bytesIn">0 B de entrada</small></div>
- <div><small>Escrituras completas</small><strong class="out" id="writes">0</strong><small id="bytesOut">0 B de salida</small></div>
- <div><small>Login sin respuesta</small><strong id="noReplies">0</strong><small>Solicitudes completas</small></div>
- <div><small>Alertas</small><strong class="alert" id="alerts">0</strong><small>Solo diagnóstico</small></div>
+<section class="stats" aria-label="Totales de la prueba" data-en-aria-label="Test totals">
+ <div><small data-en="Frames received">Tramas recibidas</small><strong class="in" id="frames">0</strong><small id="bytesIn">0 B de entrada</small></div>
+ <div><small data-en="Completed writes">Escrituras completas</small><strong class="out" id="writes">0</strong><small id="bytesOut">0 B de salida</small></div>
+ <div><small data-en="Unanswered logins">Login sin respuesta</small><strong id="noReplies">0</strong><small data-en="Complete requests">Solicitudes completas</small></div>
+ <div><small data-en="Alerts">Alertas</small><strong class="alert" id="alerts">0</strong><small data-en="Diagnostics only">Solo diagnóstico</small></div>
 </section>
 <section class="graph">
- <div class="row"><h2>Actividad reciente</h2><div class="legend"><span class="in">Entradas</span><span class="out">Salidas</span><span class="alert">Alertas</span></div></div>
- <div id="bars" role="img" aria-label="Eventos conservados por segundo, últimos 60 segundos"></div>
+ <div class="row"><h2 data-en="Recent activity">Actividad reciente</h2><div class="legend"><span class="in" data-en="Inbound">Entradas</span><span class="out" data-en="Outbound">Salidas</span><span class="alert" data-en="Alerts">Alertas</span></div></div>
+ <div id="bars" role="img" aria-label="Eventos conservados por segundo, últimos 60 segundos" data-en-aria-label="Retained events per second over the last 60 seconds"></div>
  <div class="row muted"><span>−60 s</span><span id="scale">Eventos por segundo</span><span id="end">Ahora</span></div>
 </section>
 <section class="feed">
- <div class="row"><h2>Eventos</h2><small id="counter"></small></div>
+ <div class="row"><h2 data-en="Events">Eventos</h2><small id="counter"></small></div>
  <div class="tools">
-  <select id="host" aria-label="Servidor"><option value="">Ambos servidores</option><option>Login</option><option>World</option></select>
-  <select id="flow" aria-label="Dirección"><option value="">Todo el tráfico</option><option value="IN">Entradas</option><option value="OUT">Salidas</option><option value="INFO">Diagnóstico</option></select>
-  <input id="kind" type="search" placeholder="Buscar evento" aria-label="Tipo de evento" maxlength="40">
-  <input id="connection" type="text" inputmode="numeric" placeholder="Conexión" aria-label="Número de conexión" maxlength="19">
-  <label><input id="warnings" type="checkbox">Solo alertas</label>
-  <button id="reset">Limpiar filtros</button>
+  <select id="host" aria-label="Servidor" data-en-aria-label="Server"><option value="" data-en="Both servers">Ambos servidores</option><option>Login</option><option>World</option></select>
+  <select id="flow" aria-label="Dirección" data-en-aria-label="Direction"><option value="" data-en="All traffic">Todo el tráfico</option><option value="IN" data-en="Inbound">Entradas</option><option value="OUT" data-en="Outbound">Salidas</option><option value="INFO" data-en="Diagnostics">Diagnóstico</option></select>
+  <input id="kind" type="search" placeholder="Buscar evento" data-en-placeholder="Find event" aria-label="Tipo de evento" data-en-aria-label="Event type" maxlength="40">
+  <input id="connection" type="text" inputmode="numeric" placeholder="Conexión" data-en-placeholder="Connection" aria-label="Número de conexión" data-en-aria-label="Connection number" maxlength="19">
+  <label><input id="warnings" type="checkbox"><span data-en="Alerts only">Solo alertas</span></label>
+  <button id="reset" data-en="Clear filters">Limpiar filtros</button>
  </div>
- <div class="viewport" tabindex="0" aria-label="Historial de eventos">
-  <table><thead><tr><th>Hora UTC</th><th>Servidor</th><th>Conexión</th><th>Dirección</th><th>Evento</th><th>Bytes</th></tr></thead><tbody id="events"></tbody></table>
+ <div class="viewport" tabindex="0" aria-label="Historial de eventos" data-en-aria-label="Event history">
+  <table><thead><tr><th data-en="Time (UTC)">Hora UTC</th><th data-en="Server">Servidor</th><th data-en="Connection">Conexión</th><th data-en="Direction">Dirección</th><th data-en="Event">Evento</th><th>Bytes</th></tr></thead><tbody id="events"></tbody></table>
   <p id="empty">Esperando que comience la prueba local…</p>
  </div>
- <p id="note">Tres solicitudes completas sin respuesta en diez segundos generan una alerta de Login. La prueba incluye rechazos intencionales.</p>
+ <p id="note" data-en="Three complete login requests without a reply in ten seconds trigger an alert. The test includes deliberate rejections.">Tres solicitudes completas sin respuesta en diez segundos generan una alerta de Login. La prueba incluye rechazos intencionales.</p>
 </section>
-<footer>Los filtros se aplican a la tabla. Se conservan los últimos 256 eventos por servidor. Los números de conexión son locales a cada proceso.</footer>
+<footer data-en="Filters apply to the table. Each server retains its latest 256 events. Connection numbers are local to each process.">Los filtros se aplican a la tabla. Se conservan los últimos 256 eventos por servidor. Los números de conexión son locales a cada proceso.</footer>
 </main>
 </body>
 </html>
