@@ -16,7 +16,7 @@ internal static class SqlIntegrationChecks
 {
     // No caller-supplied connection string, server name or database is accepted.
     // CI supplies only the loopback port and the disposable container's generated password.
-    public static void Run()
+    public static void Run(Action<string, string, string> integratedHost = null)
     {
         if (Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_SQL_ISOLATED") != "1" ||
             !int.TryParse(Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_SQL_PORT"), out int port) ||
@@ -245,6 +245,12 @@ ISNULL(s.ActorAccountId,0)<>ISNULL(c.ActorAccountId,0) OR ISNULL(s.TargetId,0)<>
             });
 
             Console.WriteLine($"PASS: {passed} isolated SQL Server management integration scenarios.");
+            if (integratedHost != null)
+            {
+                current = "integrated HTTPS host and SQL Server";
+                // Only the generated fixture credentials are available to the test-only callback.
+                integratedHost(reader, writer, admin);
+            }
         }
         catch (SqlException ex)
         {

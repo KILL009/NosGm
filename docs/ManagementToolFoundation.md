@@ -1,11 +1,12 @@
-# Management Tool Foundation 3.0
+# Management Tool Foundation 4.0
 
 Independent staff application boundary for the existing NosGM SQL Server schema.
 It does not contain or restore an external application's database. Game data
 remains strictly read-only; the only write surface is an append-only audit
 table. Foundation 3.0 adds an explicitly enabled loopback-only HTTPS host and
 an original embedded Spanish console. No public bind, game data mutation,
-server configuration change or deployment is introduced.
+server configuration change or deployment is introduced. Foundation 4.0 adds
+combined end-to-end HTTPS + real isolated SQL verification.
 
 ## Components and composition
 
@@ -185,12 +186,25 @@ A separate, locked Playwright browser smoke check in CI uses the actual embedded
 assets and synthetic intercepted API responses to verify the login, session
 cleanup, text-only rendering, character table and mobile layout; uploads
 synthetic desktop/mobile screenshots. It cannot reach external sites.
-Neither suite connects to the real game server. The combined host + real DB
-deployment is not approved.
+Foundation 4.0 additionally builds the actual .NET 10 host with
+`-p:ManagementSqlHostIntegration=true` in CI only. It reuses the SQL fixture
+provisioner to create a fresh unique test database on the disposable container,
+applies the same migrations, then starts the actual loopback HTTPS host with
+a pinned ephemeral certificate and real least-privilege SQL connections. Ten
+combined scenarios verify credential eligibility, scoped projection, real
+permission/role changes, audit unavailability and partial writes, concurrent
+actors, and in-flight logout with payload withheld. The opt-in test entrypoint
+`--sql-host-integration` is unavailable in the default build, and the
+opt-in binary is built into a separate non-publishable output directory; the test uses
+the disposable fixture's generated credentials only. No operator settings,
+game server, or production database is touched. The independently tested
+production host requires a trusted SQL TLS certificate; the isolated fixture
+uses test-only loopback certificate trust. This still does not qualify a
+production deployment.
 
 ## Remaining gates before any nonlocal or production use
 
-- Green host, isolated SQL Server, legacy Windows and all existing security
+- Green host, combined HTTPS + isolated SQL Server, legacy Windows and all existing security
   checks. Review actual deployment schema and both migrations independently.
 - Independently provision and inspect real grants, TLS trust, identity/key
   provisioning and rotation process (consider centrally managed SSO/MFA before

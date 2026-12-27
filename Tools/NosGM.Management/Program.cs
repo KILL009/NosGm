@@ -4,6 +4,14 @@ using Microsoft.Data.SqlClient;
 using NosGm.DAL.Management;
 using NosGM.Management;
 
+#if MANAGEMENT_SQL_HOST_INTEGRATION
+if (args.SequenceEqual(new[] { "--sql-host-integration" }))
+{
+    SqlIntegrationChecks.Run((reader, writer, admin) =>
+        ManagementSqlHostChecks.Run(reader, writer, admin).GetAwaiter().GetResult());
+    return;
+}
+#endif
 if (args.SequenceEqual(new[] { "--self-test" }))
 {
     await ManagementHostSelfTest.Run();

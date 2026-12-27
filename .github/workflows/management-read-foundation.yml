@@ -33,6 +33,15 @@ jobs:
           global-json-file: global.json
       - name: Run actual loopback HTTPS host with synthetic identities and data
         run: dotnet run --project Tools/NosGM.Management/NosGM.Management.csproj -c Release -- --self-test
+      - name: Verify SQL-host test entrypoint is not available in default build
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          output="$(NOSGM_MANAGEMENT_ENABLE_LOCAL=1 dotnet Tools/NosGM.Management/bin/Release/net10.0/NosGM.Management.dll --sql-host-integration 2>&1)"
+          status=$?
+          set -e
+          [[ "$status" == 1 && "$output" == *"Management host disabled."* ]]
 
   browser-console:
     name: Management console browser smoke test
@@ -75,6 +84,8 @@ jobs:
           global-json-file: global.json
       - name: Build opt-in SQL integration executable
         run: dotnet build tests/NosGm.Management.SelfTest/NosGm.Management.SelfTest.csproj -c Release -p:ManagementSqlIntegration=true
+      - name: Build opt-in combined HTTPS and SQL integration executable
+        run: dotnet build Tools/NosGM.Management/NosGM.Management.csproj -c Release -p:ManagementSqlHostIntegration=true
       - name: Start disposable SQL Server bound only to loopback
         shell: bash
         run: |
@@ -92,6 +103,8 @@ jobs:
           echo "NOSGM_MANAGEMENT_SQL_ADMIN_PASSWORD=$credential" >> "$GITHUB_ENV"
       - name: Run real SQL Server suite with synthetic fixtures and separate principals
         run: dotnet tests/NosGm.Management.SelfTest/bin/Release/net10.0/NosGm.Management.SelfTest.dll --sql-integration
+      - name: Run combined HTTPS host and real SQL Server with a fresh isolated database
+        run: dotnet Tools/NosGM.Management/bin/sql-host-integration/Release/net10.0/NosGM.Management.dll --sql-host-integration
       - name: Remove disposable SQL container
         if: always()
         shell: bash
