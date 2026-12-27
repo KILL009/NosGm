@@ -59,8 +59,16 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         await page.getByText("Prueba sintética").waitFor();
         await page.screenshot({ path: path.join(output, "console.png"), fullPage: true });
         await page.setViewportSize({ width: 390, height: 844 });
-        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
         await page.screenshot({ path: path.join(output, "mobile.png"), fullPage: true });
+        const overflow = await page.evaluate(() => ({
+            pageWidth: document.documentElement.scrollWidth, viewportWidth: window.innerWidth,
+            elements: [...document.querySelectorAll("*")].filter(el => {
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.right > window.innerWidth + 1 &&
+                    !el.closest(".table-scroll") && !el.closest(".sidebar nav");
+            }).map(el => el.tagName + "." + el.className).slice(0, 12)
+        }));
+        assert.ok(overflow.pageWidth <= overflow.viewportWidth, JSON.stringify(overflow));
         await page.getByRole("button", { name: "Cerrar sesión" }).click();
         await page.locator("#login").waitFor({ state: "visible" });
         assert.equal(await page.locator("#table-body").innerText(), "");
