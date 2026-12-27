@@ -55,7 +55,7 @@ function filterInventory(){
 }
 filters.addEventListener("input",filterInventory);
 filters.addEventListener("submit",event=>event.preventDefault());
-filters.addEventListener("reset",()=>queueMicrotask(()=>{if(!$("item-tools").hidden)filterInventory();}));
+$("reset-items").addEventListener("click",()=>{filters.reset();filterInventory();});
 const trail=[];
 function selectView(key,linked=false){
   if(!linked)trail.length=0;
