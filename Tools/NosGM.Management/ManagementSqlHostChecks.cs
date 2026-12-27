@@ -197,6 +197,25 @@ INSERT dbo.BazaarRecollectOperation VALUES(NEWID(),11,1001,NEWID(),12,2,1,1,21,2
                     rows[5].GetProperty("goldDelta").GetString() == "-10");
                 Require(Count(admin, "SELECT COUNT(*) FROM dbo.ManagementReadAudit WHERE Operation=8 AND Stage=2 AND Outcome=0") > 0);
             });
+            await Verify("economic case evidence, independent authorization and stale transitions", async () =>
+            {
+                const string url = "/api/economy/1001?size=6";
+                using var report = JsonDocument.Parse(await gm.GetStringAsync(url));
+                var rows = report.RootElement.GetProperty("data").GetProperty("items");
+                object Change(int i, string action, int version) => new {
+                    operationId = rows[i].GetProperty("operationId").GetString(),
+                    kind = rows[i].GetProperty("kind").GetString(), action, version };
+                Require((await Post(investigator, url, Change(1,"Open",0))).StatusCode == HttpStatusCode.Forbidden);
+                Require((await Post(gm, url, Change(0,"Open",0))).StatusCode == HttpStatusCode.Conflict);
+                Require((await Post(gm, url, Change(1,"Open",0))).IsSuccessStatusCode);
+                var pair = await Task.WhenAll(Post(gm,url,Change(1,"Resolved",1)), Post(gm,url,Change(1,"Dismissed",1)));
+                Require(pair.Count(r => r.IsSuccessStatusCode) == 1 && pair.Count(r => r.StatusCode == HttpStatusCode.Conflict) == 1);
+                Require((await Post(gm,url,Change(1,"Reopen",2))).IsSuccessStatusCode);
+                using var saved = JsonDocument.Parse(await gm.GetStringAsync(url));
+                var entry = saved.RootElement.GetProperty("data").GetProperty("cases")[0];
+                Require(entry.GetProperty("history").GetArrayLength() == 3 &&
+                    entry.GetProperty("evidence").GetProperty("signal").GetString() == "StockMismatch");
+            });
             await Verify("SQL profile revocation while logged in blocks the next HTTP read", async () =>
             {
                 Execute(admin, "UPDATE dbo.StaffPermissionProfile SET IsEnabled=0 WHERE AccountId=1;");

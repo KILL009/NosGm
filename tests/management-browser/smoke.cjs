@@ -13,6 +13,7 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
     const browser = await chromium.launch({ ...(executablePath ? { executablePath } : {}), headless: true });
     try {
         const page = await browser.newPage({ viewport: { width: 1365, height: 900 }, deviceScaleFactor: 1 });
+        const events=[];
         let session = false, samples = 0, decision = "Pending";
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
@@ -36,9 +37,17 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
                     inspected:"100",inventoryTruncated:true,activityTruncated:false,
                     signals:[{reason:"RepeatedSlot",slot:"0",itemVNum:"12",amount:"3",id:"fixture"}],
                     activity:[{auditId:"5",occurredAtUtc:new Date().toISOString(),outcome:"Denied"}]}});
-            if(url.pathname==="/api/economy/1001")return reply(200,{data:{hasMore:false,items:[
-                {kind:"Trade",goldDelta:"9007199254740993",bankDelta:"-20",amount:"1",signal:null},
-                {kind:"Purchase",goldDelta:"-2",bankDelta:"0",amount:"2",signal:"StockMismatch",listingId:"45"}]}});
+            if(url.pathname==="/api/economy/1001"){
+                const evidence={operationId:"abc",kind:"Purchase",goldDelta:"-2",bankDelta:"0",amount:"2",signal:"StockMismatch",listingId:"45"};
+                if(route.request().method()==="POST"){
+                    const change=route.request().postDataJSON();
+                    if(change.version!==events.length||change.operationId!=="abc")return reply(409,{});
+                    events.push({actor:"42",utc:new Date().toISOString(),action:change.action});
+                    return reply(200,{});
+                }
+                return reply(200,{data:{hasMore:false,cases:events.length?[{evidence,priority:"High",history:events}]:[],items:[
+                    {kind:"Trade",goldDelta:"9007199254740993",bankDelta:"-20",amount:"1",signal:null},evidence]}});
+            }
             if (url.pathname === "/api/reviews/101"){
                 if(route.request().method()==="POST"){
                     const body=route.request().postDataJSON();
@@ -151,14 +160,18 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         await page.locator("[data-view=economy]").click();
         await page.locator("#target-id").fill("1001");
         await page.locator("#query-form button").click();
-        await page.getByText("Descuadre de unidades").waitFor();
+        await page.getByText("Descuadre de unidades",{exact:true}).waitFor();
         assert.match(await page.locator("#economy-summary").innerText(),/9007199254740991.*Banco -20.*Señales 1/);
+        for(const label of ["Abrir caso","Resolver caso","Reabrir caso"])await page.getByText(label,{exact:true}).click();
+        await page.getByText("Alta · Descuadre de unidades · Reabierto",{exact:true}).waitFor();
+        assert.deepEqual(events.map(x=>x.action),["Open","Resolved","Reopen"]);
         const economicDownload=page.waitForEvent("download");
         await page.locator("#export-economy").click();
         const economicFile=await economicDownload;
         const economicReport=JSON.parse(fs.readFileSync(await economicFile.path(),"utf8"));
         assert.equal(economicReport.rows[0].goldDelta,"9007199254740993");
         assert.equal(economicReport.totals.gold,"9007199254740991");
+        assert.equal(economicReport.cases[0].history.length,3);
         await economicFile.delete();
         await page.locator("[data-view=reviews]").click();
         assert.equal(await page.locator("#economy-summary").textContent(),"");

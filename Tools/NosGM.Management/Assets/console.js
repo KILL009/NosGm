@@ -213,7 +213,7 @@ async function runQuery(){
       $("item-context").textContent="Personaje "+active.target+" · "+types.find(([key])=>key===active.type)[1]+" · Solo esta página";
       filterInventory();
     }else if(view==="economy"){
-      showEconomy(active,rows,data.data.hasMore);
+      showEconomy(active,rows,data.data.hasMore,data.data.cases);
     }else{
       renderRows(rows);
       $("result-count").textContent=rows.length+" registro(s)";
@@ -227,6 +227,7 @@ function clearCase(){
   caseReport=null;
   $("economy-panel").hidden=true;
   $("economy-summary").textContent="";
+  $("case-list").replaceChildren();$("case-counts").textContent="";
   $("case-panel").hidden=true;
   for(const id of ["case-heading","coverage","signals"])$(id).replaceChildren();
 }
@@ -250,9 +251,63 @@ function showCase(report){
   caseReport=report;
   status("query-status","Consulta registrada. Protege el archivo si lo descargas.");
 }
-function showEconomy(active,rows,hasMore){
+async function changeCase(evidence,action,version){
+  if(busy||view!=="economy"||!lastQuery)return;
+  const generation=queryGeneration;
+  const {target,size}=lastQuery;
+  busy=true;
+  try{
+    const {response}=await request("/api/economy/"+target+"?offset="+page*size+"&size="+size,
+      mutation({operationId:evidence.operationId,kind:evidence.kind,action,version}));
+    if(generation!==queryGeneration)return;
+    if(response.status===401)return hideSession("Sesión vencida.");
+    if(!response.ok){
+      clearResult();
+      return status("query-status",response.status===409?"El caso o la página cambió. Vuelve a consultar.":"No se pudo registrar la decisión. Vuelve a consultar.",true);
+    }
+    busy=false;
+    await runQuery();
+  }catch{
+    if(generation===queryGeneration){clearResult();status("query-status","Verifica el historial antes de repetir la decisión.",true);}
+  }
+}
+function renderCases(rows,cases,flags){
+  const labels={Open:"Abierto",Resolved:"Resuelto",Dismissed:"Descartado",Reopen:"Reabierto"};
+  const closed=c=>["Resolved","Dismissed"].includes(c.history.at(-1)?.action);
+  const alerts=rows.filter(row=>row.signal&&!cases.some(c=>c.evidence.operationId===row.operationId&&c.evidence.kind===row.kind));
+  const done=cases.filter(closed).length;
+  $("case-counts").textContent=alerts.length+" alertas nuevas en esta página · "+(cases.length-done)+" casos activos · "+done+" cerrados";
+  const entries=alerts.map(evidence=>({evidence,history:[],priority:["GoldMismatch","StockMismatch"].includes(evidence.signal)?"High":"Normal"}));
+  for(const entry of [...entries,...cases].sort((a,b)=>Number(closed(a))-Number(closed(b))||Number(b.priority==="High")-Number(a.priority==="High"))){
+    const {evidence:e,history,priority}=entry;
+    const card=document.createElement("article"),title=document.createElement("strong");
+    if(priority==="High")card.className="high";
+    title.textContent=(priority==="High"?"Alta":"Normal")+" · "+flags[e.signal]+" · "+(labels[history.at(-1)?.action]||"Nueva");
+    card.append(title);
+    const details=document.createElement("details"),summary=document.createElement("summary");
+    summary.textContent="Evidencia e historial · "+e.operationId;
+    details.append(summary);
+    const evidence=document.createElement("p");
+    evidence.textContent=e.completedAtUtc+" · "+e.kind+" · Δ oro "+(e.goldDelta??"—")+" · Δ banco "+(e.bankDelta??"—")+" · VNum "+(e.itemVNum??"—")+" · Cantidad "+e.amount;
+    details.append(evidence);
+    for(const event of history){
+      const line=document.createElement("p");
+      line.textContent=new Date(event.utc).toLocaleString("es-DO")+" · Cuenta "+event.actor+" · "+labels[event.action];
+      details.append(line);
+    }
+    card.append(details);
+    for(const [key,name] of !history.length?[["Open","Abrir caso"]]:closed(entry)?[["Reopen","Reabrir caso"]]:[["Resolved","Resolver caso"],["Dismissed","Descartar alerta"]]){
+      const button=document.createElement("button");button.className="secondary";button.type="button";button.textContent=name;
+      button.onclick=()=>changeCase(e,key,history.length);
+      card.append(button);
+    }
+    $("case-list").append(card);
+  }
+}
+function showEconomy(active,rows,hasMore,cases){
   const names={Trade:"Intercambio",Listing:"Publicación",PriceChange:"Cambio de precio",Purchase:"Compra",Recollect:"Cobro"};
   const flags={StockMismatch:"Descuadre de unidades",GoldMismatch:"Descuadre de oro",InvalidTrade:"Intercambio irregular",InvalidPrice:"Precio negativo"};
+  renderCases(rows,cases,flags);
   const sum=key=>rows.reduce((total,row)=>total+BigInt(row[key]??0),0n).toString();
   const totals={gold:sum("goldDelta"),bank:sum("bankDelta")};
   const signals=rows.filter(row=>row.signal).length;
@@ -262,7 +317,7 @@ function showEconomy(active,rows,hasMore){
   renderRows(rows.map(row=>({"Fecha UTC":row.completedAtUtc,"Movimiento":names[row.kind],"Revisión":flags[row.signal]??"—",
     "Δ oro":row.goldDelta,"Δ banco":row.bankDelta,"Anuncio":row.listingId,"VNum":row.itemVNum,
     "Unidades o ítems afectados":row.amount,"Operación":row.operationId})));
-  caseReport={characterId:active.target,generatedUtc:new Date().toISOString(),page:page+1,pageSize:active.size,hasMore,totals,signals,rows};
+  caseReport={characterId:active.target,generatedUtc:new Date().toISOString(),page:page+1,pageSize:active.size,hasMore,totals,signals,rows,cases};
 }
 $("export-economy").addEventListener("click",downloadReport);
 $("export-case").addEventListener("click",downloadReport);

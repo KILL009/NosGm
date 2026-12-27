@@ -210,10 +210,28 @@ internal static class ManagementHost
             return Results.Json(new { checkMs = timer.ElapsedMilliseconds, sample, validMs });
         })).RequireRateLimiting("api");
 
-        app.MapGet("/api/economy/{id}", (HttpContext context, string id) =>
-            Read(context, service => TryId(id, out long target) && TryPage(context, out int offset, out int size)
-                ? Response(service.EconomyHistory(target, offset, size)) : Failure(400, "InvalidRequest")))
-            .RequireRateLimiting("api");
+        app.MapMethods("/api/economy/{id}", new[] { "GET", "POST" }, async (HttpContext context, string id) =>
+        {
+            var session = Current(context);
+            if (!sessions.IsCurrent(session)) return Failure(401, "Unauthorized");
+            if (!TryId(id, out long target) || !TryPage(context, out int offset, out int size))
+                return Failure(400, "InvalidRequest");
+            CaseAction action = null;
+            if (HttpMethods.IsPost(context.Request.Method))
+            {
+                if (!context.Request.HasJsonContentType()) return Failure(400, "InvalidRequest");
+                try { action = await context.Request.ReadFromJsonAsync<CaseAction>(context.RequestAborted); }
+                catch (JsonException) { return Failure(400, "InvalidRequest"); }
+                if (action == null) return Failure(400, "InvalidRequest");
+            }
+            return Read(context, service =>
+            {
+                var history = service.EconomyHistory(target, offset, size);
+                if (history.Status != ManagementReadStatus.Ok) return Response(history);
+                return journal.Cases.Handle(target, session.AccountId, history.Value, action,
+                    () => sessions.IsCurrent(session));
+            });
+        }).RequireRateLimiting("api");
 
         app.MapGet("/api/investigations/{id}", (HttpContext context, string id) =>
             Read(context, service =>

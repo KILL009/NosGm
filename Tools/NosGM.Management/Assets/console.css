@@ -40,3 +40,10 @@
 
 #economy-panel {padding:1rem;overflow-wrap:anywhere}
 #economy-summary {margin:0 0 1rem;color:var(--accent)}
+
+#economy-panel h2 {font-size:1.1rem;margin-top:1.5rem}
+#case-list article {border-top:1px solid var(--line);padding:1rem 0}
+#case-list article.high strong {color:var(--warning)}
+#case-list button {margin:.6rem .5rem 0 0}
+#case-list details {margin-top:.5rem;color:var(--muted)}
+#case-list summary {cursor:pointer}
