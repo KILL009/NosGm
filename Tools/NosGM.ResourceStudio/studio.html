@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NosGM · ResourceStudio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101721;color:#ebeff6;font:15px system-ui}
+header,footer,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer{padding:16px 22px;background:#192332}header b{font-size:20px}
+em{color:#66dfc3;font-style:normal}small,footer{color:#b5c6dd}small{overflow-wrap:anywhere}
+main{display:grid;grid-template-columns:minmax(260px,26%) 1fr;height:calc(100vh - 130px);min-height:480px}
+aside,section{padding:18px;display:flex;flex-direction:column;gap:14px;min-width:0;min-height:0}
+aside{border-right:1px solid #354357}button,a,input,select,textarea{background:#202e40;color:inherit;border:1px solid #3b5069;border-radius:7px;padding:9px;font:inherit}
+button,a,select{cursor:pointer}a{text-decoration:none}button:hover,a:hover,.selected{background:#314c67}
+.primary{background:#67e0c2;color:#092c28;font-weight:650}button:disabled{opacity:.42;cursor:default}
+#list{overflow:auto}#list button{width:100%;display:flex;justify-content:space-between;gap:8px;border:0;margin-bottom:3px;text-align:left;overflow-wrap:anywhere}
+#stage{flex:1;overflow:auto;background:#0a1019;border:1px solid #29384d;border-radius:9px}
+canvas{image-rendering:pixelated;touch-action:none;cursor:crosshair;background:repeating-conic-gradient(#344459 0 25%,#233143 0 50%) 0/20px 20px}
+textarea{width:100%;height:100%;resize:none;font:14px/1.55 monospace}
+#hint{padding:28px;line-height:1.6}#status{overflow-wrap:anywhere}select{max-width:240px}
+#name{margin-right:auto}#color{padding:2px;height:36px}
+@media(max-width:750px){main{display:flex;flex-direction:column;height:auto}aside{height:290px}section{height:650px}}
+</style>
+<header><b><em>NosGM</em> ResourceStudio</b><span id="name"></span>
+<a id="backup" href="original">Descargar original</a>
+<button id="undo">Deshacer</button><button class="primary" id="build">Reconstruir y verificar</button>
+<a id="result" hidden href="result">Descargar copia</a></header>
+<main><aside><input id="filter" placeholder="Buscar por ID o nombre" aria-label="Buscar">
+<small id="count"></small><div id="list"></div></aside>
+<section>
+<div class="row"><b id="title">Explorador de recursos</b><a id="raw" hidden>Extraer entrada</a></div>
+<div class="row" id="actions">
+<select id="parts" aria-label="Recurso convertido" hidden></select>
+<a id="download" hidden>Exportar</a>
+<button id="play" hidden>▶ Secuencia</button>
+<input type="color" value="#66dfc3" id="color" title="Color de pincel" hidden>
+<button id="erase" hidden>Borrar píxel</button>
+<button id="zoom" hidden>Zoom</button>
+<button class="primary" id="save" hidden>Guardar en copia</button>
+</div>
+<div id="stage"><div id="hint">Selecciona una entrada para ver su contenido.<br>El original permanece intacto. Descarga la copia reconstruida antes de cerrar la sesión.</div>
+<canvas id="image" hidden></canvas><textarea id="editor" aria-label="Editar JSON" spellcheck="false" hidden></textarea></div>
+<small id="sha"></small></section></main>
+<footer id="status" role="status">Abriendo archivo…</footer>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const canvas=$('image'), ctx=canvas.getContext('2d'), menu=$('parts')
+let project,key,parts=[],dirty=false,busy=false,scale=1,erase=false,timer,active=0
+function status(s){$('status').textContent=s}
+async function request(path,body,binary=false){
+  const res=await fetch(path,body===undefined?{}:{method:'POST',body})
+  if(!res.ok)throw Error((await res.json()).error)
+  return binary?res.blob():res.json()
+}
+function stop(){
+  clearInterval(timer)
+  timer=null
+  $('play').textContent='▶ Secuencia'
+}
+async function task(fn){
+  if(busy)return
+  busy=true
+  document.querySelector('main').inert=true
+  document.querySelector('header').inert=true
+  try{await fn()}catch(e){stop();status('Error · '+e.message)}
+  finally{busy=false;document.querySelector('main').inert=false;document.querySelector('header').inert=false}
+}
+function discard(){
+  if(dirty&&!confirm('¿Descartar los cambios sin guardar?'))return false
+  dirty=false
+  stop()
+  return true
+}
+function link(id,path,name){
+  const a=$(id)
+  a.href=path
+  a.download=name
+  a.hidden=false
+}
+function list(){
+  const match=project.entries.filter(e=>e[1].toLowerCase().includes($('filter').value.toLowerCase()))
+  $('count').textContent=match.length+' entradas · '+(project.group||'binario')
+  $('list').replaceChildren()
+  for(const [k,name,size] of match.slice(0,1000)){
+    const b=document.createElement('button'),s=document.createElement('small')
+    b.textContent=name
+    s.textContent=Math.ceil(size/1024)+' KB'
+    b.append(s)
+    if(k===key)b.className='selected'
+    b.onclick=()=>task(async()=>{if(discard())await select(k)})
+    $('list').append(b)
+  }
+  if(match.length>1000)$('list').append('Se muestran 1000. Filtra para ver más.')
+}
+function clearView(){
+  for(const id of ['image','editor','save','color','erase','zoom','download','play','hint'])$(id).hidden=true
+}
+async function select(k){
+  key=k
+  list()
+  clearView()
+  menu.hidden=true
+  const name=project.entries[Number(k)][1]
+  $('title').textContent=name
+  link('raw','raw?k='+k,name.split('/').pop())
+  status('Convirtiendo…')
+  parts=await request('view?k='+k)
+  if(!parts.length){status('Disponible para extracción binaria.');return}
+  menu.replaceChildren(...parts.map(([name],i)=>new Option(name,i)))
+  menu.hidden=false
+  await show(0)
+}
+function zoom(){
+  canvas.style.width=canvas.width*scale+'px'
+}
+async function show(i){
+  clearView()
+  active=i
+  menu.selectedIndex=i
+  const [name,editable]=parts[i],url='part?k='+key+'&i='+i
+  const blob=await request(url,undefined,true)
+  if(name.endsWith('.png')){
+    const bitmap=await createImageBitmap(blob)
+    canvas.width=bitmap.width
+    canvas.height=bitmap.height
+    ctx.drawImage(bitmap,0,0)
+    bitmap.close()
+    scale=canvas.width<=128?4:1
+    zoom()
+    canvas.hidden=$('zoom').hidden=false
+    $('play').hidden=frames().length<2
+    $('erase').hidden=$('color').hidden=!editable||!!timer
+    status(canvas.width+' × '+canvas.height+(editable?' · Pinta sobre la imagen para editar.':' · Solo lectura'))
+  }else{
+    $('editor').value=await blob.text()
+    $('editor').readOnly=!editable
+    $('editor').hidden=false
+    status(editable?'JSON editable':'Manifiesto de solo lectura')
+  }
+  link('download',url,name)
+  $('save').hidden=!editable||!!timer
+}
+function frames(){return parts.map(([name],i)=>name.endsWith('.png')?i:-1).filter(i=>i>=0)}
+$('play').onclick=()=>{
+  if(timer){stop();task(()=>show(active));return}
+  if(!discard())return
+  const ids=frames()
+  $('play').textContent='■ Detener'
+  timer=setInterval(()=>task(()=>show(ids[(ids.indexOf(active)+1)%ids.length])),180)
+}
+$('filter').oninput=list
+menu.onchange=()=>task(async()=>{
+  if(discard())await show(menu.selectedIndex)
+  else menu.selectedIndex=active
+})
+$('erase').onclick=()=>{
+  erase=!erase
+  $('erase').textContent=erase?'Usar pincel':'Borrar píxel'
+}
+$('zoom').onclick=()=>{scale=scale>=8?1:scale*2;zoom()}
+canvas.onpointerdown=canvas.onpointermove=e=>{
+  if(!(e.buttons&1)||timer||$('save').hidden)return
+  const x=Math.floor(e.offsetX/scale),y=Math.floor(e.offsetY/scale)
+  ctx.fillStyle=$('color').value
+  if(erase)ctx.clearRect(x,y,1,1)
+  else ctx.fillRect(x,y,1,1)
+  dirty=true
+}
+$('editor').oninput=()=>{dirty=true}
+$('save').onclick=()=>task(async()=>{
+  let data=$('editor').value
+  if(canvas.hidden)JSON.parse(data)
+  else data=await new Promise(resolve=>canvas.toBlob(resolve))
+  await request('save?k='+key+'&i='+active,data)
+  dirty=false
+  $('result').hidden=true
+  project=await request('info')
+  list()
+  status('Guardado en la copia temporal. Reconstruye para descargar.')
+})
+$('undo').onclick=()=>task(async()=>{
+  if(!discard())return
+  const k=await request('undo','')
+  $('result').hidden=true
+  project=await request('info')
+  await select(k)
+  status('Se restauró la versión anterior de la entrada.')
+})
+$('build').onclick=()=>task(async()=>{
+  if(dirty){status('Guarda la edición antes de reconstruir.');return}
+  if(timer){stop();await show(active)}
+  status('Reconstruyendo y comparando las entradas…')
+  const sha=await request('build','')
+  link('result','result','copia-'+project.name)
+  status('Copia verificada · SHA-256 '+sha)
+})
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}}
+task(async()=>{
+  project=await request('info')
+  $('name').textContent=project.name
+  $('backup').download='original-'+project.name
+  $('sha').textContent='Original · SHA-256 '+project.sha
+  list()
+  status('Sesión local · Los cambios se eliminan al detener el programa.')
+})
+</script>
+</html>
