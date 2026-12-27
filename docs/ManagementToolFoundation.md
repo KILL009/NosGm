@@ -274,3 +274,28 @@ One management process per private session directory. Each economy-{characterId}
 ## Foundation 15.0 case inbox
 
 Bandeja de casos checks up to eight character files per batch using the existing audited economy policy. Results omit inaccessible characters. Empty batches may precede more results. Search, priority, last-change UTC date, state and counts apply to the current batch. Reload after changes. Each visible row links to the character case list. Assignment is voluntary. Only the assignee may release or close a claimed case. Closing clears ownership. Unassigned cases may still be resolved directly. Concurrent transitions use the existing history version. Assignment never grants access. If the assignee loses access, the claim remains until access is restored or an operator reviews the private files offline. Existing single-host and event limits apply.
+
+## Foundation 16.0 · Prueba local en Windows
+
+1. Usa una copia aislada con datos sintéticos, un directorio privado por instancia y el SDK .NET 10. Desde la raíz de la rama del PR, comprueba la compilación sin iniciar el servidor.
+
+```powershell
+$project = "Tools/NosGM.Management/NosGM.Management.csproj"
+dotnet build $project -c Release
+dotnet run --project $project -c Release --no-build -- --self-test
+```
+
+2. Revisa con el administrador de la base de pruebas las migraciones de auditoría hasta la operación 8 y las cinco tablas económicas indicadas en Foundation 13.0. Usa credenciales SQL distintas para lectura limitada e inserción de auditorías. No ejecutes el código de preparación de las pruebas sobre una base existente.
+3. Configura en el proceso las variables de Foundation 3.0 para el PFX de confianza válido para 127.0.0.1, las claves independientes, las conexiones y NOSGM_MANAGEMENT_SESSION_DIR. Elige una carpeta de pruebas vacía fuera del repositorio. Para métricas del Master, configura además la carpeta de Foundation 8.0. No publiques secretos en capturas, archivos de código o registros.
+4. Comprueba la configuración antes de habilitar la escucha local. El diagnóstico no verifica todos los permisos del esquema.
+
+```powershell
+dotnet run --project $project -c Release --no-build -- --check-config
+if ($LASTEXITCODE -ne 0) { throw "Revisa la configuración local" }
+$env:NOSGM_MANAGEMENT_ENABLE_LOCAL = "1"
+dotnet run --project $project -c Release --no-build
+```
+
+5. Abre https://127.0.0.1:7443 con el puerto predeterminado. Detente si el navegador rechaza el certificado. Usa dos sesiones de prueba independientes. Abre una alerta sintética con un GM y toma el caso. Comprueba que otro GM no pueda asumirlo. Con un ADMIN de mayor rango, verifica la evidencia y confirma la reasignación. Revisa que el historial conserve ambos responsables y que el anterior no pueda cerrarlo. El supervisor debe tener Investigación, Economía, Seguridad y Operaciones. También puede liberar el caso para que otra persona lo tome. Si el responsable anterior ya no existe, se rechaza la transferencia.
+6. Abre Bandeja de casos y pulsa Consolidar. Los indicadores excluyen los filtros y cubren hasta diez lotes de ocho personajes. Las consultas son secuenciales, con autorización independiente y sin instantánea transaccional. Si cambia el conjunto de archivos, vuelve a consolidar. La alerta de 48 horas usa el reloj del navegador y el último evento de casos activos. No reasigna automáticamente. Verifica que un caso cerrado antiguo no aparezca en el filtro de inactividad.
+7. Cierra sesión y comprueba que desaparezcan los datos. Detén el proceso con Ctrl+C y ejecuta `Remove-Item Env:NOSGM_MANAGEMENT_ENABLE_LOCAL -ErrorAction SilentlyContinue`. Cierra la terminal de pruebas. Conserva los registros privados según tu política de retención. No se aplican cambios de oro, permisos o inventarios.

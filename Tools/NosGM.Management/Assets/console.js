@@ -65,7 +65,46 @@ filters.addEventListener("submit",event=>event.preventDefault());
 $("reset-items").addEventListener("click",()=>{filters.reset();filterInventory();});
 let batch=0,inboxRows=[];
 const caseFilters=$("case-filters");
+const isClosed=r=>["Resolved","Dismissed"].includes(r.action);
+const idle=r=>!isClosed(r)&&Date.now()-Date.parse(r.utc)>=48*3600000;
+let summaryController;
+function resetSummary(){
+  summaryController?.abort();
+  $("metrics").replaceChildren();
+  $("summary-status").textContent="";
+  $("consolidate").disabled=false;
+}
+$("consolidate").onclick=async()=>{
+  resetSummary();
+  summaryController=new AbortController();
+  const {signal}=summaryController;
+  $("consolidate").disabled=true;
+  try{
+    const cases=new Map();
+    let more=true,count=0;
+    while(more&&count<10){
+      $("summary-status").textContent="Verificando lote "+(count+1)+"…";
+      const {response,data}=await request("/api/cases/"+count,{signal});
+      if(signal.aborted)return;
+      if(response.status===401)return hideSession("Sesión vencida.");
+      if(!response.ok)throw Error();
+      for(const r of data.items)cases.set([r.characterId,r.kind,r.operationId].join("/"),r);
+      count++;more=data.hasMore;
+    }
+    const all=[...cases.values()],active=all.filter(r=>!isClosed(r));
+    for(const [label,value] of [["Activos",active.length],["Prioridad alta",active.filter(r=>r.priority==="High").length],
+      ["Sin asignar",active.filter(r=>!r.assignee).length],["Sin actividad ≥ 48 h",active.filter(idle).length],
+      ["Cerrados",all.length-active.length]]){
+      const card=document.createElement("article"),number=document.createElement("strong");
+      if(label.startsWith("Sin actividad")&&value)card.className="idle";
+      number.textContent=value;card.append(label,number);$("metrics").append(card);
+    }
+    $("summary-status").textContent=(more?"Resumen parcial":"Resumen autorizado")+" · "+count+" lotes · "+new Date().toLocaleTimeString("es-DO")+" · Sin filtros";
+  }catch{if(!signal.aborted)$("summary-status").textContent="No se pudo completar el resumen.";}
+  finally{if(!signal.aborted)$("consolidate").disabled=false;}
+};
 function emptyInbox(){
+  resetSummary();
   inboxRows=[];
   $("inbox-rows").replaceChildren();
   $("case-stats").textContent=$("batch-label").textContent="";
@@ -75,7 +114,7 @@ function filterCases(){
   const f=new FormData(caseFilters),search=f.get("search").trim().toLowerCase();
   const closed=r=>["Resolved","Dismissed"].includes(r.action);
   const rows=inboxRows.filter(r=>{
-    const states={active:!closed(r),free:!closed(r)&&!r.assignee,mine:!closed(r)&&r.assignee===staffId,closed:closed(r)};
+    const states={stale:idle(r),active:!closed(r),free:!closed(r)&&!r.assignee,mine:!closed(r)&&r.assignee===staffId,closed:closed(r)};
     return (!f.get("state")||states[f.get("state")])&&(!f.get("priority")||r.priority===f.get("priority"))&&
       (!f.get("date")||r.utc.startsWith(f.get("date")))&&
       [r.characterId,r.operationId,r.assignee].some(v=>String(v??"").toLowerCase().includes(search));
@@ -89,6 +128,7 @@ function filterCases(){
     const state=closed(row)?"Cerrado":row.assignee?"Responsable "+row.assignee:"Sin asignar";
     info.textContent="Personaje "+row.characterId+" · "+(row.priority==="High"?"Alta":"Normal")+" · "+state;
     detail.textContent=row.utc.slice(0,19).replace("T"," ")+" UTC · "+row.operationId;
+    if(idle(row)){card.className="idle";detail.textContent="Sin actividad ≥ 48 h · "+detail.textContent;}
     info.append(detail);
     const button=document.createElement("button");button.className="secondary";button.textContent="Ver casos";
     button.onclick=()=>openRelated({view:"economy",target:row.characterId,type:"Main",size:25,page:0});
@@ -271,7 +311,7 @@ async function runQuery(){
       $("item-context").textContent="Personaje "+active.target+" · "+types.find(([key])=>key===active.type)[1]+" · Solo esta página";
       filterInventory();
     }else if(view==="economy"){
-      showEconomy(active,rows,data.data.hasMore,data.data.cases);
+      showEconomy(active,rows,data.data.hasMore,data.data.cases,data.data.supervisor);
     }else{
       renderRows(rows);
       $("result-count").textContent=rows.length+" registro(s)";
@@ -309,14 +349,14 @@ function showCase(report){
   caseReport=report;
   status("query-status","Consulta registrada. Protege el archivo si lo descargas.");
 }
-async function changeCase(evidence,action,version){
+async function changeCase(evidence,action,version,expectedOwner){
   if(busy||view!=="economy"||!lastQuery)return;
   const generation=queryGeneration;
   const {target,size}=lastQuery;
   busy=true;
   try{
     const {response}=await request("/api/economy/"+target+"?offset="+page*size+"&size="+size,
-      mutation({operationId:evidence.operationId,kind:evidence.kind,action,version}));
+      mutation({operationId:evidence.operationId,kind:evidence.kind,action,version,expectedOwner}));
     if(generation!==queryGeneration)return;
     if(response.status===401)return hideSession("Sesión vencida.");
     if(!response.ok){
@@ -329,8 +369,8 @@ async function changeCase(evidence,action,version){
     if(generation===queryGeneration){clearResult();status("query-status","Verifica el historial antes de repetir la decisión.",true);}
   }
 }
-function renderCases(rows,cases,flags){
-  const labels={Claim:"Asignado",Release:"Liberado",Open:"Abierto",Resolved:"Resuelto",Dismissed:"Descartado",Reopen:"Reabierto"};
+function renderCases(rows,cases,flags,supervisor){
+  const labels={Takeover:"Reasignación supervisada",Claim:"Asignado",Release:"Liberado",Open:"Abierto",Resolved:"Resuelto",Dismissed:"Descartado",Reopen:"Reabierto"};
   const closed=c=>["Resolved","Dismissed"].includes(c.history.at(-1)?.action);
   const alerts=rows.filter(row=>row.signal&&!cases.some(c=>c.evidence.operationId===row.operationId&&c.evidence.kind===row.kind));
   const done=cases.filter(closed).length;
@@ -355,21 +395,24 @@ function renderCases(rows,cases,flags){
     }
     card.append(details);
     const actions=!history.length?[["Open","Abrir caso"]]:closed(entry)?[["Reopen","Reabrir caso"]]:
-      entry.assignee&&entry.assignee!==staffId?[]:[
+      entry.assignee&&entry.assignee!==staffId?(supervisor?[["Takeover","Asumir como supervisor"]]:[]):[
         entry.assignee?["Release","Liberar caso"]:["Claim","Tomar caso"],["Resolved","Resolver caso"],["Dismissed","Descartar alerta"]];
     if(entry.assignee)title.append(" · Responsable "+entry.assignee);
     for(const [key,name] of actions){
       const button=document.createElement("button");button.className="secondary";button.type="button";button.textContent=name;
-      button.onclick=()=>changeCase(e,key,history.length);
+      button.onclick=()=>{
+        if(key==="Takeover"&&!window.confirm("¿Asumir el caso asignado a la cuenta "+entry.assignee+"? Esta acción quedará registrada."))return;
+        changeCase(e,key,history.length,key==="Takeover"?entry.assignee:undefined);
+      };
       card.append(button);
     }
     $("case-list").append(card);
   }
 }
-function showEconomy(active,rows,hasMore,cases){
+function showEconomy(active,rows,hasMore,cases,supervisor){
   const names={Trade:"Intercambio",Listing:"Publicación",PriceChange:"Cambio de precio",Purchase:"Compra",Recollect:"Cobro"};
   const flags={StockMismatch:"Descuadre de unidades",GoldMismatch:"Descuadre de oro",InvalidTrade:"Intercambio irregular",InvalidPrice:"Precio negativo"};
-  renderCases(rows,cases,flags);
+  renderCases(rows,cases,flags,supervisor);
   const sum=key=>rows.reduce((total,row)=>total+BigInt(row[key]??0),0n).toString();
   const totals={gold:sum("goldDelta"),bank:sum("bankDelta")};
   const signals=rows.filter(row=>row.signal).length;

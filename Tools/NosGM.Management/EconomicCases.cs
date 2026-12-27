@@ -3,11 +3,11 @@ using System.Text.Json;
 
 namespace NosGM.Management;
 
-internal sealed record CaseAction(Guid OperationId, string Kind, string Action, int Version);
+internal sealed record CaseAction(Guid OperationId, string Kind, string Action, int Version, string ExpectedOwner = null);
 internal sealed record CaseEvent(long Actor, DateTimeOffset Utc, string Action);
 internal sealed record EconomicCase(EconomyEntry Evidence, string Priority, List<CaseEvent> History)
 {
-    public long? Assignee => History[^1].Action == "Claim" ? History[^1].Actor : null;
+    public long? Assignee => History[^1].Action is "Claim" or "Takeover" ? History[^1].Actor : null;
 }
 
 internal sealed class EconomicCases(string directory)
@@ -49,7 +49,7 @@ internal sealed class EconomicCases(string directory)
                     foreach (var entry in Load(Path.Combine(directory, $"economy-{characterId}.json")))
                     {
                         var last = entry.History[^1];
-                        items.Add(new { characterId, entry.Evidence.OperationId, entry.Priority,
+                        items.Add(new { characterId, entry.Evidence.OperationId, entry.Evidence.Kind, entry.Priority,
                             entry.Assignee, last.Utc, last.Action, entry.Evidence.Signal });
                     }
                 }
@@ -63,7 +63,7 @@ internal sealed class EconomicCases(string directory)
     }
 
     internal IResult Handle(long character, long actor, ManagementPage<EconomyEntry> page,
-        CaseAction action, Func<bool> current)
+        CaseAction action, Func<bool> current, long verifiedOwner = 0, bool supervisor = false)
     {
         lock (gate)
         {
@@ -74,7 +74,7 @@ internal sealed class EconomicCases(string directory)
             {
                 var cases = Load(path);
                 if (action == null)
-                    return Results.Json(new { data = new { page.Items, page.HasMore, cases } });
+                    return Results.Json(new { data = new { page.Items, page.HasMore, cases, supervisor } });
 
                 var entry = cases.SingleOrDefault(x => x.Evidence.OperationId == action.OperationId &&
                     x.Evidence.Kind == action.Kind);
@@ -91,9 +91,15 @@ internal sealed class EconomicCases(string directory)
                     if (entry == null || entry.History.Count != action.Version || entry.History.Count >= 64)
                         return Results.Conflict();
                     bool closed = entry.History[^1].Action is "Resolved" or "Dismissed";
-                    if (entry.Assignee.HasValue && entry.Assignee != actor) return Results.StatusCode(403);
+                    if (action.Action == "Takeover")
+                    {
+                        if (!supervisor || verifiedOwner <= 0 || verifiedOwner == actor || entry.Assignee != verifiedOwner)
+                            return Results.StatusCode(403);
+                    }
+                    else if (entry.Assignee.HasValue && entry.Assignee != actor) return Results.StatusCode(403);
                     if (closed ? action.Action != "Reopen" : action.Action switch
                     {
+                        "Takeover" => entry.History.Count >= 63,
                         "Claim" => entry.Assignee.HasValue || entry.History.Count >= 63,
                         "Release" => !entry.Assignee.HasValue,
                         "Resolved" or "Dismissed" => false,

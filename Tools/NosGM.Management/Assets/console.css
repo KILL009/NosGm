@@ -56,3 +56,10 @@
 #inbox-rows article {display:flex;flex-wrap:wrap;align-items:center;gap:.8rem;background:var(--surface);padding:1rem;border:1px solid var(--line);border-radius:10px}
 #inbox-rows div {flex:1 1 250px;min-width:0;overflow-wrap:anywhere}
 #inbox-rows small {display:block;color:var(--muted);margin-top:.4rem}
+
+#overview {margin-bottom:1.5rem}
+#overview h2 {font-size:1.1rem}
+#metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:.65rem}
+#metrics article {border:1px solid var(--line);background:var(--surface);padding:1rem;border-radius:10px;color:var(--muted)}
+#metrics strong {display:block;color:var(--accent);font-size:1.55rem}
+#inbox-rows .idle small,#metrics .idle strong {color:var(--warning)}

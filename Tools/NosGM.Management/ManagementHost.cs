@@ -237,8 +237,25 @@ internal static class ManagementHost
             {
                 var history = service.EconomyHistory(target, offset, size);
                 if (history.Status != ManagementReadStatus.Ok) return Response(history);
+                long owner = 0;
+                bool supervisor = false;
+                if (action == null || action.Action == "Takeover")
+                {
+                    var access = service.ReviewAccess(session.AccountId);
+                    if (access.Status != ManagementReadStatus.Ok) return Response(access);
+                    supervisor = access.Value.Authority is AuthorityType.ADMIN or AuthorityType.DEV &&
+                        access.Value.Permissions.HasFlag(StaffPermission.Operations);
+                    if (action != null)
+                    {
+                        if (!supervisor || !TryId(action.ExpectedOwner, out owner) || owner == session.AccountId)
+                            return Failure(403, "Forbidden");
+                        var previous = service.GetAccount(owner);
+                        if (previous.Status != ManagementReadStatus.Ok) return Response(previous);
+                        if (previous.Value.Authority >= access.Value.Authority) return Failure(403, "Forbidden");
+                    }
+                }
                 return journal.Cases.Handle(target, session.AccountId, history.Value, action,
-                    () => sessions.IsCurrent(session));
+                    () => sessions.IsCurrent(session), owner, supervisor);
             });
         }).RequireRateLimiting("api");
 

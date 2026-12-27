@@ -224,6 +224,20 @@ INSERT dbo.BazaarRecollectOperation VALUES(NEWID(),11,1001,NEWID(),12,2,1,1,21,2
                 Require(denied.RootElement.GetProperty("items").GetArrayLength() == 0);
                 Require((await Post(gm,url,Change(1,"Release",4))).IsSuccessStatusCode);
                 Require((await Post(administrator,url,Change(1,"Claim",5))).IsSuccessStatusCode);
+                object Take(int version, string expectedOwner) => new {
+                    operationId = rows[1].GetProperty("operationId").GetString(), kind = "Purchase",
+                    action = "Takeover", version, expectedOwner };
+                Require((await Post(gm,url,Take(6,"7"))).StatusCode == HttpStatusCode.Forbidden);
+                Require((await Post(administrator,url,Change(1,"Release",6))).IsSuccessStatusCode);
+                Require((await Post(gm,url,Change(1,"Claim",7))).IsSuccessStatusCode);
+                Require((await Post(administrator,url,Take(8,"101"))).StatusCode == HttpStatusCode.Forbidden);
+                Execute(admin, "UPDATE dbo.StaffPermissionProfile SET PermissionMask=95 WHERE AccountId=7;");
+                try { Require((await Post(administrator,url,Take(8,"1"))).StatusCode == HttpStatusCode.Forbidden); }
+                finally { Execute(admin, "UPDATE dbo.StaffPermissionProfile SET PermissionMask=127 WHERE AccountId=7;"); }
+                Require((await Post(administrator,url,Take(8,"1"))).IsSuccessStatusCode);
+                Require((await Post(administrator,url,Take(8,"1"))).StatusCode == HttpStatusCode.Conflict);
+                using var updated = JsonDocument.Parse(await gm.GetStringAsync("/api/cases/0"));
+                Require(updated.RootElement.GetProperty("items")[0].GetProperty("assignee").GetString() == "7");
             });
             await Verify("SQL profile revocation while logged in blocks the next HTTP read", async () =>
             {

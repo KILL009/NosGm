@@ -50,7 +50,7 @@
           <button data-view="reviews" aria-pressed="false">Revisión de permisos</button>
           <button data-view="audit" aria-pressed="false"><span>◷</span> Auditoría de comandos</button>
         </nav>
-        <div class="sidebar-foot">NosGM Management<br><span>Foundation 15.0 · local</span></div>
+        <div class="sidebar-foot">NosGM Management<br><span>Foundation 16.0 · local</span></div>
       </aside>
       <div class="workspace">
         <div class="workspace-head"><div><div class="small-title">CENTRO DE INVESTIGACIÓN</div><h1 id="view-title">Consultar cuenta</h1><p id="view-description">Busca una cuenta por su identificador exacto.</p></div></div>
@@ -61,10 +61,16 @@
           <button id="clear-history" class="secondary">Borrar historial</button>
         </div>
         <section id="inbox" hidden>
+          <section id="overview">
+            <h2>Resumen administrativo</h2>
+            <button class="secondary" id="consolidate">Consolidar hasta 10 lotes</button>
+            <p id="summary-status" role="status"></p>
+            <div id="metrics"></div>
+          </section>
           <form id="case-filters">
             <label>Personaje, responsable u operación<input name="search" type="search" autocomplete="off"></label>
             <label>Prioridad<select name="priority"><option value="">Todas</option><option value="High">Alta</option><option value="Normal">Normal</option></select></label>
-            <label>Estado<select name="state"><option value="">Todos</option><option value="active">Activos</option><option value="free">Sin asignar</option><option value="mine">Mis pendientes</option><option value="closed">Cerrados</option></select></label>
+            <label>Estado<select name="state"><option value="">Todos</option><option value="active">Activos</option><option value="free">Sin asignar</option><option value="stale">Sin actividad ≥ 48 h</option><option value="mine">Mis pendientes</option><option value="closed">Cerrados</option></select></label>
             <label>Último cambio (UTC)<input name="date" type="date"></label>
             <button type="button" class="primary" id="case-reload">Actualizar</button>
           </form>

@@ -37,9 +37,11 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
                     inspected:"100",inventoryTruncated:true,activityTruncated:false,
                     signals:[{reason:"RepeatedSlot",slot:"0",itemVNum:"12",amount:"3",id:"fixture"}],
                     activity:[{auditId:"5",occurredAtUtc:new Date().toISOString(),outcome:"Denied"}]}});
-            if(url.pathname==="/api/cases/0")return reply(200,{hasMore:false,items:[
-                {characterId:"1001",operationId:"abc",priority:"High",action:"Claim",assignee:"42",utc:"2026-12-01T01:00:00Z"},
-                {characterId:"1002",operationId:"def",priority:"Normal",action:"Resolved",utc:"2026-12-02T01:00:00Z"}]});
+            if(url.pathname==="/api/cases/1")return reply(200,{hasMore:false,items:[
+                {characterId:"1003",operationId:"ghi",priority:"Normal",action:"Open",utc:"2020-01-01T00:00:00Z"}]});
+            if(url.pathname==="/api/cases/0")return reply(200,{hasMore:true,items:[
+                {characterId:"1001",operationId:"abc",priority:"High",action:"Claim",assignee:"42",utc:"2020-12-01T01:00:00Z"},
+                {characterId:"1002",operationId:"def",priority:"Normal",action:"Resolved",utc:"2020-12-02T01:00:00Z"}]});
             if(url.pathname==="/api/economy/1001"){
                 const evidence={operationId:"abc",kind:"Purchase",goldDelta:"-2",bankDelta:"0",amount:"2",signal:"StockMismatch",listingId:"45"};
                 if(route.request().method()==="POST"){
@@ -180,17 +182,23 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         await page.getByText("Liberar caso",{exact:true}).waitFor();
         await page.locator("[data-view=inbox]").click();
         await page.getByText("2 coincidencias",{exact:false}).waitFor();
+        await page.locator("#consolidate").click();
+        await page.getByText("Resumen autorizado",{exact:false}).waitFor();
+        assert.deepEqual(await page.locator("#metrics strong").allTextContents(),["2","1","1","2","1"]);
+        await page.locator("#case-filters [name=state]").selectOption("stale");
+        assert.equal(await page.locator("#inbox-rows article").count(),1);
         await page.locator("#case-filters [name=state]").selectOption("mine");
         assert.equal(await page.locator("#inbox-rows article").count(),1);
         await page.locator("#case-filters [name=priority]").selectOption("Normal");
         assert.equal(await page.locator("#inbox-rows article").count(),0);
         await page.locator("#case-filters [name=priority]").selectOption("High");
-        await page.locator("#case-filters [name=date]").fill("2026-12-01");
+        await page.locator("#case-filters [name=date]").fill("2020-12-01");
         await page.locator("#case-filters [name=search]").fill("abc");
         await page.getByText("Ver casos",{exact:true}).click();
         await page.getByText("Liberar caso",{exact:true}).click();
         await page.getByText("Tomar caso",{exact:true}).waitFor();
         assert.equal(await page.locator("#inbox-rows article").count(),0);
+        assert.equal(await page.locator("#metrics strong").count(),0);
         await page.locator("[data-view=reviews]").click();
         assert.equal(await page.locator("#economy-summary").textContent(),"");
         assert.equal(await page.locator("#signals").textContent(),"");
