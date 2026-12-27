@@ -10,6 +10,7 @@ using NosGm.Data;
 using NosGm.Domain;
 using NosGm.Master.Library.Client;
 using NosGm.World.Runtime;
+using NosGM.PacketInspector;
 using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
 
 if (args.Length != 3 || args[0] != "--isolated" || !Guid.TryParseExact(args[1], "N", out var run) ||
@@ -241,8 +242,9 @@ try
             return ModernWorldAdmissionSessions.Create(socket, id, scope, authority, policy, timing, out active);
         }
         stage = "loopback registration";
+        await using var report = PacketReport.Start(InspectorHost.World);
         await using var server = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0), true,
-            limit, (measure || wave) && limit >= 84 ? 128 : 64, 65536, TimeSpan.FromSeconds(30), Source);
+            limit, (measure || wave) && limit >= 84 ? 128 : 64, 65536, TimeSpan.FromSeconds(30), Source, report?.Trace);
         var drain = new Lazy<Task>(async () => await server.StopAsync());
         long startedRegistration = System.Diagnostics.Stopwatch.GetTimestamp();
         var registration = side == null

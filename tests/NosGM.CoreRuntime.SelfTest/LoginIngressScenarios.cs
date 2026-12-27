@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using NosGM.LoadTest;
+using NosGM.PacketInspector;
 using NosGm.Core;
 using NosGm.Core.Networking.Modern;
 using NosGm.Master.Library.Client;
@@ -45,6 +46,7 @@ internal static class LoginIngressScenarios
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = deadline.Token;
         int calls = 0;
+        var trace = new PacketTrace();
         var sent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var overflow = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         ModernTcpServer Serve(TimeSpan timeout, int capacity) =>
@@ -55,7 +57,7 @@ internal static class LoginIngressScenarios
                     var reply = new LoginCryptography().Encrypt("NsTeST  5 test");
                     bool result = await connection.SendCriticalAsync(reply);
                     (capacity > 1 ? sent : overflow).TrySetResult(result);
-                }));
+                }), trace);
         await using (var server = Serve(TimeSpan.FromSeconds(8), 256))
         {
             using var peer = new TcpClient(AddressFamily.InterNetwork);
@@ -88,6 +90,22 @@ internal static class LoginIngressScenarios
                 elapsed.Elapsed < TimeSpan.FromSeconds(5) && calls == 2, "partial timeout without dispatch");
         }
         Console.WriteLine("[PASS] 41.0 Login packet splits, single dispatch, size, timeout and critical write.");
+        await using (var server = Serve(TimeSpan.FromSeconds(8), 256))
+        {
+            using var peer = new TcpClient(AddressFamily.InterNetwork);
+            await peer.ConnectAsync(server.LocalEndPoint.Address, server.LocalEndPoint.Port, ct);
+            await peer.GetStream().WriteAsync(NosTaleLoginCodec.EncodeClientPacket("bad"), ct);
+            await Foundation17Scenarios.CheckClosedSocketAsync(peer, ct);
+        }
+        var sample = trace.Capture();
+        Check(sample.Frames == 2 && sample.BytesIn == 2 * packet.Length && sample.NoReplies == 1 &&
+            sample.Writes == 1 && sample.BytesOut == "NsTeST  5 test".Length + 1 && calls == 2,
+            "frames, completed writes and unanswered requests");
+        Check(sample.Events.Where(e => e.Alert).Select(e => e.Kind)
+            .SequenceEqual(new[] { "OutboundOverflow", "Deadline", "MalformedLogin" }), "inspector warnings");
+        string dump = System.Text.Json.JsonSerializer.Serialize(sample);
+        Check(!dump.Contains(code) && !dump.Contains(installation.ToString("D")) && !dump.Contains("NsTeST") &&
+            !dump.Contains("127.0.0.1"), "private Login fields excluded");
     }
 
     private static LoginFrameStatus Parse(string value) =>

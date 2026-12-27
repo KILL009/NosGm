@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Threading.Channels;
 using NosGm.Core;
 using NosGm.Core.Diagnostics;
+using NosGM.PacketInspector;
 using NosGm.Core.Networking.Modern;
 using static SyntheticWorldFrames;
 
@@ -40,7 +41,8 @@ internal static class Foundation18Scenarios
     private static async Task OrderedFramesAsync(int sessionId, CancellationToken token)
     {
         var owner = new Probe();
-        await using var server = NewServer(owner);
+        var trace = new PacketTrace();
+        await using var server = NewServer(owner, trace);
         using var client = await ConnectAsync(server, token);
         var stream = client.GetStream();
         byte[] parameter = ParameterFrame($"65535 {sessionId}");
@@ -68,15 +70,20 @@ internal static class Foundation18Scenarios
         client.Close();
         Check(await owner.Closed.Task.WaitAsync(token) == TcpCloseReason.PeerClosed &&
             owner.CloseCount == 1, "one cleanup on peer EOF");
+        var sample = trace.Capture();
+        Check(sample.Frames == 5 && sample.BytesIn == parameter.Length + first.Length + second.Length +
+            third.Length + maxFrame.Length && sample.Events[0].Kind == "Parameter" &&
+            sample.Events.Skip(1).All(e => e.Kind == "Other"), "framed counts, no untrusted opcode");
     }
 
     private static async Task RejectedFramesAsync(CancellationToken token)
     {
         var before = PacketSecurityMonitor.Instance.Capture();
+        var trace = new PacketTrace();
         foreach (string bad in new[] { "0 duplicate", "2 skip", "bad invalid", "1 " })
         {
             var owner = new Probe();
-            await using var server = NewServer(owner);
+            await using var server = NewServer(owner, trace);
             using var client = await ConnectAsync(server, token);
             var stream = client.GetStream();
             await stream.WriteAsync(ParameterFrame("65535 1").Concat(PacketFrame("0 accepted", 1)).ToArray(), token);
@@ -89,7 +96,7 @@ internal static class Foundation18Scenarios
         }
         {
             var owner = new Probe();
-            await using var server = NewServer(owner);
+            await using var server = NewServer(owner, trace);
             using var client = await ConnectAsync(server, token);
             var stream = client.GetStream();
             await stream.WriteAsync(ParameterFrame("0 1"), token);
@@ -101,6 +108,7 @@ internal static class Foundation18Scenarios
                 !owner.Packets.Reader.TryRead(out _), "full unterminated frame fails closed");
         }
         var after = PacketSecurityMonitor.Instance.Capture();
+        Check(trace.Capture().Alerts == 5 && trace.Capture().Frames == 9, "rejected frames only raise alerts");
         Check(after.TransportBlocked - before.TransportBlocked == 5 &&
             after.Disconnects - before.Disconnects == 5 &&
             after.OversizedMessages - before.OversizedMessages == 1,
@@ -135,9 +143,9 @@ internal static class Foundation18Scenarios
             "World adapter rejects non-World listener");
     }
 
-    private static ModernTcpServer NewServer(Probe owner) =>
+    private static ModernTcpServer NewServer(Probe owner, PacketTrace trace = null) =>
         new(new IPEndPoint(IPAddress.Loopback, 0), true, 1, 8, 8192,
-            TimeSpan.FromSeconds(10), _ => new ModernWorldIngressSession(owner));
+            TimeSpan.FromSeconds(10), _ => new ModernWorldIngressSession(owner), trace);
 
     private static async Task<TcpClient> ConnectAsync(ModernTcpServer server, CancellationToken token)
     {

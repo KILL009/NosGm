@@ -1,4 +1,5 @@
 using NosGm.Core.Diagnostics;
+using NosGM.PacketInspector;
 using System;
 using System.Collections.Generic;
 using System.Net;
@@ -58,9 +59,10 @@ namespace NosGm.Core.Networking.Modern
         private int _negotiatedWorldSessionId;
 
         internal ModernTcpConnection(long id, Socket socket, bool world, int maxQueuedPackets,
-            int maxQueuedBytes, TimeSpan handshakeTimeout, CancellationToken serverToken)
+            int maxQueuedBytes, TimeSpan handshakeTimeout, CancellationToken serverToken, PacketTrace trace)
         {
             Id = id;
+            Trace = trace;
             _socket = socket;
             _socket.NoDelay = true;
             _remoteEndPoint = (IPEndPoint)socket.RemoteEndPoint;
@@ -72,6 +74,9 @@ namespace NosGm.Core.Networking.Modern
         }
 
         public long Id { get; }
+        public PacketTrace Trace { get; }
+        // Read by Login during close, after the only writer has drained.
+        public bool HasCompletedWrite { get; private set; }
         public bool ExpectsWorldParameter => _worldFrame != null;
         // Return a defensive copy: IPEndPoint (and IPv6 scope) are mutable.
         // The admission bridge must always use the original socket peer.
@@ -213,6 +218,9 @@ namespace NosGm.Core.Networking.Modern
                 Close(serverToken.IsCancellationRequested ? TcpCloseReason.ServerStopping : TcpCloseReason.PeerClosed);
                 await _closed.Task.ConfigureAwait(false);
                 await writer.ConfigureAwait(false);
+                if (Trace != null && CloseReason is not (TcpCloseReason.Requested or TcpCloseReason.PeerClosed
+                    or TcpCloseReason.ServerStopping) && Enum.TryParse<PacketWarning>(CloseReason.ToString(), out var warning))
+                    Trace.Warning(Id, warning);
                 if (session != null)
                 {
                     try { await session.OnClosedAsync(this, CloseReason).ConfigureAwait(false); }
@@ -310,6 +318,8 @@ namespace NosGm.Core.Networking.Modern
                                 if (sent <= 0) throw new SocketException((int)SocketError.ConnectionReset);
                                 offset += sent;
                             }
+                            HasCompletedWrite = true;
+                            Trace?.Written(Id, data.Length);
                             item.Receipt?.TrySetResult(true);
                         }
                         finally

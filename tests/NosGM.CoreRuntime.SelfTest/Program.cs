@@ -17,6 +17,7 @@ Check(Environment.Version.Major == 11, "running .NET 11");
 foreach (Assembly assembly in new[]
 {
     typeof(PacketFactory).Assembly, typeof(WalkPacket).Assembly,
+    typeof(NosGM.PacketInspector.PacketTrace).Assembly,
     typeof(AStarPathFinder).Assembly, typeof(BehaviorTree).Assembly,
     typeof(MonsterAlgs).Assembly, typeof(AuthorityType).Assembly,
     typeof(NosGm.Master.Library.Client.ConfigurationServiceClient).Assembly,
@@ -134,6 +135,7 @@ Foundation16Scenarios.Run();
 await Foundation17Scenarios.RunAsync();
 await Foundation18Scenarios.RunAsync();
 await LoginIngressScenarios.RunAsync();
+PacketInspectorScenarios.Run();
 
 static void Check(bool condition, string description)
 {

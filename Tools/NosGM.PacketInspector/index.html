@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>NosGM · PacketInspector</title>
+<style>
+:root{color-scheme:dark;--bg:#0d1118;--panel:#151b25;--line:#293343;--text:#edf2f7;--muted:#a0afc1;--in:#5be0be;--out:#a0aaff;--warn:#ffbd72;--mono:Consolas,'Courier New',monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 'Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1250px;padding:30px 32px;margin:auto}
+header,.row,.legend,.tools,.brand,.state{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+header,.row{justify-content:space-between}
+header{margin-bottom:25px}
+.brand svg{width:43px;background:#153734;border-radius:12px;padding:7px;color:var(--in)}
+h1,h2,p{margin:0}
+h1{font-size:24px;letter-spacing:-.8px;font-weight:650}
+h1 span{color:var(--muted);font-weight:400}
+h2{font-size:16px;font-weight:600}
+small,.legend,.muted,footer,label{font-size:13px;color:var(--muted)}
+.state{font-size:13px;gap:9px}
+#status::before{content:'';display:inline-block;width:8px;height:8px;background:currentColor;border-radius:50%;margin-right:8px}
+.in,#status.live{color:var(--in)}
+.out{color:var(--out)}
+.alert,#status.error{color:var(--warn)}
+button,select,input{font:inherit;color:inherit;background:#111721;border:1px solid #364255;border-radius:7px;height:37px;padding:0 11px}
+button,select,input[type=checkbox]{cursor:pointer}
+button:hover,select:hover{border-color:var(--muted)}
+button:disabled{opacity:.48;cursor:default}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--in)}
+input::placeholder{color:#97a6bb}
+.stats,.graph,.feed{border:1px solid var(--line);border-radius:13px;background:var(--panel);margin-bottom:16px;overflow:hidden}
+.stats{display:grid;grid-template-columns:repeat(4,1fr)}
+.stats div{padding:18px 22px;border-left:1px solid var(--line)}
+.stats div:first-child{border:0}
+strong{display:block;font-size:31px;letter-spacing:-1px;line-height:1.35}
+.graph,.feed>.row,.tools{padding:16px 21px}
+.legend{gap:16px}
+.legend span::before{content:'';display:inline-block;background:currentColor;height:9px;width:9px;border-radius:2px;margin-right:6px}
+#bars{display:flex;gap:3px;height:78px;border-bottom:1px solid #354152;background:linear-gradient(transparent 49%,var(--line) 50%,transparent 51%);margin:14px 0 5px}
+#bars div{flex:1;display:flex;flex-direction:column-reverse;justify-content:flex-start;gap:0;background:#1a2330;border-radius:3px 3px 0 0;overflow:hidden}
+#bars i{background:currentColor}
+.tools{padding-top:0;gap:10px;font-size:14px}
+#kind{width:174px}
+#connection{width:108px}
+label{display:flex;align-items:center;gap:7px;cursor:pointer}
+input[type=checkbox]{height:17px;width:17px;accent-color:var(--warn);margin:0}
+#reset{margin-left:auto}
+.viewport{overflow:auto;max-height:50vh;min-height:185px}
+table{border-collapse:separate;border-spacing:0;width:100%;text-align:left;white-space:nowrap;font:14px/1.45 var(--mono)}
+th,td{padding:10px 21px;border-top:1px solid var(--line)}
+th{position:sticky;top:0;z-index:1;font:600 12px 'Segoe UI',system-ui,sans-serif;color:var(--muted);background:#1c2430;text-transform:uppercase;letter-spacing:.6px}
+td:first-child,td:nth-child(3){color:#acbbce}
+td:last-child,th:last-child{text-align:right}
+tr:hover{background:#1b2430}
+td:nth-child(2){font:14px 'Segoe UI',system-ui,sans-serif}
+tr.alert{background:#2b2420}
+#empty{text-align:center;padding:46px 16px;color:var(--muted)}
+#note{font-size:13px;color:#cfdaea;border-top:1px solid var(--line);padding:13px 20px}
+footer{padding:0 2px 12px}
+@media(max-width:750px){
+ main{padding:18px 12px}h1{font-size:20px}
+ .stats{grid-template-columns:1fr 1fr}.stats div{padding:12px 14px}.stats div:nth-child(3){border-left:0}
+ .stats div:nth-child(n+3){border-top:1px solid var(--line)}
+ .graph,.feed>.row,.tools{padding:13px}
+ .tools{padding-top:0}
+ .tools :is(input:not([type=checkbox]),select){width:calc(50% - 5px)!important}
+ th,td{padding:9px 12px}#bars{gap:2px}strong{font-size:25px}
+}
+</style>
+<script defer src="viewer.js"></script>
+</head>
+<body>
+<main>
+<header>
+ <div class="brand">
+  <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M1 17h7l4-11 7 21 4-13 3 3h5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round"/></svg>
+  <div><h1><span>NosGM /</span> PacketInspector</h1><small>Prueba local de Login y World · .NET 11</small></div>
+ </div>
+ <div class="state"><span id="status" role="status">Esperando datos</span><button id="pause">Pausar</button></div>
+</header>
+<section class="stats" aria-label="Totales de la prueba">
+ <div><small>Tramas recibidas</small><strong class="in" id="frames">0</strong><small id="bytesIn">0 B de entrada</small></div>
+ <div><small>Escrituras completas</small><strong class="out" id="writes">0</strong><small id="bytesOut">0 B de salida</small></div>
+ <div><small>Login sin respuesta</small><strong id="noReplies">0</strong><small>Solicitudes completas</small></div>
+ <div><small>Alertas</small><strong class="alert" id="alerts">0</strong><small>Solo diagnóstico</small></div>
+</section>
+<section class="graph">
+ <div class="row"><h2>Actividad reciente</h2><div class="legend"><span class="in">Entradas</span><span class="out">Salidas</span><span class="alert">Alertas</span></div></div>
+ <div id="bars" role="img" aria-label="Eventos conservados por segundo, últimos 60 segundos"></div>
+ <div class="row muted"><span>−60 s</span><span id="scale">Eventos por segundo</span><span id="end">Ahora</span></div>
+</section>
+<section class="feed">
+ <div class="row"><h2>Eventos</h2><small id="counter"></small></div>
+ <div class="tools">
+  <select id="host" aria-label="Servidor"><option value="">Ambos servidores</option><option>Login</option><option>World</option></select>
+  <select id="flow" aria-label="Dirección"><option value="">Todo el tráfico</option><option value="IN">Entradas</option><option value="OUT">Salidas</option><option value="INFO">Diagnóstico</option></select>
+  <input id="kind" type="search" placeholder="Buscar evento" aria-label="Tipo de evento" maxlength="40">
+  <input id="connection" type="text" inputmode="numeric" placeholder="Conexión" aria-label="Número de conexión" maxlength="19">
+  <label><input id="warnings" type="checkbox">Solo alertas</label>
+  <button id="reset">Limpiar filtros</button>
+ </div>
+ <div class="viewport" tabindex="0" aria-label="Historial de eventos">
+  <table><thead><tr><th>Hora UTC</th><th>Servidor</th><th>Conexión</th><th>Dirección</th><th>Evento</th><th>Bytes</th></tr></thead><tbody id="events"></tbody></table>
+  <p id="empty">Esperando que comience la prueba local…</p>
+ </div>
+ <p id="note">Tres solicitudes completas sin respuesta en diez segundos generan una alerta de Login. La prueba incluye rechazos intencionales.</p>
+</section>
+<footer>Los filtros se aplican a la tabla. Se conservan los últimos 256 eventos por servidor. Los números de conexión son locales a cada proceso.</footer>
+</main>
+</body>
+</html>

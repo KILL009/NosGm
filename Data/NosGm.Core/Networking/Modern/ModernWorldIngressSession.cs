@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using NosGM.PacketInspector;
 
 namespace NosGm.Core.Networking.Modern
 {
@@ -72,6 +73,7 @@ namespace NosGm.Core.Networking.Modern
                 }
                 if (!connection.IsConnected || cancellationToken.IsCancellationRequested) return;
                 connection.SetNegotiatedWorldSessionId(sessionId);
+                connection.Trace?.Received(connection.Id, PacketKind.Parameter, bytes.Length);
                 _sessionId = sessionId;
                 _lastPacketId = initialId;
                 _terminator = WorldCryptography.GetInboundFrameTerminator(sessionId);
@@ -108,10 +110,23 @@ namespace NosGm.Core.Networking.Modern
                     connection.RejectWorldPacket(false, frameLength);
                     return;
                 }
+                connection.Trace?.Received(connection.Id, Kind(packet.AsSpan(separator + 1)), frameLength);
                 // Every complete packet is awaited in wire order. No packet or
                 // credential content goes into transport error logs/metric keys.
                 await _owner.OnPacketAsync(connection, packet, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        private static PacketKind Kind(ReadOnlySpan<char> fields)
+        {
+            int space = fields.IndexOf(' ');
+            return (space < 0 ? fields : fields[..space]) switch
+            {
+                "enter" => PacketKind.Enter,
+                "select" => PacketKind.Select,
+                "walk" => PacketKind.Walk,
+                _ => PacketKind.Other
+            };
         }
 
         public ValueTask OnClosedAsync(ModernTcpConnection connection, TcpCloseReason reason)

@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using NosGm.Core;
 using NosGm.Core.Networking.Modern;
 using NosGm.Master.Library.Interface;
+using NosGM.PacketInspector;
 
 namespace NosGm.Master.Library.Client;
 
@@ -76,6 +77,9 @@ public sealed class ModernLoginSession : IModernTcpSession
     private readonly Func<ModernTcpConnection, GameforgeLoginPayload, CancellationToken, ValueTask> accept;
     private readonly TimeSpan timeout;
     private Timer timer;
+    private int received;
+    private bool complete;
+    private volatile bool expired;
 
     public ModernLoginSession(TimeSpan timeout,
         Func<ModernTcpConnection, GameforgeLoginPayload, CancellationToken, ValueTask> accept)
@@ -90,7 +94,11 @@ public sealed class ModernLoginSession : IModernTcpSession
     {
         if (connection.ExpectsWorldParameter || timer != null)
             throw new InvalidOperationException("Expected a new Login connection.");
-        timer = new Timer(_ => connection.Disconnect(), null, timeout, Timeout.InfiniteTimeSpan);
+        timer = new Timer(_ =>
+        {
+            if (connection.IsConnected) expired = true;
+            connection.Disconnect();
+        }, null, timeout, Timeout.InfiniteTimeSpan);
         return ValueTask.CompletedTask;
     }
 
@@ -98,6 +106,17 @@ public sealed class ModernLoginSession : IModernTcpSession
         CancellationToken token)
     {
         var result = frame.Append(bytes, out var payload);
+        if (connection.Trace is { } trace)
+        {
+            received += bytes.Length;
+            if (result == LoginFrameStatus.Rejected)
+                trace.Warning(connection.Id, PacketWarning.MalformedLogin);
+            if (result == LoginFrameStatus.Complete)
+            {
+                complete = true;
+                trace.Received(connection.Id, PacketKind.NoS0577, received);
+            }
+        }
         if (result == LoginFrameStatus.Pending) return;
         try
         {
@@ -114,6 +133,8 @@ public sealed class ModernLoginSession : IModernTcpSession
     {
         timer?.Dispose();
         frame.Clear();
+        if (expired) connection.Trace?.Warning(connection.Id, PacketWarning.Deadline);
+        if (complete && !connection.HasCompletedWrite) connection.Trace?.LoginWithoutReply(connection.Id);
         return ValueTask.CompletedTask;
     }
 }

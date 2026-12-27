@@ -226,7 +226,7 @@ try {
         # Use the same managed certificate generator and pinned SDK. Each wave
         # owns a fresh LocalDB instance. Keep the full Persistence suite separate.
         foreach ($wire in "GRPCWEB","HTTP2") {
-            & ./scripts/start-local-world.ps1 -Connections 3 -Mode login -Wire $wire
+            & ./scripts/start-local-world.ps1 -Connections 3 -Mode login -Wire $wire -InspectPackets
         }
         foreach ($clients in 10,50,252) {
             & ./scripts/start-local-world.ps1 -Connections $clients -Mode authority

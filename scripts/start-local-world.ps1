@@ -8,10 +8,14 @@ param(
     [switch]$NoSqlPooling,
     [ValidateRange(1,3)][int]$Channels = 1,
     [switch]$SharedCatalog,
-    [switch]$Soak
+    [switch]$Soak,
+    [switch]$InspectPackets,
+    [switch]$OpenInspector
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+$inspect = $InspectPackets -or $OpenInspector
+if ($inspect -and $Mode -ne 'login') { throw "PacketInspector requires -Mode login" }
 if ($Mode -eq 'login' -and $Connections -ne 3) { throw "Login requires two active and one blocked fixture" }
 $wave = $Mode -eq 'authority' -and $Connections -ne 6
 if ($Mode -eq 'handoff' -and $Connections -ne 6) { throw "Handoff requires -Connections 6" }
@@ -133,6 +137,20 @@ try {
     $client.Environment["NOSGM_AUTH_GRPC_URL"] = "https://127.0.0.1:$port"
     $client.Environment["NOSGM_AUTH_GRPC_WIRE_MODE"] = $Wire
     $client.Environment["NOSGM_LAB_SQL_POOLING"] = if ($NoSqlPooling) { "0" } else { "1" }
+    if ($inspect) {
+        $inspection = Join-Path $HOME "NosGM-Reports/$run/PacketInspector"
+        New-Item -ItemType Directory -Path $inspection | Out-Null
+        foreach ($file in 'index.html','viewer.js') {
+            Copy-Item -LiteralPath (Join-Path $root "Tools/NosGM.PacketInspector/$file") -Destination $inspection
+        }
+        foreach ($side in 'Login','World') {
+            Set-Content -LiteralPath (Join-Path $inspection "$side.js") -Value "window.NosGM$side = null" -Encoding utf8
+        }
+        $client.Environment["NOSGM_LAB_INSPECTOR_DIR"] = $inspection
+        $dashboard = Join-Path $inspection 'index.html'
+        Write-Host "NosGM.PacketInspector  $dashboard"
+        if ($OpenInspector) { Invoke-Item -LiteralPath $dashboard }
+    }
     foreach ($role in @("AuthBridge","Login","World","Master")) {
         $name = $role.ToUpperInvariant()
         $server.Environment["NOSGM_AUTH_GRPC_${name}_CERT_SHA256"] = $manifest.Clients.$role.Sha256
@@ -246,6 +264,26 @@ try {
         if (-not $probe.WaitForExit(330000)) { throw "Probe timeout" }
     } else { $probe.WaitForExit() }
     foreach ($p in $probes) { if ($p.ExitCode -ne 0) { throw "Local World probe failed" } }
+    if ($inspect) {
+        foreach ($side in 'Login','World') {
+            $source = Get-Content -Raw -LiteralPath (Join-Path $inspection "$side.js")
+            $prefix = "window.NosGM$side = "
+            if (-not $source.StartsWith($prefix, [StringComparison]::Ordinal)) { throw "Invalid $side report" }
+            $state = $source.Substring($prefix.Length) | ConvertFrom-Json
+            if ($null -eq $state -or -not $state.finished) { throw "Incomplete $side report" }
+            $snapshot = $state.snapshot
+            if ($snapshot.overwritten -ne 0 -or $snapshot.bytesIn -le 0 -or $snapshot.bytesOut -le 0) {
+                throw "Missing $side telemetry"
+            }
+            if ($side -eq 'Login' -and ($snapshot.frames -ne 9 -or $snapshot.writes -ne 3 -or $snapshot.noReplies -ne 6)) {
+                throw "Unexpected Login counters"
+            }
+            if ($side -eq 'World' -and ($snapshot.frames -ne 10 -or 'Walk' -notin $snapshot.events.kind)) {
+                throw "Unexpected World frames"
+            }
+        }
+        Write-Host "[PASS] PacketInspector verified private Login and World snapshots ($Wire)"
+    }
     if ($wave) {
         $result = Get-Content -Raw -LiteralPath (Join-Path $report "recovery.json") | ConvertFrom-Json
         if (-not $result.passed -or $result.clients -ne $Connections -or $result.channels -ne 3 -or

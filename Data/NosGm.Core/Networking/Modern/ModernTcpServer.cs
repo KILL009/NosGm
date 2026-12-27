@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using NosGM.PacketInspector;
 
 namespace NosGm.Core.Networking.Modern
 {
@@ -21,6 +22,7 @@ namespace NosGm.Core.Networking.Modern
         private readonly int _maxQueuedBytes;
         private readonly TimeSpan _handshakeTimeout;
         private readonly bool _world;
+        private readonly PacketTrace _trace;
         private readonly Func<ModernTcpConnection, IModernTcpSession> _createSession;
         private readonly Task _run;
         private readonly object _stopLock = new();
@@ -31,7 +33,8 @@ namespace NosGm.Core.Networking.Modern
 
         public ModernTcpServer(IPEndPoint endpoint, bool world,
             int maxConnections, int maxQueuedPackets, int maxQueuedBytes,
-            TimeSpan handshakeTimeout, Func<ModernTcpConnection, IModernTcpSession> createSession)
+            TimeSpan handshakeTimeout, Func<ModernTcpConnection, IModernTcpSession> createSession,
+            PacketTrace trace = null)
         {
             ArgumentNullException.ThrowIfNull(endpoint);
             ArgumentNullException.ThrowIfNull(createSession);
@@ -48,6 +51,7 @@ namespace NosGm.Core.Networking.Modern
             _maxQueuedBytes = maxQueuedBytes;
             _handshakeTimeout = handshakeTimeout;
             _world = world;
+            _trace = trace;
             _createSession = createSession;
             _listener = new TcpListener(endpoint);
             try { _listener.Start(maxConnections); }
@@ -128,7 +132,7 @@ namespace NosGm.Core.Networking.Modern
                     try
                     {
                         connection = new ModernTcpConnection(++_nextId, socket, _world,
-                            _maxQueuedPackets, _maxQueuedBytes, _handshakeTimeout, token);
+                            _maxQueuedPackets, _maxQueuedBytes, _handshakeTimeout, token, _trace);
                     }
                     catch (SocketException)
                     {

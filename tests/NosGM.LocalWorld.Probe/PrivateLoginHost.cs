@@ -2,6 +2,7 @@ using System.Net;
 using NosGm.Cluster.Contracts.V1;
 using NosGm.Core.Networking.Modern;
 using NosGm.Master.Library.Client;
+using NosGM.PacketInspector;
 
 // The isolated Login child gets only its own role certificate. The three
 // fixture identities come from the supervisor's World catalog, never the socket.
@@ -32,8 +33,9 @@ internal static class PrivateLoginHost
             using var login = new ModernGameforgeLogin(options, new Version(0, 9, 3, 3256),
                 (name, _) => ValueTask.FromResult(catalog.GetValueOrDefault(name)));
             var window = TimeSpan.FromSeconds(20);
+            await using var report = PacketReport.Start(InspectorHost.Login);
             await using var server = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0),
-                false, 8, 2, 8192, window, _ => new ModernLoginSession(window, login.HandleAsync));
+                false, 8, 2, 8192, window, _ => new ModernLoginSession(window, login.HandleAsync), report?.Trace);
             Console.WriteLine($"LOGIN {server.LocalEndPoint.Port}");
             Console.Out.Flush();
             if (await Console.In.ReadLineAsync(deadline.Token) != "stop") return 2;
