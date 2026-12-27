@@ -193,9 +193,9 @@ internal static class ManagementHost
             }
             return Read(context, service =>
             {
-                var access = service.GetAudit(target, 0, 1);
+                var access = service.ReviewAccess(target);
                 if (access.Status != ManagementReadStatus.Ok) return Response(access);
-                return journal.Reviews.Handle(session.AccountId, target, input, () => sessions.IsCurrent(session));
+                return journal.Reviews.Handle(session.AccountId, target, input, access.Value.Permissions, () => sessions.IsCurrent(session));
             });
         }).RequireRateLimiting("api");
 

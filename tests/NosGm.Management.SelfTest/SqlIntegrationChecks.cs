@@ -53,7 +53,7 @@ internal static class SqlIntegrationChecks
             Execute(admin, FixtureSchema);
             foreach (string migration in new[] {
                 "20260720_StaffPermissionProfile.sql", "20260720_GmCommandAudit.sql", "20261227_ManagementReadAudit.sql",
-                "20261227_ManagementReadAuditSessionEligibility.sql" })
+                "20261227_ManagementReadAuditSessionEligibility.sql", "20261228_ManagementReadAuditPermissionReview.sql" })
             {
                 string sql = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SqlMigrations", migration));
                 Execute(admin, sql);

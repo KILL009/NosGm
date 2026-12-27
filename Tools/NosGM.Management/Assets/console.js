@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const views = {
-  reviews:{title:"Revisión de permisos",description:"Las propuestas requieren otro revisor. No cambian permisos del juego. Historial local de hasta 30 minutos.",label:"Identificador de cuenta",path:id=>"/api/reviews/"+id},
+  reviews:{title:"Revisión de permisos",description:"Las propuestas requieren otro revisor. No cambian permisos del juego. Últimas 100 solicitudes de las últimas 24 horas. Las pendientes vencen en 30 minutos.",label:"Identificador de cuenta",path:id=>"/api/reviews/"+id},
   server:{title:"Estado del servidor",description:"Cuentas conectadas por canal y memoria del Master en la última muestra.",label:""},
   account: {title:"Consultar cuenta", description:"Busca una cuenta por su identificador exacto.", label:"Identificador de cuenta", path:id=>"/api/accounts/"+id},
   characters: {title:"Personajes de cuenta", description:"Lista los personajes persistidos asociados a una cuenta.", label:"Identificador de cuenta", path:id=>"/api/accounts/"+id+"/characters", page:true},
@@ -197,7 +197,7 @@ async function runQuery(){
     if(response.status===401){hideSession("La sesión ha caducado. Inicia sesión nuevamente.");return;}
     if(!response.ok||!data){const messages={400:"Consulta no válida.",403:"No tienes permiso para esta consulta.",404:"No se encontró el registro.",429:"Límite temporal de consultas alcanzado.",503:"Servicio no disponible o consulta no admitida."};status("query-status",messages[response.status]||"No fue posible realizar la consulta.",true);return;}
     if(view==="reviews"){
-      showReviews(active.target,data.data.items);
+      showReviews(active.target,data.data.items,data.data.effective);
       return;
     }
     const rows=settings.page?data.data.items:[data.data];if(settings.inventory){
@@ -215,7 +215,18 @@ async function runQuery(){
 }
 const permissions={Investigation:"Investigación",Moderation:"Moderación",Economy:"Economía",Events:"Eventos",Content:"Contenido",Operations:"Operaciones",Security:"Seguridad"};
 for(const [key,name] of Object.entries(permissions))$("permission").add(new Option(name,key));
+let effective=[];
+function previewPermission(){
+  const key=$("permission").value, before=effective.includes(key), after=$("proposal").value==="Grant";
+  $("permission-preview").textContent=permissions[key]+" · "+(before?"Activo":"Inactivo")+" → "+(after?"Activo":"Inactivo")+
+    (before===after?" · Sin cambio":" · Simulación de la categoría, sujeta al perfil y al rango");
+}
+$("proposal").addEventListener("change",previewPermission);
+$("permission").addEventListener("change",previewPermission);
 function resetReview(){
+  effective=[];
+  $("permission-summary").textContent="";
+  $("permission-preview").textContent="";
   $("review-form").hidden=true;
   $("review-context").textContent="";
   $("review-form").reset();
@@ -245,26 +256,33 @@ async function sendReview(action,requestId){
     if(generation===queryGeneration){clearResult();status("query-status","Comprueba el historial antes de repetir la operación.",true);}
   }
 }
-function showReviews(target,items){
+function showReviews(target,items,current){
+  effective=current;
+  $("permission-summary").textContent="Permisos efectivos de la consola · "+(current.map(key=>permissions[key]).join(", ")||"Ninguno");
+  previewPermission();
   $("review-context").textContent="Cuenta "+target+" · Confirma el número antes de proponer o decidir.";
   $("review-form").hidden=false;
   $("pagination").hidden=true;
   $("result-count").textContent=items.length+" solicitudes";
   const header=document.createElement("tr");
-  for(const label of ["Propuesta","Autor","Estado","Revisor","Fecha local","Decisión"]){
+  for(const label of ["Propuesta","Autor","Estado","Revisor","Creación","Decisión local","Reversión prevista","Acción"]){
     const th=document.createElement("th");th.textContent=label;header.append(th);
   }
   $("table-head").replaceChildren(header);
   $("table-body").replaceChildren();
   for(const item of items){
     const row=document.createElement("tr");
-    const state={Pending:"Pendiente",Approved:"Aprobada sin aplicar",Rejected:"Rechazada"}[item.state];
-    for(const value of [(item.proposal==="Grant"?"Conceder ":"Retirar ")+permissions[item.permission],item.author,state,item.reviewer??"—",new Date(item.created).toLocaleString("es-DO")]){
+    const state={Pending:"Pendiente",Approved:"Aprobada sin aplicar",Rejected:"Rechazada",Expired:"Vencida",Changed:"Perfil cambiado o sin referencia"}[item.state];
+    const bit=2**Object.keys(permissions).indexOf(item.permission);
+    const prior=(Number(item.baseline)&bit)!==0;
+    const undo=item.baseline==null?"Sin referencia":prior===(item.proposal==="Grant")?"Sin cambio":(prior?"Restituir ":"Retirar ")+permissions[item.permission];
+    for(const value of [(item.proposal==="Grant"?"Conceder ":"Retirar ")+permissions[item.permission],item.author,state,item.reviewer??"—",new Date(item.created).toLocaleString("es-DO"),item.decided?new Date(item.decided).toLocaleString("es-DO"):"—",undo]){
       const cell=document.createElement("td");cell.textContent=value;row.append(cell);
     }
     const actions=document.createElement("td");
-    if(item.state==="Pending"&&item.author!==staffId){
+    if(["Pending","Changed"].includes(item.state)&&item.author!==staffId){
       for(const [key,name] of [["Approve","Aprobar"],["Reject","Rechazar"]]){
+        if(item.state==="Changed"&&key==="Approve")continue;
         const button=document.createElement("button");button.type="button";button.className="secondary";button.textContent=name;
         button.onclick=()=>sendReview(key,item.id);actions.append(button);
       }

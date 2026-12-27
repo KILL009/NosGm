@@ -196,6 +196,28 @@ internal static class ManagementHostSelfTest
                 Require(responses.Count(x => x.IsSuccessStatusCode) == 1 && responses.Count(x => x.StatusCode == HttpStatusCode.Conflict) == 1);
                 Require(Directory.GetFiles(folder.FullName, "reviews-*.jsonl").SelectMany(File.ReadAllLines).Count() == 2);
             });
+            await Verify("review restart, changed baseline, replay and damaged journal", () =>
+            {
+                var dir = Directory.CreateTempSubdirectory();
+                try
+                {
+                    var first = new PermissionReviews(dir.FullName);
+                    var request = new ReviewInput("Grant", "Security", null, "101");
+                    first.Handle(1, 101, request, StaffPermission.Investigation, () => true);
+                    var file = Directory.GetFiles(dir.FullName).Single();
+                    var record = System.Text.Json.JsonSerializer.Deserialize<PermissionReview>(File.ReadAllText(file));
+                    var decision = new ReviewInput("Approve", null, record.Id.ToString(), "101");
+                    var restored = new PermissionReviews(dir.FullName);
+                    int? Code(IResult result) => ((IStatusCodeHttpResult)result).StatusCode;
+                    Require(Code(restored.Handle(2, 101, decision, StaffPermission.None, () => true)) == 409);
+                    Require(Code(restored.Handle(2, 101, decision, StaffPermission.Investigation, () => true)) == 200);
+                    Require(Code(new PermissionReviews(dir.FullName).Handle(2, 101, decision, StaffPermission.Investigation, () => true)) == 409);
+                    File.AppendAllText(file, "{");
+                    Require(Code(new PermissionReviews(dir.FullName).Handle(2, 101, null, StaffPermission.None, () => true)) == 503);
+                }
+                finally { dir.Delete(true); }
+                return Task.CompletedTask;
+            });
             await Verify("all five read endpoints use persisted policy and bounded parameters", async () =>
             {
                 foreach (string path in new[] { "/api/accounts/101", "/api/accounts/101/characters?size=1",

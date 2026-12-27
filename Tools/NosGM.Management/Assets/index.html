@@ -47,7 +47,7 @@
           <button data-view="reviews" aria-pressed="false">Revisión de permisos</button>
           <button data-view="audit" aria-pressed="false"><span>◷</span> Auditoría de comandos</button>
         </nav>
-        <div class="sidebar-foot">NosGM Management<br><span>Foundation 10.0 · local</span></div>
+        <div class="sidebar-foot">NosGM Management<br><span>Foundation 11.0 · local</span></div>
       </aside>
       <div class="workspace">
         <div class="workspace-head"><div><div class="small-title">CENTRO DE INVESTIGACIÓN</div><h1 id="view-title">Consultar cuenta</h1><p id="view-description">Busca una cuenta por su identificador exacto.</p></div></div>
@@ -77,6 +77,8 @@
           <div class="result-head"><strong>Resultado</strong><span id="result-count"></span></div>
           <form id="review-form" hidden>
             <strong id="review-context"></strong>
+            <div id="permission-summary"></div>
+            <div id="permission-preview" role="status"></div>
             <label>Propuesta<select id="proposal"><option value="Grant">Conceder</option><option value="Revoke">Retirar</option></select></label>
             <label>Permiso<select id="permission"></select></label>
             <label>Confirma el número de cuenta<input id="confirm-account" inputmode="numeric" required autocomplete="off"></label>

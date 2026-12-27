@@ -38,7 +38,7 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
                     decision="Approved";
                     return reply(200,{});
                 }
-                return reply(200,{data:{items:[{id:"review1",author:"17",state:decision,permission:"Security",proposal:"Revoke",created:new Date().toISOString()}]}});
+                return reply(200,{data:{effective:["Security"],items:[{baseline:"64",id:"review1",author:"17",state:decision,permission:"Security",proposal:"Revoke",created:new Date().toISOString()}]}});
             }
             if (url.pathname === "/api/status") return reply(200,{checkMs:"12",validMs:"30000",
                 sample:samples++?null:{utc:new Date().toISOString(),workingBytes:"1048576",
@@ -131,6 +131,10 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         await page.locator("#target-id").fill("101");
         await page.locator("#query-form button").click();
         await page.getByText("Retirar Seguridad").waitFor();
+        await page.getByText("Restituir Seguridad").waitFor();
+        await page.locator("#permission").selectOption("Security");
+        await page.locator("#proposal").selectOption("Revoke");
+        assert.match(await page.locator("#permission-preview").innerText(),/Activo → Inactivo/);
         await page.getByText("Aprobar",{exact:true}).click();
         await page.getByText("Escribe la cuenta consultada para confirmar.").waitFor();
         assert.equal(decision,"Pending");

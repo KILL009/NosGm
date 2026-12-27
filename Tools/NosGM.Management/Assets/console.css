@@ -28,3 +28,6 @@
 #review-context { width:100%; overflow-wrap:anywhere; }
 #review-form label { display:grid; gap:.4rem; min-width:0; }
 #review-form input { width:100%; }
+
+#permission-summary,#permission-preview { width:100%; overflow-wrap:anywhere; }
+#permission-preview { color:var(--accent); }

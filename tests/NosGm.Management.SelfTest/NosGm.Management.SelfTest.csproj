@@ -26,5 +26,6 @@
     <None Include="../../Database/Migrations/20260720_GmCommandAudit.sql" Link="SqlMigrations/20260720_GmCommandAudit.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../Database/Migrations/20261227_ManagementReadAudit.sql" Link="SqlMigrations/20261227_ManagementReadAudit.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../Database/Migrations/20261227_ManagementReadAuditSessionEligibility.sql" Link="SqlMigrations/20261227_ManagementReadAuditSessionEligibility.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Database/Migrations/20261228_ManagementReadAuditPermissionReview.sql" Link="SqlMigrations/20261228_ManagementReadAuditPermissionReview.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

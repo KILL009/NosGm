@@ -43,6 +43,12 @@ namespace NosGm.DAL.Management
             Execute(ManagementReadOperation.SessionEligibility, 0, StaffPermission.None, true,
                 () => new ManagementSessionEligibility());
 
+        public ManagementReadResult<ManagementStaffAccess> ReviewAccess(long target) =>
+            Execute(ManagementReadOperation.PermissionReview, target, StaffPermission.Security,
+                target > 0 && _targetScope == ManagementReadTargetScope.LowerAuthorityOrSelf,
+                () => GetAccess(target, StaffPermission.None) ??
+                    new ManagementStaffAccess(AuthorityType.User, false, StaffPermission.None));
+
         public ManagementReadResult<ManagementAccount> GetAccount(long accountId) =>
             Execute(ManagementReadOperation.Account, accountId, StaffPermission.Investigation, accountId > 0,
                 () => _store.FindAccount(accountId));
