@@ -5,11 +5,62 @@ namespace NosGM.Management;
 
 internal sealed record CaseAction(Guid OperationId, string Kind, string Action, int Version);
 internal sealed record CaseEvent(long Actor, DateTimeOffset Utc, string Action);
-internal sealed record EconomicCase(EconomyEntry Evidence, string Priority, List<CaseEvent> History);
+internal sealed record EconomicCase(EconomyEntry Evidence, string Priority, List<CaseEvent> History)
+{
+    public long? Assignee => History[^1].Action == "Claim" ? History[^1].Actor : null;
+}
 
 internal sealed class EconomicCases(string directory)
 {
     private readonly object gate = new();
+
+    private static List<EconomicCase> Load(string path)
+    {
+        try
+        {
+            using var input = File.OpenRead(path);
+            if (input.Length > 4194304) throw new InvalidDataException();
+            var cases = JsonSerializer.Deserialize<List<EconomicCase>>(input);
+            if (cases == null || cases.Count > 256 || cases.Any(x => x?.Evidence?.Signal == null ||
+                x.History == null || x.History.Count is 0 or > 64 || x.History.Any(e => e == null)))
+                throw new InvalidDataException();
+            return cases;
+        }
+        catch (FileNotFoundException) { return new(); }
+    }
+
+    internal IResult Inbox(int batch, Func<long, ManagementReadStatus> authorize, Func<bool> current)
+    {
+        const int size = 8;
+        try
+        {
+            var ids = Directory.EnumerateFiles(directory, "economy-*.json")
+                .Select(path => long.TryParse(Path.GetFileNameWithoutExtension(path)[8..], out var id) ? id : 0)
+                .Where(id => id > 0).Distinct().OrderBy(id => id).Skip(batch * size).Take(size + 1).ToArray();
+            var items = new List<object>();
+            foreach (var characterId in ids.Take(size))
+            {
+                if (!current()) return Results.StatusCode(401);
+                var access = authorize(characterId);
+                if (access is ManagementReadStatus.Forbidden or ManagementReadStatus.NotFound) continue;
+                if (access != ManagementReadStatus.Ok) return Results.StatusCode(503);
+                lock (gate)
+                {
+                    foreach (var entry in Load(Path.Combine(directory, $"economy-{characterId}.json")))
+                    {
+                        var last = entry.History[^1];
+                        items.Add(new { characterId, entry.Evidence.OperationId, entry.Priority,
+                            entry.Assignee, last.Utc, last.Action, entry.Evidence.Signal });
+                    }
+                }
+            }
+            return current() ? Results.Json(new { items, hasMore = ids.Length > size }) : Results.StatusCode(401);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            return Results.StatusCode(503);
+        }
+    }
 
     internal IResult Handle(long character, long actor, ManagementPage<EconomyEntry> page,
         CaseAction action, Func<bool> current)
@@ -21,16 +72,7 @@ internal sealed class EconomicCases(string directory)
             string temp = path + "." + Guid.NewGuid().ToString("N");
             try
             {
-                List<EconomicCase> cases;
-                try
-                {
-                    using var input = File.OpenRead(path);
-                    if (input.Length > 4194304) return Results.StatusCode(503);
-                    cases = JsonSerializer.Deserialize<List<EconomicCase>>(input);
-                }
-                catch (FileNotFoundException) { cases = new(); }
-                if (cases == null || cases.Any(x => x?.Evidence?.Signal == null || x.History == null ||
-                    x.History.Count == 0 || x.History.Any(e => e == null))) return Results.StatusCode(503);
+                var cases = Load(path);
                 if (action == null)
                     return Results.Json(new { data = new { page.Items, page.HasMore, cases } });
 
@@ -49,7 +91,14 @@ internal sealed class EconomicCases(string directory)
                     if (entry == null || entry.History.Count != action.Version || entry.History.Count >= 64)
                         return Results.Conflict();
                     bool closed = entry.History[^1].Action is "Resolved" or "Dismissed";
-                    if (closed ? action.Action != "Reopen" : action.Action is not ("Resolved" or "Dismissed"))
+                    if (entry.Assignee.HasValue && entry.Assignee != actor) return Results.StatusCode(403);
+                    if (closed ? action.Action != "Reopen" : action.Action switch
+                    {
+                        "Claim" => entry.Assignee.HasValue || entry.History.Count >= 63,
+                        "Release" => !entry.Assignee.HasValue,
+                        "Resolved" or "Dismissed" => false,
+                        _ => true
+                    })
                         return Results.Conflict();
                 }
                 entry.History.Add(new(actor, DateTimeOffset.UtcNow, action.Action));
@@ -63,7 +112,7 @@ internal sealed class EconomicCases(string directory)
                 File.Move(temp, path, true);
                 return Results.Ok();
             }
-            catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or InvalidOperationException)
+            catch (Exception e) when (e is JsonException or InvalidDataException or IOException or UnauthorizedAccessException or InvalidOperationException)
             {
                 return Results.StatusCode(503);
             }

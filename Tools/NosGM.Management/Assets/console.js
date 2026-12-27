@@ -1,6 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const views = {
+  inbox:{title:"Bandeja de casos",description:"Busca en el lote actual de hasta ocho personajes. Abre el historial económico para gestionar un caso.",label:""},
   economy:{title:"Historial económico",description:"Intercambios y bazar por personaje. Los totales cubren solo esta página. Las señales requieren revisión manual.",label:"Identificador de personaje",page:true,path:id=>"/api/economy/"+id},
   investigation:{title:"Investigar personaje",description:"Revisa un inventario y los últimos comandos administrativos de la cuenta. Las señales requieren verificación manual.",label:"Identificador de personaje",inventory:true,path:id=>"/api/investigations/"+id},
   reviews:{title:"Revisión de permisos",description:"Las propuestas requieren otro revisor. No cambian permisos del juego. Últimas 100 solicitudes de las últimas 24 horas. Las pendientes vencen en 30 minutos.",label:"Identificador de cuenta",path:id=>"/api/reviews/"+id},
@@ -62,18 +63,75 @@ function filterInventory(){
 filters.addEventListener("input",filterInventory);
 filters.addEventListener("submit",event=>event.preventDefault());
 $("reset-items").addEventListener("click",()=>{filters.reset();filterInventory();});
+let batch=0,inboxRows=[];
+const caseFilters=$("case-filters");
+function emptyInbox(){
+  inboxRows=[];
+  $("inbox-rows").replaceChildren();
+  $("case-stats").textContent=$("batch-label").textContent="";
+  $("batch-prev").disabled=$("batch-next").disabled=true;
+}
+function filterCases(){
+  const f=new FormData(caseFilters),search=f.get("search").trim().toLowerCase();
+  const closed=r=>["Resolved","Dismissed"].includes(r.action);
+  const rows=inboxRows.filter(r=>{
+    const states={active:!closed(r),free:!closed(r)&&!r.assignee,mine:!closed(r)&&r.assignee===staffId,closed:closed(r)};
+    return (!f.get("state")||states[f.get("state")])&&(!f.get("priority")||r.priority===f.get("priority"))&&
+      (!f.get("date")||r.utc.startsWith(f.get("date")))&&
+      [r.characterId,r.operationId,r.assignee].some(v=>String(v??"").toLowerCase().includes(search));
+  }).sort((a,b)=>Number(closed(a))-Number(closed(b))||Number(b.priority==="High")-Number(a.priority==="High")||b.utc.localeCompare(a.utc));
+  const done=rows.filter(closed).length;
+  $("case-stats").textContent=rows.length+" coincidencias · "+(rows.length-done)+" activos · "+done+" cerrados · "+
+    rows.filter(r=>!closed(r)&&!r.assignee).length+" sin asignar";
+  $("inbox-rows").replaceChildren();
+  for(const row of rows){
+    const card=document.createElement("article"),info=document.createElement("div"),detail=document.createElement("small");
+    const state=closed(row)?"Cerrado":row.assignee?"Responsable "+row.assignee:"Sin asignar";
+    info.textContent="Personaje "+row.characterId+" · "+(row.priority==="High"?"Alta":"Normal")+" · "+state;
+    detail.textContent=row.utc.slice(0,19).replace("T"," ")+" UTC · "+row.operationId;
+    info.append(detail);
+    const button=document.createElement("button");button.className="secondary";button.textContent="Ver casos";
+    button.onclick=()=>openRelated({view:"economy",target:row.characterId,type:"Main",size:25,page:0});
+    card.append(info,button);$("inbox-rows").append(card);
+  }
+}
+async function loadInbox(index){
+  clearResult();emptyInbox();
+  const generation=queryGeneration;
+  controller=new AbortController();
+  status("query-status","Comprobando permisos…");
+  try{
+    const {response,data}=await request("/api/cases/"+index,{signal:controller.signal});
+    if(generation!==queryGeneration)return;
+    if(response.status===401)return hideSession("Sesión vencida.");
+    if(!response.ok)throw Error();
+    batch=index;inboxRows=data.items;
+    $("batch-label").textContent="Lote "+(batch+1);
+    $("batch-prev").disabled=batch===0;$("batch-next").disabled=!data.hasMore;
+    filterCases();status("query-status","Solo se muestran casos autorizados.");
+  }catch{if(generation===queryGeneration)status("query-status","Bandeja no disponible.",true);}
+}
+caseFilters.oninput=filterCases;
+caseFilters.onsubmit=e=>e.preventDefault();
+$("batch-prev").onclick=()=>loadInbox(batch-1);
+$("batch-next").onclick=()=>loadInbox(batch+1);
+$("case-reload").onclick=()=>loadInbox(batch);
 const trail=[];
 function selectView(key,linked=false){
   if(!linked)trail.length=0;
   const prior=trail.at(-1);
   $("trail").hidden=!prior;
   $("back").textContent=prior?"← "+views[prior.view].title+" · "+prior.target+(views[prior.view].page?" · Página "+(prior.page+1):""):"";
-  $("query-form").hidden=key==="server";
+  $("query-form").hidden=key==="server"||key==="inbox";
+  $("inbox").hidden=key!=="inbox";
+  $("case-filters").reset();
+  emptyInbox();
   stopPolling();
   $("monitor-actions").hidden=key!=="server";
   $("history").hidden=true;
   view=key;clearResult();page=0;const settings=views[key];$("view-title").textContent=settings.title;$("view-description").textContent=settings.description;$("target-label").textContent=settings.label;$("target-id").value="";$("inventory-field").hidden=!settings.inventory;$("size-field").hidden=!settings.page;for(const button of document.querySelectorAll("[data-view]"))button.setAttribute("aria-pressed",String(button.dataset.view===key));status("query-status","Introduce un identificador para comenzar.");
   if(key==="server")loadServer();
+  if(key==="inbox")loadInbox(0);
 }
 $("refresh-server").addEventListener("click",loadServer);
 const readings=[];
@@ -272,7 +330,7 @@ async function changeCase(evidence,action,version){
   }
 }
 function renderCases(rows,cases,flags){
-  const labels={Open:"Abierto",Resolved:"Resuelto",Dismissed:"Descartado",Reopen:"Reabierto"};
+  const labels={Claim:"Asignado",Release:"Liberado",Open:"Abierto",Resolved:"Resuelto",Dismissed:"Descartado",Reopen:"Reabierto"};
   const closed=c=>["Resolved","Dismissed"].includes(c.history.at(-1)?.action);
   const alerts=rows.filter(row=>row.signal&&!cases.some(c=>c.evidence.operationId===row.operationId&&c.evidence.kind===row.kind));
   const done=cases.filter(closed).length;
@@ -296,7 +354,11 @@ function renderCases(rows,cases,flags){
       details.append(line);
     }
     card.append(details);
-    for(const [key,name] of !history.length?[["Open","Abrir caso"]]:closed(entry)?[["Reopen","Reabrir caso"]]:[["Resolved","Resolver caso"],["Dismissed","Descartar alerta"]]){
+    const actions=!history.length?[["Open","Abrir caso"]]:closed(entry)?[["Reopen","Reabrir caso"]]:
+      entry.assignee&&entry.assignee!==staffId?[]:[
+        entry.assignee?["Release","Liberar caso"]:["Claim","Tomar caso"],["Resolved","Resolver caso"],["Dismissed","Descartar alerta"]];
+    if(entry.assignee)title.append(" · Responsable "+entry.assignee);
+    for(const [key,name] of actions){
       const button=document.createElement("button");button.className="secondary";button.type="button";button.textContent=name;
       button.onclick=()=>changeCase(e,key,history.length);
       card.append(button);

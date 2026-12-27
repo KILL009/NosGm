@@ -215,6 +215,15 @@ INSERT dbo.BazaarRecollectOperation VALUES(NEWID(),11,1001,NEWID(),12,2,1,1,21,2
                 var entry = saved.RootElement.GetProperty("data").GetProperty("cases")[0];
                 Require(entry.GetProperty("history").GetArrayLength() == 3 &&
                     entry.GetProperty("evidence").GetProperty("signal").GetString() == "StockMismatch");
+                Require((await Post(gm,url,Change(1,"Claim",3))).IsSuccessStatusCode);
+                Require((await Post(administrator,url,Change(1,"Resolved",4))).StatusCode == HttpStatusCode.Forbidden);
+                Require((await Post(administrator,url,Change(1,"Release",4))).StatusCode == HttpStatusCode.Forbidden);
+                using var inbox = JsonDocument.Parse(await gm.GetStringAsync("/api/cases/0"));
+                Require(inbox.RootElement.GetProperty("items")[0].GetProperty("assignee").GetString() == "1");
+                using var denied = JsonDocument.Parse(await investigator.GetStringAsync("/api/cases/0"));
+                Require(denied.RootElement.GetProperty("items").GetArrayLength() == 0);
+                Require((await Post(gm,url,Change(1,"Release",4))).IsSuccessStatusCode);
+                Require((await Post(administrator,url,Change(1,"Claim",5))).IsSuccessStatusCode);
             });
             await Verify("SQL profile revocation while logged in blocks the next HTTP read", async () =>
             {

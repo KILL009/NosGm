@@ -210,6 +210,15 @@ internal static class ManagementHost
             return Results.Json(new { checkMs = timer.ElapsedMilliseconds, sample, validMs });
         })).RequireRateLimiting("api");
 
+        app.MapGet("/api/cases/{batch:int}", (HttpContext context, int batch) =>
+            Read(context, service =>
+            {
+                if (batch is < 0 or > 1000000) return Failure(400, "InvalidRequest");
+                var session = Current(context);
+                return journal.Cases.Inbox(batch, id => service.EconomyHistory(id, 0, 1).Status,
+                    () => sessions.IsCurrent(session) && !context.RequestAborted.IsCancellationRequested);
+            })).RequireRateLimiting("api");
+
         app.MapMethods("/api/economy/{id}", new[] { "GET", "POST" }, async (HttpContext context, string id) =>
         {
             var session = Current(context);

@@ -47,3 +47,12 @@
 #case-list button {margin:.6rem .5rem 0 0}
 #case-list details {margin-top:.5rem;color:var(--muted)}
 #case-list summary {cursor:pointer}
+
+#case-filters {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:.8rem;align-items:end}
+#case-filters label {display:grid;gap:.5rem;min-width:0}
+#case-filters :is(input,select) {width:100%;min-width:0}
+#case-stats {color:var(--accent)}
+#inbox-rows {display:grid;gap:.6rem}
+#inbox-rows article {display:flex;flex-wrap:wrap;align-items:center;gap:.8rem;background:var(--surface);padding:1rem;border:1px solid var(--line);border-radius:10px}
+#inbox-rows div {flex:1 1 250px;min-width:0;overflow-wrap:anywhere}
+#inbox-rows small {display:block;color:var(--muted);margin-top:.4rem}

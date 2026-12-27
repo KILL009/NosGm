@@ -43,13 +43,14 @@
           <button data-view="account" aria-pressed="true"><span>◉</span> Cuenta</button>
           <button data-view="characters" aria-pressed="false"><span>≡</span> Personajes de cuenta</button>
           <button data-view="character" aria-pressed="false"><span>◇</span> Personaje</button>
+          <button data-view="inbox" aria-pressed="false">Bandeja de casos</button>
           <button data-view="economy" aria-pressed="false">Historial económico</button>
           <button data-view="investigation" aria-pressed="false">Investigar personaje</button>
           <button data-view="inventory" aria-pressed="false"><span>▦</span> Inventario</button>
           <button data-view="reviews" aria-pressed="false">Revisión de permisos</button>
           <button data-view="audit" aria-pressed="false"><span>◷</span> Auditoría de comandos</button>
         </nav>
-        <div class="sidebar-foot">NosGM Management<br><span>Foundation 14.0 · local</span></div>
+        <div class="sidebar-foot">NosGM Management<br><span>Foundation 15.0 · local</span></div>
       </aside>
       <div class="workspace">
         <div class="workspace-head"><div><div class="small-title">CENTRO DE INVESTIGACIÓN</div><h1 id="view-title">Consultar cuenta</h1><p id="view-description">Busca una cuenta por su identificador exacto.</p></div></div>
@@ -59,6 +60,18 @@
           <label><input type="checkbox" id="auto-server"> Actualizar cada 15 s</label>
           <button id="clear-history" class="secondary">Borrar historial</button>
         </div>
+        <section id="inbox" hidden>
+          <form id="case-filters">
+            <label>Personaje, responsable u operación<input name="search" type="search" autocomplete="off"></label>
+            <label>Prioridad<select name="priority"><option value="">Todas</option><option value="High">Alta</option><option value="Normal">Normal</option></select></label>
+            <label>Estado<select name="state"><option value="">Todos</option><option value="active">Activos</option><option value="free">Sin asignar</option><option value="mine">Mis pendientes</option><option value="closed">Cerrados</option></select></label>
+            <label>Último cambio (UTC)<input name="date" type="date"></label>
+            <button type="button" class="primary" id="case-reload">Actualizar</button>
+          </form>
+          <p id="case-stats" role="status"></p>
+          <div id="inbox-rows"></div>
+          <div class="pagination"><button class="secondary" id="batch-prev">Anterior</button><span id="batch-label"></span><button class="secondary" id="batch-next">Siguiente</button></div>
+        </section>
         <form id="query-form" class="query">
           <div class="field"><label for="target-id" id="target-label">Identificador de cuenta</label><input id="target-id" inputmode="numeric" pattern="[0-9]+" required placeholder="Ej. 101"></div>
           <div id="inventory-field" class="field" hidden><label for="inventory-type">Tipo de inventario</label><select id="inventory-type"></select></div>
