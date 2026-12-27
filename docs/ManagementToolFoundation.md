@@ -306,6 +306,6 @@ En la ejecución de Management read foundation descarga NosGM-Management-win-x64
 
 ## Foundation 18.0
 
-Exact account and character names travel in same-origin JSON POST bodies, never query strings. Names are not added to the audit. A durable start with null target precedes resolution. The completion records the resolved ID where available. Existing operations 1 and 2, role checks, read limits and target rechecks apply. Ambiguous names give no match. No new SQL grants or schema changes.
+Exact account and character names travel in same-origin JSON POST bodies, never query strings. Names are not added to the audit. A durable start with null target precedes resolution. Resolution uses a null target for both stages. A second audited read records the authorized ID on both stages and checks the returned name. Existing operations 1 and 2, role checks, read limits and target rechecks apply. Ambiguous names give no match. No new SQL grants or schema changes.
 
 Inventory tiles and character sheets project the current authorized page. Optional private JSON labels are untrusted text, never HTML or URLs. Labels clear at logout. See Portable/LEEME.txt for the schema and optional Windows per-user DPAPI profile. Interactive --setup remains temporary. --save-setup requires GUARDAR after validation and refuses overwrite. --resume still requires INICIAR and separate web authentication. Never use a shared Windows account for protected profiles.

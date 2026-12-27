@@ -123,6 +123,10 @@ internal static class SqlIntegrationChecks
                 Require(gm.GetAccount(1).Status == ManagementReadStatus.Ok &&
                     gm.GetAccount(101).Status == ManagementReadStatus.Ok &&
                     administrator.GetAccount(1).Status == ManagementReadStatus.Ok);
+                Require(gm.AccountByName("synthetic-target").Value.AccountId == 101);
+                Require(gm.CharacterByName("synthetic-char").Value.CharacterId == 1001);
+                Failure(gm.CharacterByName("staff-char"), ManagementReadStatus.Forbidden);
+                Failure(gm.AccountByName("%"), ManagementReadStatus.NotFound);
                 Failure(gm.GetAccount(2), ManagementReadStatus.Forbidden);
                 Failure(gm.GetCharacters(7, 0, 5), ManagementReadStatus.Forbidden);
                 Failure(gm.GetCharacter(7001), ManagementReadStatus.Forbidden);

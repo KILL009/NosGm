@@ -6,7 +6,7 @@ const views = {
   investigation:{title:"Investigar personaje",description:"Revisa un inventario y los últimos comandos administrativos de la cuenta. Las señales requieren verificación manual.",label:"Identificador de personaje",inventory:true,path:id=>"/api/investigations/"+id},
   reviews:{title:"Revisión de permisos",description:"Las propuestas requieren otro revisor. No cambian permisos del juego. Últimas 100 solicitudes de las últimas 24 horas. Las pendientes vencen en 30 minutos.",label:"Identificador de cuenta",path:id=>"/api/reviews/"+id},
   server:{title:"Estado del servidor",description:"Cuentas conectadas por canal y memoria del Master en la última muestra.",label:""},
-  account: {title:"Consultar cuenta", description:"Busca una cuenta por su identificador exacto.", label:"Identificador de cuenta", path:id=>"/api/accounts/"+id},
+  account: {title:"Consultar cuenta", description:"Busca una cuenta por identificador o nombre exacto.", label:"Identificador de cuenta", path:id=>"/api/accounts/"+id},
   characters: {title:"Personajes de cuenta", description:"Lista los personajes persistidos asociados a una cuenta.", label:"Identificador de cuenta", path:id=>"/api/accounts/"+id+"/characters", page:true},
   character: {title:"Consultar personaje", description:"Revisa los datos básicos y niveles de un personaje.", label:"Identificador de personaje", path:id=>"/api/characters/"+id},
   inventory: {title:"Consultar inventario", description:"Consulta objetos persistidos por personaje y tipo de inventario.", label:"Identificador de personaje", path:id=>"/api/characters/"+id+"/inventory", page:true, inventory:true},
@@ -23,7 +23,7 @@ function status(id,message,error=false){const element=$(id);element.textContent=
 let expiry;
 function clearResult(){clearCase();resetReview();clearTimeout(expiry);clearInventory();queryGeneration++;controller?.abort();controller=null;busy=false;lastQuery=null;$("result").hidden=true;$("table-head").replaceChildren();$("table-body").replaceChildren();$("query-form").querySelector("button").disabled=false;$("next").disabled=true;$("previous").disabled=true;}
 let staffId=null;
-function showSession(session){staffId=session.accountId;eraseHistory();sessionGeneration++;clearResult();$("login").hidden=true;$("console").hidden=false;$("logout").hidden=false;$("session-label").hidden=false;$("session-label").textContent="Cuenta "+session.accountId;$("login-key").value="";status("login-status","");}
+function showSession(session){staffId=session.accountId;searchMode();eraseHistory();sessionGeneration++;clearResult();$("login").hidden=true;$("console").hidden=false;$("logout").hidden=false;$("session-label").hidden=false;$("session-label").textContent="Cuenta "+session.accountId;$("login-key").value="";status("login-status","");}
 function hideSession(message=""){staffId=null;resetCatalog();eraseHistory();sessionGeneration++;selectView("account");$("session-label").textContent="";$("login-id").value="";$("login").hidden=false;$("console").hidden=true;$("logout").hidden=true;$("session-label").hidden=true;$("login-key").value="";status("login-status",message,!!message);}
 async function request(path,options={}){const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options});let data=null;if(response.headers.get("content-type")?.includes("application/json")) data=await response.json();return {response,data};}
 function mutation(body){return {method:"POST",headers:{"Content-Type":"application/json","X-NosGM-Request":"management"},body:JSON.stringify(body)};}

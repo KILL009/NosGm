@@ -14,6 +14,7 @@ if (args.SequenceEqual(new[] { "--sql-host-integration" }))
 #endif
 if (args.SequenceEqual(new[] { "--self-test" }))
 {
+    LocalProfile.VerifyOnWindows();
     await ManagementHostSelfTest.Run();
     return;
 }

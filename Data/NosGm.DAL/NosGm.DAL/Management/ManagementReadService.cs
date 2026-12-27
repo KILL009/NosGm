@@ -59,16 +59,22 @@ namespace NosGm.DAL.Management
             Func<long, T> find, Func<T, string> getName) where T : class
         {
             long id = 0;
-            return Execute(operation, 0, StaffPermission.Investigation,
+            var resolved = Execute<object>(operation, 0, StaffPermission.Investigation,
                 _targetScope == ManagementReadTargetScope.LowerAuthorityOrSelf &&
                 !string.IsNullOrWhiteSpace(name) && name.Length <= 64 && !name.Any(char.IsControl),
+                () => id,
+                () => id = ((IManagementNameLookup)_store).ResolveName(name, operation == ManagementReadOperation.Character));
+            if (resolved.Status != ManagementReadStatus.Ok)
+                return ManagementReadResult<T>.Failure(resolved.Status);
+
+            // A second audited pair carries the resolved ID and repeats the ownership checks.
+            return Execute(operation, id, StaffPermission.Investigation, id > 0,
                 () =>
                 {
                     var row = find(id);
                     return row != null && string.Equals(getName(row), name, StringComparison.OrdinalIgnoreCase)
                         ? row : null;
-                },
-                () => id = ((IManagementNameLookup)_store).ResolveName(name, operation == ManagementReadOperation.Character));
+                });
         }
 
         public ManagementReadResult<ManagementAccount> GetAccount(long accountId) =>
@@ -130,7 +136,7 @@ namespace NosGm.DAL.Management
                     _audit.Append(new ManagementReadAuditEvent(requestId, ManagementReadAuditStage.Started,
                         DateTime.UtcNow, actorId, targetId, operation, null));
 
-                    ManagementReadResult<T> result = Evaluate(actorId, identityUnavailable, required, valid, operation, target, query, resolve == null ? (Func<long>)null : () => { var id = resolve(); if (id > 0) targetId = id; return id; });
+                    ManagementReadResult<T> result = Evaluate(actorId, identityUnavailable, required, valid, operation, target, query, resolve);
 
                     // A result, including a denial, is released only after its outcome is acknowledged.
                     _audit.Append(new ManagementReadAuditEvent(requestId, ManagementReadAuditStage.Completed,
