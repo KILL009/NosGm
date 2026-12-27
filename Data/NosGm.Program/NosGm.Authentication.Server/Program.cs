@@ -72,7 +72,7 @@ builder.Services.AddSingleton(communicationOptions);
 builder.Services.AddSingleton(configurationRuntimeControlOptions);
 builder.Services.AddSingleton(roleMap);
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
-builder.Services.AddSingleton(sp =>
+builder.Services.AddSingleton<CommunicationCallbackRuntimeIdentity>(sp =>
     new CommunicationCallbackRuntimeIdentity(sp.GetRequiredService<TimeProvider>(), recovery));
 builder.Services.AddSingleton<GameforgeAuthenticationState>();
 builder.Services.AddSingleton<ClusterCommunicationState>();
