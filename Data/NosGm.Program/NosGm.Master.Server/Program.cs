@@ -8,6 +8,8 @@ using NosGm.SCS.Communication.Scs.Communication.EndPoints.Tcp;
 using NosGm.SCS.Communication.ScsServices.Service;
 using System;
 using System.Linq;
+using System.IO;
+using System.Text;
 using System.Threading;
 
 namespace NosGm.Master.Server
@@ -70,6 +72,9 @@ namespace NosGm.Master.Server
                 server.ClientConnected += OnClientConnected;
                 server.ClientDisconnected += OnClientDisconnected;
                 server.Start();
+                var directory = Environment.GetEnvironmentVariable("NOSGM_MANAGEMENT_STATUS_DIR");
+                if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory))
+                    _statusTimer = new Timer(PublishStatus, directory, 0, 10000);
 
                 StartLauncherAuthBridge();
                 AppDomain.CurrentDomain.ProcessExit += (_, __) => StopInfrastructure();
@@ -170,8 +175,45 @@ namespace NosGm.Master.Server
             _launcherAuthBridge.Start();
         }
 
+        private static Timer _statusTimer;
+        private static int _publishing;
+        private static void PublishStatus(object state)
+        {
+            if (Interlocked.Exchange(ref _publishing, 1) != 0) return;
+            string temp = null;
+            try
+            {
+                var target = Path.Combine((string)state, "master.status");
+                temp = target + "." + Guid.NewGuid().ToString("N");
+                var manager = MSManager.Instance;
+                var worlds = manager.WorldServers.Take(129).ToArray();
+                if (worlds.Length > 128) return;
+                var report = new StringBuilder();
+                report.AppendLine(FormattableString.Invariant($"v1|{DateTime.UtcNow.Ticks}|{Environment.WorkingSet}"));
+                foreach (var world in worlds)
+                {
+                    var group = Convert.ToBase64String(Encoding.UTF8.GetBytes(world.WorldGroup ?? ""));
+                    var online = manager.ConnectedAccounts.CountLinq(a => a.ConnectedWorld?.Id == world.Id);
+                    report.AppendLine(FormattableString.Invariant($"{group}|{world.ChannelId}|{online}|{world.AccountLimit}"));
+                }
+                File.WriteAllText(temp, report.ToString());
+                if (File.Exists(target)) File.Replace(temp, target, null);
+                else File.Move(temp, target);
+            }
+            catch (Exception)
+            {
+                Console.Error.WriteLine("Management status sample unavailable.");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _publishing, 0);
+                try { if (temp != null) File.Delete(temp); } catch (Exception) { }
+            }
+        }
+
         private static void StopInfrastructure()
         {
+            _statusTimer?.Dispose();
             MasterCommunicationCallbackMirror.Instance.Stop();
             StopLauncherAuthBridge();
         }

@@ -1,0 +1,166 @@
+name: Management read foundation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  self-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Run production policy and SQL adapter with synthetic data
+        run: dotnet run --project tests/NosGm.Management.SelfTest/NosGm.Management.SelfTest.csproj --configuration Release
+
+  https-host:
+    name: Management HTTPS host self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Run actual loopback HTTPS host with synthetic identities and data
+        run: dotnet run --project Tools/NosGM.Management/NosGM.Management.csproj -c Release -- --self-test
+      - name: Verify SQL-host test entrypoint is not available in default build
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          output="$(NOSGM_MANAGEMENT_ENABLE_LOCAL=1 dotnet Tools/NosGM.Management/bin/Release/net10.0/NosGM.Management.dll --sql-host-integration 2>&1)"
+          status=$?
+          set -e
+          [[ "$status" == 1 && "$output" == *"Management host disabled."* ]]
+
+  browser-console:
+    name: Management console browser smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tests/management-browser
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install locked browser test dependencies without package scripts
+        run: npm ci --ignore-scripts
+      - name: Ensure browser is available
+        shell: bash
+        run: |
+          if ! command -v google-chrome >/dev/null && ! command -v google-chrome-stable >/dev/null && ! command -v chromium >/dev/null; then
+            npx --no-install playwright install --with-deps chromium
+          fi
+      - name: Verify original embedded UI against synthetic API fixtures
+        run: npm test
+      - name: Upload synthetic desktop and mobile previews
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: management-console-preview
+          path: ${{ runner.temp }}/nosgm-management-preview
+          if-no-files-found: ignore
+
+  sql-integration:
+    name: Isolated SQL Server management integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NOSGM_SQL_CONTAINER: nosgm-management-sql-${{ github.run_id }}-${{ github.run_attempt }}
+      NOSGM_MANAGEMENT_SQL_ISOLATED: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Build opt-in SQL integration executable
+        run: dotnet build tests/NosGm.Management.SelfTest/NosGm.Management.SelfTest.csproj -c Release -p:ManagementSqlIntegration=true
+      - name: Build opt-in combined HTTPS and SQL integration executable
+        run: dotnet build Tools/NosGM.Management/NosGM.Management.csproj -c Release -p:ManagementSqlHostIntegration=true
+      - name: Start disposable SQL Server bound only to loopback
+        shell: bash
+        run: |
+          set -euo pipefail
+          credential="Aa1!$(openssl rand -hex 24)"
+          echo "::add-mask::$credential"
+          export MSSQL_SA_PASSWORD="$credential"
+          docker run --detach --rm --name "$NOSGM_SQL_CONTAINER" \
+            --publish 127.0.0.1::1433 --memory 5g --cpus 2 \
+            --env ACCEPT_EULA=Y --env MSSQL_PID=Developer --env MSSQL_MEMORY_LIMIT_MB=3072 \
+            --env MSSQL_SA_PASSWORD mcr.microsoft.com/mssql/server:2022-latest
+          port="$(docker port "$NOSGM_SQL_CONTAINER" 1433/tcp | awk -F: '{print $NF}')"
+          [[ "$port" =~ ^[0-9]+$ ]]
+          echo "NOSGM_MANAGEMENT_SQL_PORT=$port" >> "$GITHUB_ENV"
+          echo "NOSGM_MANAGEMENT_SQL_ADMIN_PASSWORD=$credential" >> "$GITHUB_ENV"
+      - name: Run real SQL Server suite with synthetic fixtures and separate principals
+        run: dotnet tests/NosGm.Management.SelfTest/bin/Release/net10.0/NosGm.Management.SelfTest.dll --sql-integration
+      - name: Run combined HTTPS host and real SQL Server with a fresh isolated database
+        run: dotnet Tools/NosGM.Management/bin/sql-host-integration/Release/net10.0/NosGM.Management.dll --sql-host-integration
+      - name: Remove disposable SQL container
+        if: always()
+        shell: bash
+        run: |
+          if docker container inspect "$NOSGM_SQL_CONTAINER" >/dev/null 2>&1; then
+            docker rm --force "$NOSGM_SQL_CONTAINER" >/dev/null
+          fi
+
+  portable-windows:
+    name: Management portable Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Publish portable release and test extracted archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP 'portable'
+          $out = Join-Path $env:RUNNER_TEMP 'verified'
+          $zip = Join-Path $env:RUNNER_TEMP 'portable.zip'
+          dotnet publish Tools/NosGM.Management/NosGM.Management.csproj -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -p:DebugType=None -o $stage
+          if ($LASTEXITCODE -ne 0) { throw 'Publish failed' }
+          Copy-Item Tools/NosGM.Management/Portable/* $stage -Force
+          New-Item -ItemType Directory -Path "$stage/docs" -Force | Out-Null
+          Copy-Item docs/ManagementToolFoundation.md "$stage/docs"
+          Copy-Item LICENSE,NOTICE.md,THIRD_PARTY_NOTICES.md $stage
+          if (Get-ChildItem $stage -Recurse -File -Include *.pfx,*.key,*.jsonl,*.sql,*.pdb) { throw 'Unexpected file in package' }
+          [IO.Compression.ZipFile]::CreateFromDirectory($stage,$zip)
+          [IO.Compression.ZipFile]::ExtractToDirectory($zip,$out)
+          Set-Location $out
+          foreach ($file in 'NosGM.Management.exe','coreclr.dll','Configurar.cmd','LEEME.txt','docs/ManagementToolFoundation.md') {
+            if (!(Test-Path $file -PathType Leaf)) { throw "Missing $file" }
+          }
+          $env:DOTNET_MULTILEVEL_LOOKUP = '0'
+          $env:DOTNET_ROOT = Join-Path $out 'no-global-runtime'
+          & .\NosGM.Management.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Extracted HTTPS tests failed' }
+          $PSNativeCommandUseErrorActionPreference = $false
+          foreach ($mode in 'disabled','--check-config','--setup','--sql-host-integration') {
+            $arguments = @()
+            if ($mode -ne 'disabled') { $arguments = @($mode) }
+            $log = '' | & .\NosGM.Management.exe @arguments 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 1) { throw "Expected refusal for $mode" }
+            if ($mode -eq '--setup' -and $log -notmatch 'interactiva') { throw 'Unexpected setup result' }
+          }
+          $hash = (Get-FileHash .\NosGM.Management.exe -Algorithm SHA256).Hash
+          "NosGM.Management.exe SHA256 $hash" >> $env:GITHUB_STEP_SUMMARY
+          "NosGM.Management.exe SHA256 $hash" | Set-Content SHA256.txt
+          exit 0
+      - uses: actions/upload-artifact@v7
+        with:
+          name: NosGM-Management-win-x64
+          path: ${{ runner.temp }}/verified
+          if-no-files-found: error
+          retention-days: 14

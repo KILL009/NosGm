@@ -1,0 +1,5 @@
+# Master de NosGM para Windows x64
+
+Paquete de actualización para un entorno de pruebas existente de la misma revisión. Incluye el ejecutable y bibliotecas del Master clásico. No incluye configuración operativa, claves, datos ni canales. No es un servidor listo para iniciar desde cero. Conserva tu instalación anterior. En una copia privada aislada, revisa la configuración de la misma versión, incluida la conexión SQL de pruebas y los servicios de autenticación y configuración. Integra los enlaces de ensamblados de runtime.config.example en la configuración revisada antes de iniciar. Nunca apuntes a la base original.
+
+Para activar métricas, crea un directorio local privado por Master. Permite al Master escribir y a Management leer. Define NOSGM_MANAGEMENT_STATUS_DIR con esa misma ruta en ambos procesos antes de iniciarlos. El Master informa cada 10 segundos y las muestras caducan a los 30 segundos. Para ver canales y cuentas reales se requieren canales registrados. El panel funciona sin este paquete.

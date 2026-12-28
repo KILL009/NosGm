@@ -1,0 +1,39 @@
+NosGM Management · Foundation 19.0 · Windows x64
+Prueba local portátil, sin instalación del SDK. Extrae el ZIP completo en una carpeta privada. No ejecutes como administrador.
+
+1. Abre PowerShell desde la carpeta extraída. Comprueba el ejecutable y prueba la consola sin conectar al juego.
+
+   Get-FileHash .\NosGM.Management.exe -Algorithm SHA256
+   .\NosGM.Management.exe --self-test
+
+Compara el hash con el publicado en el resumen de GitHub Actions. La compilación no está firmada. No desactives las protecciones de Windows.
+
+2. Prepara una base SQL Server aislada, migraciones de auditoría hasta la operación 8 y las cinco tablas económicas. Revisa docs\ManagementToolFoundation.md. Necesitas un perfil de personal habilitado, un usuario SQL de lectura y otro independiente de inserción de auditorías. No uses sa ni contraseñas del juego. Crea una carpeta privada vacía para registros y casos, fuera del paquete. Solo una instancia por carpeta.
+
+3. Usa una clave administrativa ya autorizada. Para crear una clave independiente en tu entorno de pruebas ejecuta en privado:
+
+   .\NosGM.Management.exe --generate-key
+
+Guarda la clave de acceso en tu gestor de contraseñas. El asistente solicita el resumen SHA-256, el navegador pedirá la clave original. No envíes ninguno por chat.
+
+4. Abre Configurar.cmd o ejecuta .\NosGM.Management.exe --setup en PowerShell interactivo. Introduce puerto (Enter para 7443), PFX de confianza con clave privada y SAN IP 127.0.0.1, contraseña, ID y resumen, servidor SQL, base de pruebas, usuarios, contraseñas y carpeta privada. Las contraseñas no se muestran. Pulsa Esc durante una contraseña para cancelar. La configuración se introduce en cada inicio.
+
+5. Solo si las comprobaciones pasan, escribe INICIAR. Abre https://127.0.0.1:7443 con el puerto elegido. No ignores avisos de certificados. Cierra sesión y detén el proceso con Ctrl+C.
+
+Diagnóstico por etapa
+port — puerto libre entre 1024 y 65535.
+TLS certificate — revisa ruta, contraseña, confianza de la cadena, vigencia, clave privada y SAN IP.
+staff keys — usa ID positivo y resumen SHA-256 hexadecimal de 64 caracteres.
+SQL settings — usuarios distintos, misma base y servidor, sin omitir la validación TLS.
+session directory — ruta absoluta existente con permiso de escritura.
+SQL reader / SQL writer — comprueba conectividad, autenticación y certificado de SQL Server.
+local host — comprueba puerto ocupado y acceso a la clave privada.
+El diagnóstico SQL usa SELECT 1. Verifica aparte tablas, permisos y auditoría en la copia de pruebas. El asistente no crea certificados, tablas ni usuarios. Los registros y expedientes permanecen en la carpeta privada. Para métricas del Master y configuración de varias cuentas consulta la guía adjunta.
+
+Opcional en una cuenta privada de Windows: GuardarPerfil.cmd valida los datos y pide GUARDAR. Iniciar.cmd los recupera y vuelve a comprobar certificado, SQL y registros antes de pedir INICIAR. DPAPI protege las contraseñas SQL y PFX y el resumen administrativo bajo la cuenta de Windows. Otros programas bajo tu identidad pueden descifrarlos. La clave de acceso al panel se conserva por separado. Para retirar o reemplazar el perfil elimina únicamente %LOCALAPPDATA%\NosGM\management-v1.dpapi y vuelve a configurar. Configurar.cmd sigue siendo temporal.
+
+En Cuenta o Personaje selecciona Nombre exacto. En Inventario abre Catálogo local e importa una lista JSON de hasta 2 MB. Ejemplo ficticio: [{"vnum":123,"name":"Objeto de prueba","icon":"◆"}]. El JSON admite iconos de texto. Selecciona los PNG por separado. El catálogo permanece en memoria durante la sesión y sus etiquetas no son evidencia del servidor.
+
+Foundation 19.0
+El modo básico funciona con los permisos anteriores. Para habilitar los botones Ver ficha avanzada y Cargar atributos SQL, revisa Permisos19.txt y ejecuta el bloque completo una vez en SSMS como administrador solo si deseas ampliar las lecturas de NosGM_Reader en NosGm_Management_Test. No requiere reiniciar SQL Server. La ficha requiere Investigación, Economía y Seguridad. El inventario requiere Investigación y Economía. Los valores corresponden al último guardado en la copia.
+En Inventario carga un JSON local o selecciona juntos Item.dat y _code_es_Item.txt (o _code_uk_Item.txt). Guarda los nombres combinados como JSON reutilizable para trabajar sin conexión. Los PNG propios se eligen aparte, por ejemplo 7.png, hasta 256 por lote, 256 x 256 píxeles y 256 KiB por imagen. Cargar otro lote sustituye el anterior. El catálogo local tiene prioridad visual sobre SQL. Pulsa la casilla para comparar el nombre SQL. Las resistencias y los daños son los campos de la instancia, sin sumar atributos base. Los colores de rareza son orientativos. Ningún archivo se envía al servidor.

@@ -1,0 +1,18 @@
+-- Ejecutar solo en SSMS con un administrador de la copia local.
+USE [NosGm_Management_Test];
+IF DB_NAME() <> N'NosGm_Management_Test' OR DATABASE_PRINCIPAL_ID(N'NosGM_Reader') IS NULL
+    THROW 51019, 'Verifica la copia de pruebas y el lector.', 1;
+IF @@TRANCOUNT <> 0 THROW 51019, 'Usa una ventana nueva sin transacciones.', 1;
+SET XACT_ABORT ON;
+BEGIN TRY
+    BEGIN TRANSACTION;
+GRANT SELECT ON OBJECT::dbo.[Character] ([Class], [Gender], [Faction], [Gold], [GoldBank], [Hp], [Mp], [MapId], [MapX], [MapY], [Reputation], [Dignity], [LevelXp], [JobLevelXp], [HeroXp]) TO [NosGM_Reader];
+GRANT SELECT ON OBJECT::dbo.ItemInstance ([Rare], [Upgrade], [ShellRarity], [RuneAmount], [DurabilityPoint], [SpLevel], [SpStoneUpgrade], [FairyLevel], [FireResistance], [WaterResistance], [LightResistance], [DarkResistance], [DamageMinimum], [DamageMaximum]) TO [NosGM_Reader];
+GRANT SELECT ON OBJECT::dbo.Item (VNum, [Name]) TO [NosGM_Reader];
+    COMMIT;
+    SELECT DB_NAME() AS BasePruebas, N'Lectura avanzada habilitada' AS Estado;
+END TRY
+BEGIN CATCH
+    IF XACT_STATE() <> 0 ROLLBACK;
+    THROW;
+END CATCH;

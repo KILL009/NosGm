@@ -124,7 +124,9 @@ $explicitNet10Projects = @(
     "tests\NosGm.Cluster.Contracts.SelfTest\NosGm.Cluster.Contracts.SelfTest.csproj",
     "Data\NosGm.Program\NosGm.Authentication.Server\NosGm.Authentication.Server.csproj",
     "tests\NosGm.Authentication.Runtime.SelfTest\NosGm.Authentication.Runtime.SelfTest.csproj",
-    "tests\NosGM.TestKit\NosGM.TestKit.csproj"
+    "tests\NosGM.TestKit\NosGM.TestKit.csproj",
+    "tests\NosGm.Management.SelfTest\NosGm.Management.SelfTest.csproj",
+    "Tools\NosGM.Management\NosGM.Management.csproj"
 )
 
 $bridgeProjects = @(
@@ -180,8 +182,8 @@ foreach ($project in $deferredModern) {
     Write-Host "[DEFERRED] $project" -ForegroundColor Yellow
 }
 
-if ($allProjects.Count -ne 56) {
-    throw "Project inventory changed: expected 56 projects but found $($allProjects.Count). Review the migration matrix."
+if ($allProjects.Count -ne 58) {
+    throw "Project inventory changed: expected 58 projects but found $($allProjects.Count). Review the migration matrix."
 }
 if ($net10Count -ne $explicitNet10Projects.Count) {
     throw "Explicit .NET 10 inventory changed: expected $($explicitNet10Projects.Count) projects but found $net10Count. Review the migration matrix."

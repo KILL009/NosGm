@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Data/NosGm.Domain/AuthorityType.cs" Link="Production/AuthorityType.cs" />
+    <Compile Include="../../Data/NosGm.Domain/InventoryType.cs" Link="Production/InventoryType.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.Data/Management/ManagementReadContracts.cs" Link="Production/ManagementReadContracts.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.DAL/Management/ManagementReadService.cs" Link="Production/ManagementReadService.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.DAL.DAO/ManagementReadDAO.cs" Link="Production/ManagementReadDAO.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.DAL/Management/ManagementReadFactory.cs" Link="Production/ManagementReadFactory.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.Data/Management/ManagementReadAuditContracts.cs" Link="Production/ManagementReadAuditContracts.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.DAL/Management/ManagementReadConcurrencyGate.cs" Link="Production/ManagementReadConcurrencyGate.cs" />
+    <Compile Include="../../Data/NosGm.DAL/NosGm.DAL.DAO/ManagementReadAuditDAO.cs" Link="Production/ManagementReadAuditDAO.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(ManagementSqlIntegration)' == 'true'">
+    <DefineConstants>$(DefineConstants);MANAGEMENT_SQL_INTEGRATION</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ManagementSqlIntegration)' == 'true'">
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />
+    <None Include="../../Database/Migrations/20260720_StaffPermissionProfile.sql" Link="SqlMigrations/20260720_StaffPermissionProfile.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Database/Migrations/20260720_GmCommandAudit.sql" Link="SqlMigrations/20260720_GmCommandAudit.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Database/Migrations/20261227_ManagementReadAudit.sql" Link="SqlMigrations/20261227_ManagementReadAudit.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Database/Migrations/20261227_ManagementReadAuditSessionEligibility.sql" Link="SqlMigrations/20261227_ManagementReadAuditSessionEligibility.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Database/Migrations/20261228_ManagementReadAuditPermissionReview.sql" Link="SqlMigrations/20261228_ManagementReadAuditPermissionReview.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Database/Migrations/20260720_TradeOperation.sql" Link="SqlMigrations/20260720_TradeOperation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Database/Migrations/20260720_BazaarListingOperation.sql" Link="SqlMigrations/20260720_BazaarListingOperation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Database/Migrations/20260720_BazaarPurchaseOperation.sql" Link="SqlMigrations/20260720_BazaarPurchaseOperation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Database/Migrations/20260720_BazaarPriceChangeOperation.sql" Link="SqlMigrations/20260720_BazaarPriceChangeOperation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Database/Migrations/20260720_BazaarRecollectOperation.sql" Link="SqlMigrations/20260720_BazaarRecollectOperation.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Database/Migrations/20261229_ManagementReadAuditEconomy.sql" Link="SqlMigrations/20261229_ManagementReadAuditEconomy.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

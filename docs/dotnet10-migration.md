@@ -32,21 +32,21 @@ as migrated if the real client can no longer reach the same state.
 
 | Group | Projects | Current state |
 | --- | ---: | --- |
-| Web, launcher, launcher tests, and tools | 17 | 14 explicitly target .NET 10; 3 Web projects inherit it |
-| Cluster and authentication self-tests, authentication server, and TestKit | 4 | Explicit .NET 10 targets; isolated tests and authentication runtime |
+| Web, launcher, launcher tests, and tools | 18 | 15 explicitly target .NET 10; 3 Web projects inherit it |
+| Cluster and authentication self-tests, authentication server, TestKit and management self-test | 5 | Explicit .NET 10 targets; isolated tests and authentication runtime |
 | Foundation and cluster/authentication bridge libraries | 8 | Target both `net481` and `net10.0` |
 | SDK-style legacy projects | 6 | AI, Core, DAL, GameObject, Pathfinder benchmark and LiveOperationsPublisher compile check target `net481` |
 | Modern game modules | 2 | Temporarily target .NET 8 while the server graph is migrated |
 | Remaining classic server and libraries | 19 | .NET Framework 4.8.1 only; migrate in dependency order |
-| Total | 56 | Migration tracked by waves below |
+| Total | 58 | Migration tracked by waves below |
 
 The inventory above reflects the tracked projects and the classification
-reported by `scripts/verify-dotnet10-foundation.ps1`: 18 explicit .NET 10
+reported by `scripts/verify-dotnet10-foundation.ps1`: 20 explicit .NET 10
 projects, three inherited Web projects, eight dual-target bridges, nineteen
 classic legacy projects, and eight deferred SDK-style projects. TestKit is
 an isolated .NET 10 regression executable and does not change the legacy
 server target. Its dedicated workflow runs the session, Login and World
-replay scenarios.
+replay scenarios. The management self-test adds a separate synthetic policy/adapter and opt-in isolated SQL integration path.
 
 ## Migration waves
 

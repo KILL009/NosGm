@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NosGM · Consola administrativa</title>
+  <link rel="stylesheet" href="/console.css">
+  <script src="/console.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <div class="brand"><span class="brand-mark">N</span><div><strong>NosGM</strong><span>Consola administrativa</span></div></div>
+      <div class="top-info"><span class="mode"><i></i> Solo lectura</span><span id="session-label" hidden></span><button id="logout" class="secondary" hidden>Cerrar sesión</button></div>
+    </header>
+    <section id="login" class="login">
+      <div class="sign-in">
+        <div class="small-title">ACCESO DEL PERSONAL</div>
+        <h1>Bienvenido a NosGM.</h1>
+        <p>Usa tu clave de acceso administrativo. No introduzcas la contraseña del juego.</p>
+        <form id="login-form">
+          <label for="login-id">ID de cuenta administrativa</label>
+          <input id="login-id" inputmode="numeric" pattern="[0-9]+" required autocomplete="username">
+          <label for="login-key">Clave administrativa</label>
+          <input id="login-key" type="password" required autocomplete="current-password" maxlength="43">
+          <button class="primary" type="submit">Iniciar sesión</button>
+        </form>
+        <p id="login-status" class="status" role="status"></p>
+        <div class="note"><span class="dot"></span> La sesión caduca en 15 minutos. Las consultas admitidas se registran en auditoría.</div>
+      </div>
+      <aside class="login-info">
+        <div class="mini-brand">N<span>OS</span>GM</div>
+        <h2>Visibilidad sin modificar el mundo.</h2>
+        <p>Consulta información autorizada de cuentas, personajes e inventario desde un entorno aislado y de solo lectura.</p>
+        <div class="capabilities"><div>Permisos verificados</div><div>Auditoría persistente</div><div>Acceso HTTPS local</div></div>
+      </aside>
+    </section>
+    <section id="console" class="console" hidden>
+      <aside class="sidebar">
+        <span class="small-title">CONSULTAS</span>
+        <nav aria-label="Consultas administrativas">
+          <button data-view="server" aria-pressed="false">Estado del servidor</button>
+          <button data-view="account" aria-pressed="true"><span>◉</span> Cuenta</button>
+          <button data-view="characters" aria-pressed="false"><span>≡</span> Personajes de cuenta</button>
+          <button data-view="character" aria-pressed="false"><span>◇</span> Personaje</button>
+          <button data-view="inbox" aria-pressed="false">Bandeja de casos</button>
+          <button data-view="economy" aria-pressed="false">Historial económico</button>
+          <button data-view="investigation" aria-pressed="false">Investigar personaje</button>
+          <button data-view="inventory" aria-pressed="false"><span>▦</span> Inventario</button>
+          <button data-view="reviews" aria-pressed="false">Revisión de permisos</button>
+          <button data-view="audit" aria-pressed="false"><span>◷</span> Auditoría de comandos</button>
+        </nav>
+        <div class="sidebar-foot">NosGM Management<br><span>Foundation 19.0 · local</span></div>
+      </aside>
+      <div class="workspace">
+        <div class="workspace-head"><div><div class="small-title">CENTRO DE INVESTIGACIÓN</div><h1 id="view-title">Consultar cuenta</h1><p id="view-description">Busca una cuenta por identificador o nombre exacto.</p></div></div>
+        <div id="trail" hidden><button type="button" id="back" class="secondary"></button></div>
+        <div id="monitor-actions" hidden>
+          <button id="refresh-server" class="primary">Actualizar estado</button>
+          <label><input type="checkbox" id="auto-server"> Actualizar cada 15 s</label>
+          <button id="clear-history" class="secondary">Borrar historial</button>
+        </div>
+        <section id="inbox" hidden>
+          <section id="overview">
+            <h2>Resumen administrativo</h2>
+            <button class="secondary" id="consolidate">Consolidar hasta 10 lotes</button>
+            <p id="summary-status" role="status"></p>
+            <div id="metrics"></div>
+          </section>
+          <form id="case-filters">
+            <label>Personaje, responsable u operación<input name="search" type="search" autocomplete="off"></label>
+            <label>Prioridad<select name="priority"><option value="">Todas</option><option value="High">Alta</option><option value="Normal">Normal</option></select></label>
+            <label>Estado<select name="state"><option value="">Todos</option><option value="active">Activos</option><option value="free">Sin asignar</option><option value="stale">Sin actividad ≥ 48 h</option><option value="mine">Mis pendientes</option><option value="closed">Cerrados</option></select></label>
+            <label>Último cambio (UTC)<input name="date" type="date"></label>
+            <button type="button" class="primary" id="case-reload">Actualizar</button>
+          </form>
+          <p id="case-stats" role="status"></p>
+          <div id="inbox-rows"></div>
+          <div class="pagination"><button class="secondary" id="batch-prev">Anterior</button><span id="batch-label"></span><button class="secondary" id="batch-next">Siguiente</button></div>
+        </section>
+        <form id="query-form" class="query">
+          <label id="search-mode" hidden>Buscar por<select id="lookup"><option value="id">Identificador</option><option value="name">Nombre exacto</option></select></label>
+          <div class="field"><label for="target-id" id="target-label">Identificador de cuenta</label><input id="target-id" inputmode="numeric" pattern="[0-9]+" required placeholder="Ej. 101"></div>
+          <div id="inventory-field" class="field" hidden><label for="inventory-type">Tipo de inventario</label><select id="inventory-type"></select></div>
+          <div id="size-field" class="field compact" hidden><label for="page-size">Filas</label><select id="page-size"><option>10</option><option selected>25</option><option>50</option><option>100</option></select></div>
+          <button type="submit" class="primary">Consultar</button>
+        </form>
+        <p id="query-status" class="status" role="status">Introduce un identificador para comenzar.</p>
+        <section id="history" hidden aria-label="Historial de consultas">
+          <h2>Historial de esta sesión</h2>
+          <p id="window-label"></p>
+          <div id="plots"></div>
+          <details><summary>Ver valores por consulta</summary>
+            <div class="table-scroll"><table><thead><tr><th>Hora local</th><th>Cuentas</th><th>Master (MiB)</th><th>Verificación (ms)</th></tr></thead>
+            <tbody id="readings"></tbody></table></div>
+          </details>
+        </section>
+        <section id="result" class="result" aria-live="polite" hidden>
+          <div id="sheet" hidden></div><div class="result-head"><strong>Resultado</strong><span id="result-count"></span></div>
+          <section id="economy-panel" hidden>
+            <p id="economy-summary"></p>
+            <button type="button" class="secondary" id="export-economy">Descargar página y casos JSON</button>
+            <h2>Alertas y casos del personaje</h2>
+            <p id="case-counts"></p>
+            <div id="case-list"></div>
+          </section>
+          <section id="case-panel" hidden>
+            <strong id="case-heading"></strong>
+            <p id="coverage"></p>
+            <h2>Señales de inventario</h2>
+            <ul id="signals"></ul>
+            <button id="export-case" type="button" class="secondary">Descargar informe JSON</button>
+            <h2>Comandos administrativos de la cuenta</h2>
+          </section>
+          <form id="review-form" hidden>
+            <strong id="review-context"></strong>
+            <div id="permission-summary"></div>
+            <div id="permission-preview" role="status"></div>
+            <label>Propuesta<select id="proposal"><option value="Grant">Conceder</option><option value="Revoke">Retirar</option></select></label>
+            <label>Permiso<select id="permission"></select></label>
+            <label>Confirma el número de cuenta<input id="confirm-account" inputmode="numeric" required autocomplete="off"></label>
+            <button class="primary">Registrar propuesta</button>
+          </form>
+          <section id="item-tools" hidden aria-label="Inventario de esta página">
+            <strong id="item-context"></strong>
+            <form id="item-filters">
+              <label>VNum exacto<input name="vnum" inputmode="numeric" maxlength="6"></label>
+              <label>Ranura exacta<input name="slot" inputmode="numeric" maxlength="6"></label>
+              <label>Cantidad mínima<input name="minimum" type="number" min="0" step="1"></label>
+              <label>Orden<select name="order"><option value="slot">Ranura</option><option value="amount">Mayor cantidad</option><option value="vnum">VNum</option></select></label>
+              <button type="button" id="reset-items" class="secondary">Limpiar filtros</button>
+            </form>
+            <details><summary>Catálogo local de objetos</summary>
+            <label>JSON o pareja Item.dat + _code_es_Item.txt<input type="file" id="catalog" multiple accept=".json,.dat,.txt"></label>
+            <p id="catalog-status" role="status">Solo durante esta sesión. El último nombre importado para cada VNum tiene prioridad.</p>
+            <label>Iconos propios por VNum (ej. 7.png)<input type="file" id="pictures" multiple accept=".png"></label>
+            <p id="image-status" role="status"></p>
+            <button type="button" class="secondary" id="save-labels">Guardar catálogo JSON</button>
+            <button type="button" class="secondary" id="forget-labels">Descartar catálogo e iconos</button>
+            </details>
+            <button type="button" id="load-fields" class="secondary">Cargar atributos SQL</button>
+            <p id="item-summary" role="status"></p><div id="slots" class="tiles"></div>
+          </section>
+          <div class="table-scroll"><table><thead id="table-head"></thead><tbody id="table-body"></tbody></table></div>
+          <div class="pagination" id="pagination" hidden><button id="previous" class="secondary">Anterior</button><span id="page-label"></span><button id="next" class="secondary">Siguiente</button></div>
+        </section>
+      </div>
+    </section>
+  </main>
+<dialog id="object-dialog" aria-labelledby="object-name">
+    <button class="secondary" type="button" id="close-object" autofocus>Cerrar</button>
+    <h2 id="object-name"></h2><p id="object-hint"></p><div class="tiles" id="object-grid"></div>
+  </dialog>
+</body>
+</html>
