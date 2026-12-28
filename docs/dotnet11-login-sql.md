@@ -54,20 +54,32 @@ Only the Login probe opts into this gate. OK reserves a character. The next
 ordered request must be 4 game_start within the configured entry timeout.
 The runtime keeps the lease alive while waiting. It checks the lease, SQL
 eligibility and selected identity again before publishing map presence.
-The host then sends c_info, at, c_map and finit in one ordered critical
-write before starting the existing lab map feed. A premature walk or a repeated
+The host then sends c_info, at and c_map in one ordered critical
+write before the initial visibility snapshot and finit. A premature walk or a repeated
 start closes the connection and releases the reservation.
 
 The character screen reads worn items and up to 26 mates per active character
 in a consistent SQL snapshot. A synthetic character has a dyed hat, weapon,
 weapon skin and pet. The probe checks the preview, empty slots on other
 characters, stable identity and the saved coordinate after reconnecting.
-PacketInspector expects 14 Login frames (5 replies, 9 denials) and 29 World
-frames, including the two invalid sequences.
+## Foundation 41.5 — Private player visibility and movement
 
-The test covers ordinary ASCII fixture characters on a private base map with
-default appearance, reputation and direction, no family, morph or friends.
-The four initialization packets are a subset of the classic game_start flow.
-The subsequent movement and visibility feed remains lab-specific. A successful
-finit here is evidence for this probe only. Full client gameplay, real accounts
-and production deployment are outside this test.
+The Login probe reads framed World packets throughout the session. Each
+connection receives one in packet per visible peer before finit. Joining
+players are announced to existing peers. Departure emits out. Membership
+comes only from the runtime's map feed, never from the appearance cache.
+
+The host caches public appearance fields for its fixed fixture roster for
+the life of one run. The in packet shows the base weapon and skin in distinct
+slots and uses the dyed hat color. Other modes keep their existing load
+and recovery protocol.
+
+The two-player test checks mv in both directions, server speed even when
+the request claims 99, private cond, a private tp correction for an
+out-of-bounds destination, and independent SQL positions after reconnect
+and shutdown. PacketInspector expects 14 Login frames (5 replies, 9 denials)
+and 31 World frames including four walk requests, one before game_start.
+
+This is a private base-map subset for ordinary full-health fixture players
+without groups, factions, transformations, families or titles. Appearance
+changes during play, combat, NPCs and the game executable remain untested.

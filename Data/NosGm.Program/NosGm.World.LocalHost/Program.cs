@@ -265,12 +265,13 @@ try
         var origin = new TaskCompletionSource<(ModernWorldSessionAdmission Admission, int Session, string Name)>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         var handoff = side == "source" ? new ProcessHandoff() : null;
+        var roster = sqlLogin ? new System.Collections.Concurrent.ConcurrentDictionary<long, LocalPlayerView>() : null;
         IModernTcpSession Source(ModernTcpConnection socket)
         {
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
             if (!transfer)
                 return ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts,
-                    slots: admissionSlots, screen: sqlLogin ? new LocalCharacterScreen(Open) : null), timing);
+                    slots: admissionSlots, screen: sqlLogin ? new LocalCharacterScreen(Open, new LocalMapPackets(roster)) : null), timing);
             ModernWorldSessionAdmission active = null;
             var policy = new LocalPolicy(accounts, (sessionId, name) =>
                 origin.TrySetResult((active, sessionId, name)));

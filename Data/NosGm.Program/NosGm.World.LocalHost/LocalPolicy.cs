@@ -61,7 +61,7 @@ internal sealed class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
     {
         FinishEntry();
         verify?.Invoke(bootstrap);
-        return screen?.ConfirmAsync(connection, token) ?? ValueTask.CompletedTask;
+        return screen?.ConfirmAsync(connection, bootstrap, token) ?? ValueTask.CompletedTask;
     }
     public ValueTask ClosedAsync(ModernTcpConnection connection, TcpCloseReason reason, Result releaseResult)
     {
@@ -74,6 +74,7 @@ internal sealed class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
         var map = update.Map;
         if (map.Revision <= revision || map.MapId != 20001) throw new InvalidOperationException();
         revision = map.Revision;
+        if (screen != null) return screen.MapPackets.Encode(update, MovementSpeed);
         var rows = map.Occupants.Select(p => $"{p.CharacterId},{p.X},{p.Y}");
         return Encoding.ASCII.GetBytes($"{update.Change}|{string.Join(";", rows)}\n");
     }
