@@ -100,6 +100,7 @@ namespace NosGm.World.Runtime
         private readonly Guid _worldId;
         private long _accountId;
         private long _characterId;
+        private WorldCharacterBootstrap _pendingStart;
         private Guid _lease;
         private bool _admitted;
         private int _closing;
@@ -132,6 +133,17 @@ namespace NosGm.World.Runtime
             try
             {
                 if (!Alive || _characterId == 0 || token.IsCancellationRequested) return null;
+                if (_pendingStart is { } pending)
+                {
+                    if (!ReferenceEquals(bootstrap, pending) ||
+                        await _port.PulseAsync(_accountId, _lease, token).ConfigureAwait(false) != Result.Success)
+                        return null;
+                    var identity = _identity.ResolveCharacterBySlot(_accountId, pending.Slot);
+                    if (!Alive || token.IsCancellationRequested || identity.Status != WorldEntryIdentityStatus.Success ||
+                        identity.CharacterId != _characterId || !_presence.TryEnter(_worldId, _lease, pending))
+                        return null;
+                    _pendingStart = null;
+                }
                 if (entities == null) return _presence.Subscribe(_worldId, _characterId, _lease);
                 if (bootstrap == null || bootstrap.AccountId != _accountId ||
                     bootstrap.CharacterId != _characterId || bootstrap.MapId != _mapId) return null;
@@ -221,7 +233,11 @@ namespace NosGm.World.Runtime
             finally { _gate.Release(); }
         }
 
-        public async Task<WorldSessionAdmissionResult> SelectCharacterAsync(byte slot, CancellationToken token)
+        public Task<WorldSessionAdmissionResult> SelectCharacterAsync(byte slot, CancellationToken token) =>
+            SelectCharacterAsync(slot, token, false);
+
+        internal async Task<WorldSessionAdmissionResult> SelectCharacterAsync(byte slot, CancellationToken token,
+            bool deferPresence)
         {
             await _gate.WaitAsync(token).ConfigureAwait(false);
             try
@@ -255,7 +271,8 @@ namespace NosGm.World.Runtime
                         Result.Unauthorized : Map(loaded.Status)).ConfigureAwait(false);
                 if (!Alive || token.IsCancellationRequested)
                     return await FailAsync(Result.Unavailable).ConfigureAwait(false);
-                if (!_presence.TryEnter(_worldId, _lease, loaded.Snapshot))
+                if (deferPresence) _pendingStart = loaded.Snapshot;
+                else if (!_presence.TryEnter(_worldId, _lease, loaded.Snapshot))
                     return await FailAsync(Result.Conflict).ConfigureAwait(false);
                 _characterId = identity.CharacterId;
                 _mapId = loaded.Snapshot.MapId;
@@ -430,7 +447,8 @@ namespace NosGm.World.Runtime
         {
             _admitted = false;
             // Detach before any slow or ambiguous remote release.
-            if (_characterId != 0) _presence.Leave(_worldId, _characterId, _lease);
+            if (_characterId != 0 && _pendingStart == null) _presence.Leave(_worldId, _characterId, _lease);
+            _pendingStart = null;
             if (_lease == Guid.Empty || _releaseAttempted) return _releaseResult;
             // Keep the lease until an in-flight save has committed or rolled back.
             if (_saving != null) await _saving.ConfigureAwait(false);

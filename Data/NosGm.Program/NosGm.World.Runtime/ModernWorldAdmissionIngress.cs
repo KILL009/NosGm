@@ -67,6 +67,14 @@ namespace NosGm.World.Runtime
             byte slot, CancellationToken token);
     }
 
+    // Opt-in gate for hosts that separate selection from entering the map.
+    public interface IModernWorldGameStart
+    {
+        bool AcceptStart(string packet);
+        ValueTask InitializeAsync(ModernTcpConnection connection, WorldCharacterBootstrap character,
+            CancellationToken token);
+    }
+
     public enum WorldEntryAction { Reject, NeedMore, Admit }
 
     public readonly record struct WorldEntryDecision(WorldEntryAction Action, string CanonicalAccountName = null);
@@ -80,6 +88,7 @@ namespace NosGm.World.Runtime
     /// </summary>
     public interface IModernWorldAdmissionPolicy
     {
+        IModernWorldGameStart GameStart => null;
         ValueTask<bool> AcceptParameterAsync(ModernTcpConnection connection, int sessionId,
             ushort initialPacketId, CancellationToken token);
         ValueTask<WorldEntryDecision> ReadEntryAsync(ModernTcpConnection connection, string orderedFrame,
@@ -125,7 +134,9 @@ namespace NosGm.World.Runtime
     /// </summary>
     internal sealed class ModernWorldAdmissionIngress : IModernWorldIngress
     {
-        private const int Negotiating = 0, Collecting = 1, AccountReady = 2, Reserved = 3, Closing = 4;
+        private const int Negotiating = 0, Collecting = 1, AccountReady = 2, Reserved = 3, Closing = 4, AwaitStart = 5;
+        private WorldCharacterBootstrap _selected;
+        private Task _startTimer = Task.CompletedTask;
         private readonly ModernTcpConnection _connection;
         private readonly ModernWorldSessionAdmission _admission;
         private readonly IModernWorldAdmissionPolicy _policy;
@@ -221,7 +232,8 @@ namespace NosGm.World.Runtime
                 }
                 byte? slot = await _policy.ReadCharacterSlotAsync(connection, packet, token).ConfigureAwait(false);
                 if (!slot.HasValue || !Live(AccountReady, token)) { Disconnect(); return; }
-                var result = await _admission.SelectCharacterAsync(slot.Value, token).ConfigureAwait(false);
+                bool deferred = _policy.GameStart != null;
+                var result = await _admission.SelectCharacterAsync(slot.Value, token, deferred).ConfigureAwait(false);
                 if (result.Status != Result.Success || result.Bootstrap == null || !Live(AccountReady, token) ||
                     Interlocked.CompareExchange(ref _stage, Reserved, AccountReady) != AccountReady)
                 {
@@ -232,23 +244,33 @@ namespace NosGm.World.Runtime
                 await _policy.CharacterPreparedAsync(connection, result.Bootstrap, token)
                     .ConfigureAwait(false);
                 if (!Live(Reserved, token)) { Disconnect(); return; }
-                if (_policy is IModernWorldMapEncoder encoder)
+                if (deferred)
                 {
-                    var entities = (encoder as IModernWorldEntityPolicy)?.ResolveEntityRuntime(result.Bootstrap.Map);
-                    if (encoder is IModernWorldEntityPolicy && entities == null) { Disconnect(); return; }
-                    var reader = await _admission.SubscribeMapAsync(token, entities, result.Bootstrap, encoder is IModernWorldCombatPolicy).ConfigureAwait(false);
-                    if (reader == null || !Live(Reserved, token)) { Disconnect(); return; }
-                    _mapWriter = PumpMapAsync(reader, encoder, _stop.Token);
-                    if (encoder is IModernWorldMovementPolicy movement)
+                    if (_policy is not IModernWorldMapEncoder ||
+                        Interlocked.CompareExchange(ref _stage, AwaitStart, Reserved) != Reserved)
                     {
-                        _targets = Channel.CreateBounded<WorldWalkTarget>(new BoundedChannelOptions(1)
-                        {
-                            SingleReader = true, SingleWriter = true,
-                            FullMode = BoundedChannelFullMode.DropOldest
-                        });
-                        _movement = WalkAsync(_targets.Reader, movement, result.Bootstrap.Map, _stop.Token);
+                        Disconnect();
+                        return;
                     }
+                    _selected = result.Bootstrap;
+                    _startTimer = ExpireStartAsync();
+                    return;
                 }
+                await EnterMapAsync(result.Bootstrap, token).ConfigureAwait(false);
+                return;
+            }
+
+            if (Live(AwaitStart, token))
+            {
+                if (!_policy.GameStart.AcceptStart(packet) ||
+                    Interlocked.CompareExchange(ref _stage, Reserved, AwaitStart) != AwaitStart)
+                {
+                    Disconnect();
+                    return;
+                }
+                var selected = _selected;
+                _selected = null;
+                await EnterMapAsync(selected, token).ConfigureAwait(false);
                 return;
             }
 
@@ -258,6 +280,43 @@ namespace NosGm.World.Runtime
             // Reservation is not gameplay readiness. No packet can fall through
             // to an unported handler or implicitly change a selected character.
             Disconnect();
+        }
+
+        private async Task ExpireStartAsync()
+        {
+            try
+            {
+                await Task.Delay(_options.EntryTimeout, _stop.Token).ConfigureAwait(false);
+                if (Interlocked.CompareExchange(ref _stage, Closing, AwaitStart) == AwaitStart)
+                    _connection.Disconnect();
+            }
+            catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        }
+
+        private async Task EnterMapAsync(WorldCharacterBootstrap character, CancellationToken token)
+        {
+            if (_policy is IModernWorldMapEncoder encoder)
+            {
+                var entities = (encoder as IModernWorldEntityPolicy)?.ResolveEntityRuntime(character.Map);
+                if (encoder is IModernWorldEntityPolicy && entities == null) { Disconnect(); return; }
+                var reader = await _admission.SubscribeMapAsync(token, entities, character, encoder is IModernWorldCombatPolicy).ConfigureAwait(false);
+                if (reader == null || !Live(Reserved, token)) { Disconnect(); return; }
+                if (_policy.GameStart is { } start)
+                {
+                    await start.InitializeAsync(_connection, character, token).ConfigureAwait(false);
+                    if (!Live(Reserved, token)) { Disconnect(); return; }
+                }
+                _mapWriter = PumpMapAsync(reader, encoder, _stop.Token);
+                if (encoder is IModernWorldMovementPolicy movement)
+                {
+                    _targets = Channel.CreateBounded<WorldWalkTarget>(new BoundedChannelOptions(1)
+                    {
+                        SingleReader = true, SingleWriter = true,
+                        FullMode = BoundedChannelFullMode.DropOldest
+                    });
+                    _movement = WalkAsync(_targets.Reader, movement, character.Map, _stop.Token);
+                }
+            }
         }
 
         private async Task WalkAsync(ChannelReader<WorldWalkTarget> reader, IModernWorldMovementPolicy policy,
@@ -358,7 +417,7 @@ namespace NosGm.World.Runtime
                 while (await timer.WaitForNextTickAsync(_stop.Token).ConfigureAwait(false))
                 {
                     int stage = Volatile.Read(ref _stage);
-                    if ((stage != AccountReady && stage != Reserved) || !_connection.IsConnected) return;
+                    if ((stage != AccountReady && stage != Reserved && stage != AwaitStart) || !_connection.IsConnected) return;
                     if (await _admission.PulseAsync(_stop.Token).ConfigureAwait(false) != Result.Success)
                     {
                         Disconnect();
@@ -387,7 +446,7 @@ namespace NosGm.World.Runtime
                 try { _stop.Cancel(); }
                 catch (AggregateException) { /* Cleanup must still run. */ }
                 var release = await _admission.CloseAsync().ConfigureAwait(false);
-                await Task.WhenAll(_entryTimer, _heartbeat, _mapWriter, _movement).ConfigureAwait(false);
+                await Task.WhenAll(_entryTimer, _startTimer, _heartbeat, _mapWriter, _movement).ConfigureAwait(false);
                 await _policy.ClosedAsync(connection, reason, release).ConfigureAwait(false);
             }
             finally

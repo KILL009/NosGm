@@ -275,14 +275,15 @@ try {
             if ($snapshot.overwritten -ne 0 -or $snapshot.bytesIn -le 0 -or $snapshot.bytesOut -le 0) {
                 throw "Missing $side telemetry"
             }
-            if ($side -eq 'Login' -and ($snapshot.frames -ne 13 -or $snapshot.writes -ne 4 -or
+            if ($side -eq 'Login' -and ($snapshot.frames -ne 14 -or $snapshot.writes -ne 5 -or
                 $snapshot.noReplies -ne 9 -or @($snapshot.events | Where-Object kind -eq 'NoS0576').Count -ne 3 -or
-                @($snapshot.events | Where-Object kind -eq 'NoS0577').Count -ne 10)) {
+                @($snapshot.events | Where-Object kind -eq 'NoS0577').Count -ne 11)) {
                 throw "Unexpected Login counters"
             }
-            if ($side -eq 'World' -and ($snapshot.frames -ne 20 -or 'Walk' -notin $snapshot.events.kind -or
-                @($snapshot.events | Where-Object kind -eq 'Select').Count -ne 4 -or
-                @($snapshot.events | Where-Object kind -eq 'Parameter').Count -ne 5)) {
+            if ($side -eq 'World' -and ($snapshot.frames -ne 29 -or
+                @($snapshot.events | Where-Object kind -eq 'Walk').Count -ne 2 -or
+                @($snapshot.events | Where-Object kind -eq 'Select').Count -ne 5 -or
+                @($snapshot.events | Where-Object kind -eq 'Parameter').Count -ne 6)) {
                 throw "Unexpected World frames"
             }
         }

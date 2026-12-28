@@ -12,6 +12,7 @@ internal sealed class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
     SemaphoreSlim slots = null, LocalCharacterScreen screen = null)
     : IModernWorldAdmissionPolicy, IModernWorldMovementPolicy
 {
+    public IModernWorldGameStart GameStart => screen;
     public byte MovementSpeed => 10;
     private long revision;
 

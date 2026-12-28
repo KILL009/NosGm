@@ -34,11 +34,6 @@ country, installation or replay under another header must not grant access.
 The response checks cover region, name, active slot pairs, padding, session,
 endpoint and channel list terminator.
 
-PacketInspector expects 13 Login frames (3 NoS0576 and 10 NoS0577), 4 responses,
-9 denials and 20 World frames including the invalid marker, rejected selection and one walk.
-The SQL identity suite also covers duplicate slots, maintenance, case mismatch
-and accounts with banned, unconfirmed or closed authority.
-
 ## Foundation 41.3 — World character screen
 
 Only the private Login route uses the NosGM.LoadTest World codec. It sends the
@@ -53,6 +48,26 @@ OK follows successful reservation. An invalid marker must close without a list
 or permit consumption. Selecting an inactive slot must close without OK and
 release the session.
 
-Coverage ends at OK for the client protocol. The probe then uses the existing
-lab movement and map messages. These synthetic ASCII characters have no gear
-or pets. Real equipment, mates, game_start and the game executable are untested.
+## Foundation 41.4 — Private base map initialization
+
+Only the Login probe opts into this gate. OK reserves a character. The next
+ordered request must be 4 game_start within the configured entry timeout.
+The runtime keeps the lease alive while waiting. It checks the lease, SQL
+eligibility and selected identity again before publishing map presence.
+The host then sends c_info, at, c_map and finit in one ordered critical
+write before starting the existing lab map feed. A premature walk or a repeated
+start closes the connection and releases the reservation.
+
+The character screen reads worn items and up to 26 mates per active character
+in a consistent SQL snapshot. A synthetic character has a dyed hat, weapon,
+weapon skin and pet. The probe checks the preview, empty slots on other
+characters, stable identity and the saved coordinate after reconnecting.
+PacketInspector expects 14 Login frames (5 replies, 9 denials) and 29 World
+frames, including the two invalid sequences.
+
+The test covers ordinary ASCII fixture characters on a private base map with
+default appearance, reputation and direction, no family, morph or friends.
+The four initialization packets are a subset of the classic game_start flow.
+The subsequent movement and visibility feed remains lab-specific. A successful
+finit here is evidence for this probe only. Full client gameplay, real accounts
+and production deployment are outside this test.

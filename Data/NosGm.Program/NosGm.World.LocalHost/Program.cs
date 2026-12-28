@@ -160,6 +160,23 @@ try
                 db.SaveChanges();
                 if (sqlLogin)
                 {
+                    var hero = db.Character.Single(c => c.Name == "LabSecond");
+                    void Equip(short vnum, EquipmentType slot)
+                    {
+                        var definition = new NosGm.DAL.EF.Item { VNum = vnum, Name = $"Fixture{vnum}",
+                            EquipmentSlot = slot, IsColored = slot == EquipmentType.Hat };
+                        db.Item.Add(definition);
+                        db.ItemInstance.Add(new NosGm.DAL.EF.ItemInstance { Id = Guid.NewGuid(), Character = hero,
+                            Item = definition, ItemVNum = vnum, Type = InventoryType.Wear, Slot = (short)slot,
+                            Design = 7, Amount = 1 });
+                    }
+                    Equip(301, EquipmentType.Hat);
+                    Equip(302, EquipmentType.MainWeapon);
+                    Equip(303, EquipmentType.WeaponSkin);
+                    var pet = new NosGm.DAL.EF.NpcMonster { NpcMonsterVNum = 401, Name = "LabPet" };
+                    db.NpcMonster.Add(pet);
+                    db.Mate.Add(new NosGm.DAL.EF.Entities.Mate { Character = hero, NpcMonster = pet,
+                        NpcMonsterVNum = 401, Skin = 9, Name = "LabPet", MateType = MateType.Pet, Level = 1 });
                     var seeded = db.Account.ToList().OrderBy(a => a.Name, StringComparer.Ordinal).ToArray();
                     foreach (int index in new[] { 0, 2 })
                         db.PenaltyLog.Add(new PenaltyLog { AccountId = seeded[index].AccountId, AdminName = "TestKit",

@@ -8,11 +8,11 @@ using NosGm.World.Runtime;
 
 // One per private Login connection. The runtime handles ordering, permit
 // consumption, SQL admission, selection and release. Never accept a password.
-internal sealed class LocalCharacterScreen(Func<NosGmContext> open)
+internal sealed class LocalCharacterScreen(Func<NosGmContext> open) : IModernWorldGameStart
 {
     private readonly WorldCryptography codec = new();
     private string pendingName;
-    private readonly HashSet<byte> listed = new();
+    private readonly Dictionary<byte, (long Id, string Name, string Appearance, short Compliment)> listed = new();
 
     public WorldEntryDecision ReadEntry(string frame, IReadOnlyDictionary<string, long> accounts)
     {
@@ -34,27 +34,50 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open)
     {
         // Account id comes exclusively from the completed World admission.
         using var db = open();
+        using var transaction = db.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
         var rows = await db.Character.AsNoTracking()
             .Where(c => c.AccountId == accountId && c.State == (byte)CharacterState.Active)
             .OrderBy(c => c.Slot)
-            .Select(c => new { c.Slot, c.Name, c.Gender, c.HairStyle, c.HairColor, c.Class,
+            .Select(c => new { c.CharacterId, c.Slot, c.Name, c.Compliment, c.Gender, c.HairStyle, c.HairColor, c.Class,
                 c.Level, c.HeroLevel, c.JobLevel }).Take(5).ToArrayAsync(token);
 
-        // The private fixtures have no equipped items or mates.
-        string equipment = string.Join(".", Enumerable.Repeat("-1", 8));
-        string pets = string.Join(".", Enumerable.Repeat("-1", 26));
         var packets = new List<string> { "clist_start 0" };
         foreach (var c in rows)
         {
-            if (c.Slot > 3 || !listed.Add(c.Slot) || string.IsNullOrEmpty(c.Name) ||
-                c.Name.Any(ch => ch < '!' || ch > '~'))
+            string appearance = $"{(byte)c.Gender} {(byte)c.HairStyle} {(byte)c.HairColor}";
+            if (c.Slot > 3 || !listed.TryAdd(c.Slot, (c.CharacterId, c.Name, appearance, c.Compliment)) ||
+                string.IsNullOrEmpty(c.Name) || c.Name.Any(ch => ch < '!' || ch > '~'))
             {
                 connection.Disconnect();
                 return;
             }
-            packets.Add($"clist {c.Slot} {c.Name} 0 {(byte)c.Gender} {(byte)c.HairStyle} {(byte)c.HairColor} 0 " +
-                $"{c.Class} {c.Level} {c.HeroLevel} {equipment} {c.JobLevel}  1 1 {pets} 0 0");
+
+            // At most four owned characters. Never include bag or warehouse items.
+            var worn = await db.ItemInstance.AsNoTracking()
+                .Where(i => i.CharacterId == c.CharacterId && i.Type == InventoryType.Wear)
+                .Select(i => new { i.ItemVNum, i.Item.EquipmentSlot, i.Item.IsColored, i.Design })
+                .Take(19).ToArrayAsync(token);
+            if (worn.Length > 18 || worn.Select(i => i.EquipmentSlot).Distinct().Count() != worn.Length)
+            {
+                connection.Disconnect();
+                return;
+            }
+            var gear = worn.ToDictionary(i => i.EquipmentSlot);
+            int ItemAt(EquipmentType slot) => gear.TryGetValue(slot, out var item) ? item.ItemVNum : -1;
+            int skin = ItemAt(EquipmentType.WeaponSkin);
+            string equipment = string.Join(".", new[] { ItemAt(EquipmentType.Hat), ItemAt(EquipmentType.Armor),
+                skin >= 0 ? skin : ItemAt(EquipmentType.MainWeapon), ItemAt(EquipmentType.SecondaryWeapon),
+                ItemAt(EquipmentType.Mask), ItemAt(EquipmentType.Fairy), ItemAt(EquipmentType.CostumeSuit),
+                ItemAt(EquipmentType.CostumeHat) });
+            int dye = gear.TryGetValue(EquipmentType.Hat, out var hat) && hat.IsColored ? hat.Design : 0;
+            var mates = await db.Mate.AsNoTracking().Where(m => m.CharacterId == c.CharacterId)
+                .OrderBy(m => m.MateId).Select(m => new { m.Skin, m.NpcMonsterVNum }).Take(26).ToArrayAsync(token);
+            string pets = string.Join(".", mates.Select(m => $"{m.Skin}.{m.NpcMonsterVNum}")
+                .Concat(Enumerable.Repeat("-1", 26 - mates.Length)));
+            packets.Add($"clist {c.Slot} {c.Name} 0 {appearance} 0 " +
+                $"{c.Class} {c.Level} {c.HeroLevel} {equipment} {c.JobLevel}  1 1 {pets} {dye} 0");
         }
+        transaction.Commit();
         packets.Add("clist_end");
         token.ThrowIfCancellationRequested();
         if (!await connection.SendCriticalAsync(packets.SelectMany(p => codec.Encrypt(p)).ToArray()))
@@ -66,7 +89,32 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open)
         if (frame.Length != 10 || !frame.StartsWith("3 select ", StringComparison.Ordinal) ||
             frame[^1] is < '0' or > '3') return null;
         byte slot = (byte)(frame[^1] - '0');
-        return listed.Contains(slot) ? slot : null;
+        return listed.ContainsKey(slot) ? slot : null;
+    }
+
+    public bool AcceptStart(string packet) => packet == "4 game_start";
+
+    public async ValueTask InitializeAsync(ModernTcpConnection connection, WorldCharacterBootstrap character,
+        CancellationToken token)
+    {
+        if (!listed.TryGetValue(character.Slot, out var row) || row.Id != character.CharacterId ||
+            row.Name != character.Name)
+        {
+            connection.Disconnect();
+            return;
+        }
+        // Ordinary base-map fixtures, with no family, transformation or friends.
+        string[] packets =
+        {
+            $"c_info {character.Name} - -1 -1 - {character.CharacterId} 0 {row.Appearance} {character.Class} " +
+                $"1 {row.Compliment} 0 0 0 0 0 0 -1",
+            $"at {character.CharacterId} {character.Map.GridMapId} {character.MapX} {character.MapY} 0 0 {character.Map.Music} 2 -1",
+            $"c_map 0 {character.MapId} 0",
+            "finit"
+        };
+        token.ThrowIfCancellationRequested();
+        if (!await connection.SendCriticalAsync(packets.SelectMany(p => codec.Encrypt(p)).ToArray()))
+            connection.Disconnect();
     }
 
     public async ValueTask ConfirmAsync(ModernTcpConnection connection, CancellationToken token)
