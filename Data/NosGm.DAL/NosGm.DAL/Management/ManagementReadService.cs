@@ -98,6 +98,19 @@ namespace NosGm.DAL.Management
                 () => _store.FindCharacter(characterId) == null ? null :
                     Page(_store.ListInventory(characterId, type, offset, size + 1), size));
 
+        public ManagementReadResult<CharacterSheet> Sheet(long id) =>
+            Execute(ManagementReadOperation.Character, id,
+                StaffPermission.Investigation | StaffPermission.Economy | StaffPermission.Security,
+                id > 0 && _targetScope == ManagementReadTargetScope.LowerAuthorityOrSelf,
+                () => ((IManagementDetails)_store).Sheet(id));
+
+        public ManagementReadResult<ManagementPage<EquipmentRow>> Equipment(long id, InventoryType type, int offset, int size) =>
+            Execute(ManagementReadOperation.Inventory, id, StaffPermission.Investigation | StaffPermission.Economy,
+                id > 0 && _targetScope == ManagementReadTargetScope.LowerAuthorityOrSelf &&
+                Enum.IsDefined(typeof(InventoryType), type) && ValidPage(offset, size),
+                () => _store.FindCharacter(id) == null ? null :
+                    Page(((IManagementDetails)_store).Equipment(id, type, offset, size + 1), size));
+
         public ManagementReadResult<ManagementPage<EconomyEntry>> EconomyHistory(long characterId, int offset, int size) =>
             Execute(ManagementReadOperation.EconomyHistory, characterId,
                 StaffPermission.Investigation | StaffPermission.Economy | StaffPermission.Security,
@@ -190,6 +203,8 @@ namespace NosGm.DAL.Management
                 {
                     var decision = CheckTarget(operation, target, actorId.Value, access.Authority);
                     if (decision.Status != ManagementReadStatus.Ok || decision.OwnerId != ownerId ||
+                        (value is CharacterSheet sheet && (sheet.CharacterId != target || sheet.AccountId != ownerId)) ||
+                        (value is ManagementPage<EquipmentRow> equipment && equipment.Items.Any(i => i.CharacterId != target)) ||
                         (value is ManagementCharacter character && character.AccountId != ownerId) ||
                         (value is ManagementPage<ManagementCharacter> characters &&
                             characters.Items.Any(c => c.AccountId != ownerId)))

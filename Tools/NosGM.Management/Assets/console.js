@@ -38,36 +38,207 @@ $("logout").addEventListener("click",async()=>{const button=$("logout");button.d
 let inventoryRows=[];
 const catalog=new Map();
 let catalogVersion=0;
-function resetCatalog(){
+const pictures=new Map();
+let imageVersion=0;
+function refreshSlots(){
+  if(view==="inventory"&&inventoryRows.length)filterInventory();
+}
+function clearPictures(){
+  imageVersion++;
+  for(const bitmap of pictures.values())bitmap.close();
+  pictures.clear();
+  $("pictures").value="";
+  $("image-status").textContent="";
+}
+function clearLabels(){
   catalogVersion++;
   catalog.clear();
   $("catalog").value="";
-  $("catalog-status").textContent="Opcional. Solo se usa en esta sesión.";
+  $("catalog-status").textContent="Solo durante esta sesión. El último nombre importado para cada VNum tiene prioridad.";
+}
+function resetCatalog(){
+  clearLabels();
+  clearPictures();
+}
+$("forget-labels").onclick=()=>{resetCatalog();refreshSlots();};
+function parseDat(definitions,translations){
+  const labels=new Map(),rows=[];
+  for(const line of translations.split(/[\r\n]+/)){
+    const match=/^(zts\d+e)\t(.+)$/.exec(line);
+    if(match)labels.set(match[1],match[2].trim());
+  }
+  for(const [,id,key] of definitions.matchAll(/(?:^|[\r\n])\t?VNUM\t(\d+)[^\r\n]*[\r\n]+\t?NAME\t(zts\d+e)/g)){
+    const name=labels.get(key);
+    if(name&&name.length<=80&&!/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(name))
+      rows.push({vnum:Number(id),name});
+  }
+  return rows;
+}
+async function catalogRows(files){
+  if(files.length===2){
+    const dat=files.find(f=>/\.dat$/i.test(f.name)),txt=files.find(f=>/\.txt$/i.test(f.name));
+    if(!dat||!txt||dat.size>8000000||txt.size>8000000)throw Error();
+    const bytes=await txt.arrayBuffer();
+    let labels;
+    try{labels=new TextDecoder("utf-8",{fatal:true}).decode(bytes);}
+    catch{labels=new TextDecoder("windows-1252").decode(bytes);}
+    return parseDat(await dat.text(),labels);
+  }
+  if(files.length!==1||files[0].size>8000000)throw Error();
+  const data=JSON.parse(await files[0].text());
+  if(!Array.isArray(data)||data.length>32768)throw Error();
+  return data.map(entry=>({
+    vnum:entry.vnum??entry.itemVNum??entry.vNum??entry.VNum,
+    name:entry.name??entry.Name,icon:entry.icon??""
+  }));
 }
 $("catalog").addEventListener("change",async event=>{
-  const file=event.target.files[0];
-  if(!file)return;
-  resetCatalog();
-  const version=catalogVersion;
+  const files=Array.from(event.target.files);
+  if(!files.length)return;
+  event.target.value="";
+  const version=++catalogVersion;
   try{
-    if(file.size>2000000)throw Error();
-    const data=JSON.parse(await file.text());
+    const rows=await catalogRows(files);
     if(version!==catalogVersion)return;
-    if(!Array.isArray(data)||data.length>32768)throw Error();
-    for(const {vnum,name,icon=""} of data){
-      if(!Number.isInteger(vnum)||vnum<0||vnum>32767||catalog.has(String(vnum))||
+    const next=new Map();
+    if(!rows.length||rows.length>32768)throw Error();
+    for(const {vnum,name,icon=""} of rows){
+      if(!Number.isInteger(vnum)||vnum<0||vnum>32767||next.has(String(vnum))||
         typeof name!=="string"||!name.trim()||name.length>80||typeof icon!=="string"||icon.length>12||
-        /[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(name+icon))throw Error();
-      catalog.set(String(vnum),{name,icon});
+        /[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(name+icon))throw Error();
+      next.set(String(vnum),{name:name.trim(),icon});
     }
-    $("catalog-status").textContent="Catálogo local · "+catalog.size+" objetos";
+    for(const [id,item] of next)catalog.set(id,item);
+    $("catalog-status").textContent="Catálogo local · "+catalog.size+" objetos · "+rows.length+" entradas importadas";
+    refreshSlots();
   }catch{
-    if(version!==catalogVersion)return;
-    catalog.clear();
-    $("catalog-status").textContent="Catálogo inválido. Usa una lista JSON con vnum, name e icon opcional.";
+    if(version===catalogVersion)$("catalog-status").textContent="Revisa el JSON o selecciona Item.dat y el TXT de objetos juntos. Se conserva el catálogo anterior.";
   }
-  if(view==="inventory"&&inventoryRows.length)filterInventory();
 });
+$("save-labels").onclick=()=>{
+  if(!catalog.size)return;
+  const rows=Array.from(catalog,([id,{name,icon}])=>({vnum:Number(id),name,icon}));
+  const url=URL.createObjectURL(new Blob([JSON.stringify(rows)],{type:"application/json"}));
+  const link=document.createElement("a");
+  link.href=url;link.download="NosGM-catalogo.json";link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+$("pictures").onchange=async event=>{
+  const files=Array.from(event.target.files);
+  if(!files.length)return;
+  event.target.value="";
+  if(files.length>256||files.reduce((n,f)=>n+f.size,0)>16777216){
+    $("image-status").textContent="Máximo 256 PNG y 16 MiB por lote.";return;
+  }
+  clearPictures();
+  const version=imageVersion;
+  for(const file of files){
+    if(version!==imageVersion)return;
+    const match=/^(0|[1-9]\d{0,4})\.png$/i.exec(file.name);
+    if(!match||Number(match[1])>32767||file.size>262144||file.size<33||pictures.has(match[1]))continue;
+    try{
+      const header=new DataView(await file.slice(0,24).arrayBuffer());
+      if(header.getUint32(0)!==0x89504e47||header.getUint32(4)!==0x0d0a1a0a||
+          header.getUint32(12)!==0x49484452||header.getUint32(16)>256||header.getUint32(20)>256)continue;
+      const bitmap=await createImageBitmap(file);
+      if(version!==imageVersion||bitmap.width>256||bitmap.height>256){bitmap.close();continue;}
+      pictures.set(match[1],bitmap);
+    }catch{ /* A bad image cannot invalidate other local icons. */ }
+  }
+  if(version!==imageVersion)return;
+  $("image-status").textContent=pictures.size+" de "+files.length+" iconos cargados";
+  refreshSlots();
+};
+const fieldLabels={
+  Class:"Clase",Gender:"Sexo",Faction:"Facción",Gold:"Oro",GoldBank:"Banco",Hp:"HP",Mp:"MP",
+  MapId:"Mapa",MapX:"Coordenada X",MapY:"Coordenada Y",Reputation:"Reputación",Dignity:"Dignidad",
+  LevelXp:"Experiencia",JobLevelXp:"Exp. de profesión",HeroXp:"Exp. de héroe",ItemName:"Nombre en SQL",
+  Rare:"Rareza",Upgrade:"Mejora",ShellRarity:"Rareza de concha",RuneAmount:"Runas",
+  DurabilityPoint:"Durabilidad",SpLevel:"Nivel de SP",SpStoneUpgrade:"Perfección de SP",FairyLevel:"Nivel de hada",
+  FireResistance:"Fuego",WaterResistance:"Agua",LightResistance:"Luz",DarkResistance:"Tinieblas",
+  DamageMinimum:"Daño mínimo",DamageMaximum:"Daño máximo"
+};
+const options19={Class:["Aventurero","Espadachín","Arquero","Mago","Artista marcial"],Gender:["Masculino","Femenino"],Faction:["Sin facción","Ángel","Demonio"]};
+function addFields(grid,fields){
+  for(const [key,label] of Object.entries(fieldLabels)){
+    const value=fields[key];
+    if(value==null)continue;
+    tile(grid,label,options19[key]?.[value]??value);
+  }
+}
+function detailFailure(code){
+  return code===403?"Tu perfil no permite esta lectura.":code===429?"Espera antes de repetir la consulta.":
+    "Detalles no disponibles. Verifica la copia de pruebas y Permisos19.txt.";
+}
+function sheetButton(parent,row){
+  const button=document.createElement("button"),more=document.createElement("div");
+  button.type="button";button.className="secondary";button.textContent="Ver ficha avanzada";
+  parent.append(button,more);
+  button.onclick=async()=>{
+    button.disabled=true;
+    const generation=queryGeneration;
+    try{
+      const {response,data}=await request("/api/characters/"+encodeURIComponent(row.characterId)+"/sheet",{signal:controller.signal});
+      if(generation!==queryGeneration||!parent.contains(button))return;
+      if(response.status===401)return hideSession("Sesión vencida.");
+      if(!response.ok||!data?.data?.fields){more.textContent=detailFailure(response.status);return;}
+      if(data.data.accountId!==row.accountId||data.data.characterId!==row.characterId){
+        clearResult();status("query-status","La ficha cambió. Consulta otra vez.",true);return;
+      }
+      more.className="tiles";more.replaceChildren();addFields(more,data.data.fields);
+      button.hidden=true;
+    }catch{if(generation===queryGeneration)more.textContent="No se pudo cargar la ficha.";}
+    finally{button.disabled=false;}
+  };
+}
+function itemCard(item){
+  const id=String(item.itemVNum),entry=catalog.get(id),fields=item.fields||{};
+  const dbName=fields.ItemName;
+  const name=entry?.name||(dbName&&!/^zts\d+e$/i.test(dbName)?dbName:"");
+  const caption="Ranura "+item.slot+" · ×"+item.amount;
+  const detail=(name?name+" · ":"")+"#"+id;
+  const parent=document.createElement("div"),button=document.createElement("button");
+  const slot=document.createElement("small"),text=document.createElement("strong"),badge=document.createElement("span");
+  button.type="button";button.className="slot-card";
+  slot.textContent=caption;text.textContent=detail;
+  const bitmap=pictures.get(id);
+  if(bitmap){
+    const canvas=document.createElement("canvas");
+    canvas.width=canvas.height=48;
+    const scale=48/Math.max(bitmap.width,bitmap.height),w=scale*bitmap.width,h=scale*bitmap.height;
+    canvas.getContext("2d").drawImage(bitmap,(48-w)/2,(48-h)/2,w,h);button.append(canvas);
+  }else{
+    const glyph=document.createElement("span");
+    glyph.className="glyph";glyph.textContent=entry?.icon||"◇";button.append(glyph);
+  }
+  const rare=fields.Rare;
+  if(rare!=null)button.dataset.tier=Number(rare)>=7?"high":Number(rare)>=4?"mid":"base";
+  badge.textContent=[rare==null?"":"R "+rare,fields.Upgrade==null?"":"+"+fields.Upgrade].filter(Boolean).join(" · ");
+  button.append(text,slot,badge);
+  button.title=[detail,caption,badge.textContent,"Ver detalles"].filter(Boolean).join(" · ");
+  button.onclick=()=>{
+    const dialog=$("object-dialog"),grid=$("object-grid");
+    $("object-name").textContent=detail;
+    grid.replaceChildren();
+    tile(grid,"Ranura",item.slot);tile(grid,"Cantidad",item.amount);tile(grid,"Instancia",item.id??"—");
+    addFields(grid,fields);
+    $("object-hint").textContent=item.fields?"Valores registrados en SQL. El nombre local puede diferir.":"Pulsa «Cargar atributos SQL» para ver rareza, mejoras y resistencias.";
+    dialog.showModal();
+  };
+  parent.append(button);$("slots").append(parent);
+}
+function closeItem(){
+  $("object-dialog").close();
+  $("object-grid").replaceChildren();$("object-name").textContent="";$("object-hint").textContent="";
+}
+$("close-object").onclick=closeItem;
+$("object-dialog").oncancel=closeItem;
+$("load-fields").onclick=()=>{
+  if(!busy&&lastQuery?.view==="inventory"){
+    lastQuery={...lastQuery,details:true};
+    runQuery();
+  }
+};
 function tile(parent,title,detail){
   const card=document.createElement("div"),caption=document.createElement("small"),value=document.createElement("strong");
   caption.textContent=title;
@@ -83,6 +254,7 @@ function showSheet(row){
   grid.className="tiles";
   for(const key of ["name","characterId","accountId","level","jobLevel","heroLevel"])tile(grid,labels[key],row[key]??"—");
   parent.append(grid);
+  sheetButton(parent,row);
 }
 function searchMode(){
   const allowed=view==="account"||view==="character";
@@ -100,6 +272,7 @@ $("lookup").addEventListener("change",()=>{clearResult();searchMode();});
 
 const filters=$("item-filters");
 function clearInventory(){
+  closeItem();
   inventoryRows=[];
   $("slots").replaceChildren();
   $("sheet").hidden=true;
@@ -119,17 +292,13 @@ function filterInventory(){
     (!values.get("minimum")||Number(item.amount)>=minimum));
   const order=values.get("order");
   rows.sort((a,b)=>(order==="amount"?b.amount-a.amount:order==="vnum"?a.itemVNum-b.itemVNum:0)||a.slot-b.slot);
-  renderRows(rows);
+  renderRows(rows.map(({fields,...base})=>base));
   $("result-count").textContent=rows.length+" de "+inventoryRows.length+" filas";
   const units=rows.reduce((sum,item)=>sum+Number(item.amount),0);
   const distinct=new Set(rows.map(item=>item.itemVNum)).size;
   $("item-summary").textContent=units+(units===1?" unidad":" unidades")+" · "+distinct+" VNum "+(distinct===1?"distinto":"distintos")+" en las filas visibles";
   $("slots").replaceChildren();
-  for(const item of rows){
-    const entry=catalog.get(String(item.itemVNum));
-    tile($("slots"),"Ranura "+item.slot+" · ×"+item.amount,
-      (entry?entry.icon+" "+entry.name+" · ":"")+"#"+item.itemVNum);
-  }
+  for(const item of rows)itemCard(item);
   if(!rows.length&&inventoryRows.length)$("table-body").querySelector("td").textContent="Sin coincidencias en esta página.";
 }
 filters.addEventListener("input",filterInventory);
@@ -364,6 +533,7 @@ async function runQuery(){
   if(!lastQuery||busy)return;const active=lastQuery,generation=++queryGeneration,session=sessionGeneration;controller?.abort();controller=new AbortController();const signal=controller.signal;
   const settings=views[active.view];let path=settings.path(encodeURIComponent(active.target));if(settings.page){const params=new URLSearchParams({offset:String(page*active.size),size:String(active.size)});if(settings.inventory)params.set("type",active.type);path+="?"+params;}
   clearCase();resetReview();clearInventory();
+  if(active.view==="inventory"&&active.details)path+="&details=1";
   if(active.view==="investigation")path+="?type="+encodeURIComponent(active.type);
   busy=true;$("query-form").querySelector("button").disabled=true;$("previous").disabled=true;$("next").disabled=true;$("result").hidden=true;status("query-status","Consultando…");
   try{
@@ -372,7 +542,12 @@ async function runQuery(){
       :await request(path,{signal});
     if(generation!==queryGeneration||session!==sessionGeneration)return;
     if(response.status===401){hideSession("La sesión ha caducado. Inicia sesión nuevamente.");return;}
-    if(!response.ok||!data){const messages={400:"Consulta no válida.",403:"No tienes permiso para esta consulta.",404:"No se encontró el registro.",429:"Límite temporal de consultas alcanzado.",503:"Servicio no disponible o consulta no admitida."};status("query-status",messages[response.status]||"No fue posible realizar la consulta.",true);return;}
+    if(!response.ok||!data){const messages={400:"Consulta no válida.",403:"No tienes permiso para esta consulta.",404:"No se encontró el registro.",429:"Límite temporal de consultas alcanzado.",503:"Servicio no disponible o consulta no admitida."};if(active.details){
+      lastQuery={...active,details:false};
+      status("query-status",detailFailure(response.status)+" Pulsa Consultar para volver al modo básico.",true);
+      return;
+    }
+    status("query-status",messages[response.status]||"No fue posible realizar la consulta.",true);return;}
     if(view==="investigation"){
       showCase(data.data);
       return;
@@ -383,6 +558,7 @@ async function runQuery(){
     }
     const rows=settings.page?data.data.items:[data.data];if(settings.inventory){
       inventoryRows=rows;
+      $("load-fields").hidden=!!active.details;
       $("item-tools").hidden=false;
       $("item-context").textContent="Personaje "+active.target+" · "+types.find(([key])=>key===active.type)[1]+" · Solo esta página";
       filterInventory();
@@ -391,7 +567,7 @@ async function runQuery(){
     }else{
       if(view==="character")showSheet(rows[0]);
       renderRows(rows);
-      $("result-count").textContent=rows.length+" registro(s)";
+      $("result-count").textContent=rows.length+(rows.length===1?" registro":" registros");
     }
     $("result").hidden=false;$("pagination").hidden=!settings.page;$("page-label").textContent="Página "+(page+1);$("previous").disabled=page===0;$("next").disabled=!data.data.hasMore||(page+1)*active.size>10000;status("query-status","Consulta registrada.");
   }catch(error){if(error.name!=="AbortError"&&generation===queryGeneration)status("query-status","No fue posible realizar la consulta.",true);}
@@ -643,7 +819,8 @@ if(linked){
   actions.textContent="Consultas relacionadas";
   header.append(actions);
 }
-head.append(header);for(const item of rows){const row=document.createElement("tr");for(const key of keys){const td=document.createElement("td");td.textContent=item[key]??"—";row.append(td);}if(linked)row.append(relatedActions(item));body.append(row);}}
+head.append(header);for(const item of rows){const row=document.createElement("tr");for(const key of keys){const td=document.createElement("td");const value=item[key];
+td.textContent=key==="type"?(types.find(([id])=>id===value)?.[1]??value):key==="authority"&&value==="User"?"Usuario":value??"—";row.append(td);}if(linked)row.append(relatedActions(item));body.append(row);}}
 checkSession();setInterval(()=>{if(!$("console").hidden){const generation=sessionGeneration;request("/api/session").then(({response})=>{if(generation===sessionGeneration&&response.status===401)hideSession("La sesión ha caducado. Inicia sesión nuevamente.");}).catch(()=>{});}},30000);
 
 window.addEventListener("pageshow",event=>{if(event.persisted){hideSession();checkSession();}});

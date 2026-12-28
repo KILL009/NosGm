@@ -308,11 +308,16 @@ internal static class ManagementHost
         app.MapGet("/api/characters/{id}", (HttpContext context, string id) =>
             Read(context, service => TryId(id, out long target) ? Response(service.GetCharacter(target)) : Failure(400, "InvalidRequest")))
             .RequireRateLimiting("api");
+        app.MapGet("/api/characters/{id}/sheet", (HttpContext context, string id) =>
+            Read(context, service => TryId(id, out long target) ? Response(service.Sheet(target)) : Failure(400, "InvalidRequest")))
+            .RequireRateLimiting("api");
         app.MapGet("/api/characters/{id}/inventory", (HttpContext context, string id) =>
             Read(context, service => TryId(id, out long target) && TryPage(context, out int offset, out int size) &&
                 context.Request.Query.TryGetValue("type", out var raw) && raw.Count == 1 &&
                 Enum.TryParse(raw[0], false, out InventoryType type) && Enum.IsDefined(type)
-                ? Response(service.GetInventory(target, type, offset, size)) : Failure(400, "InvalidRequest")))
+                ? (context.Request.Query["details"] == "1"
+                    ? Response(service.Equipment(target, type, offset, size))
+                    : Response(service.GetInventory(target, type, offset, size))) : Failure(400, "InvalidRequest")))
             .RequireRateLimiting("api");
         app.MapGet("/api/accounts/{id}/command-audit", (HttpContext context, string id) =>
             Read(context, service => TryId(id, out long target) && TryPage(context, out int offset, out int size)

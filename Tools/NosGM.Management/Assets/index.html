@@ -50,10 +50,10 @@
           <button data-view="reviews" aria-pressed="false">Revisión de permisos</button>
           <button data-view="audit" aria-pressed="false"><span>◷</span> Auditoría de comandos</button>
         </nav>
-        <div class="sidebar-foot">NosGM Management<br><span>Foundation 18.0 · local</span></div>
+        <div class="sidebar-foot">NosGM Management<br><span>Foundation 19.0 · local</span></div>
       </aside>
       <div class="workspace">
-        <div class="workspace-head"><div><div class="small-title">CENTRO DE INVESTIGACIÓN</div><h1 id="view-title">Consultar cuenta</h1><p id="view-description">Busca una cuenta por su identificador exacto.</p></div></div>
+        <div class="workspace-head"><div><div class="small-title">CENTRO DE INVESTIGACIÓN</div><h1 id="view-title">Consultar cuenta</h1><p id="view-description">Busca una cuenta por identificador o nombre exacto.</p></div></div>
         <div id="trail" hidden><button type="button" id="back" class="secondary"></button></div>
         <div id="monitor-actions" hidden>
           <button id="refresh-server" class="primary">Actualizar estado</button>
@@ -131,8 +131,14 @@
               <button type="button" id="reset-items" class="secondary">Limpiar filtros</button>
             </form>
             <details><summary>Catálogo local de objetos</summary>
-            <label>Archivo JSON de nombres e iconos<input type="file" id="catalog" accept=".json"></label>
-            <p id="catalog-status" role="status">Opcional. Solo se usa en esta sesión.</p></details>
+            <label>JSON o pareja Item.dat + _code_es_Item.txt<input type="file" id="catalog" multiple accept=".json,.dat,.txt"></label>
+            <p id="catalog-status" role="status">Solo durante esta sesión. El último nombre importado para cada VNum tiene prioridad.</p>
+            <label>Iconos propios por VNum (ej. 7.png)<input type="file" id="pictures" multiple accept=".png"></label>
+            <p id="image-status" role="status"></p>
+            <button type="button" class="secondary" id="save-labels">Guardar catálogo JSON</button>
+            <button type="button" class="secondary" id="forget-labels">Descartar catálogo e iconos</button>
+            </details>
+            <button type="button" id="load-fields" class="secondary">Cargar atributos SQL</button>
             <p id="item-summary" role="status"></p><div id="slots" class="tiles"></div>
           </section>
           <div class="table-scroll"><table><thead id="table-head"></thead><tbody id="table-body"></tbody></table></div>
@@ -141,5 +147,9 @@
       </div>
     </section>
   </main>
+<dialog id="object-dialog" aria-labelledby="object-name">
+    <button class="secondary" type="button" id="close-object" autofocus>Cerrar</button>
+    <h2 id="object-name"></h2><p id="object-hint"></p><div class="tiles" id="object-grid"></div>
+  </dialog>
 </body>
 </html>

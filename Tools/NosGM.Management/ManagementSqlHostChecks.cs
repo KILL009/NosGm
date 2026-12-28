@@ -152,6 +152,9 @@ internal static class ManagementSqlHostChecks
                 Require((await Login(investigator, "2", key2)).IsSuccessStatusCode);
                 Require((await Login(administrator, "7", key7)).IsSuccessStatusCode);
                 Require((await gm.GetAsync("/api/accounts/2")).StatusCode == HttpStatusCode.Forbidden);
+                Require((await gm.GetStringAsync("/api/characters/1001/sheet")).Contains("9007199254740993"));
+                Require((await gm.GetStringAsync("/api/characters/1001/inventory?type=Main&details=1")).Contains("Synthetic item"));
+                Require((await investigator.GetAsync("/api/characters/1001/sheet")).StatusCode == HttpStatusCode.Forbidden);
                 Require((await gm.GetAsync("/api/characters/7001")).StatusCode == HttpStatusCode.Forbidden);
                 Require((await investigator.GetAsync("/api/characters/1001/inventory?type=Main")).StatusCode == HttpStatusCode.Forbidden);
                 Require((await investigator.GetAsync("/api/reviews/101")).StatusCode == HttpStatusCode.Forbidden);

@@ -4,6 +4,30 @@ using NosGm.Domain;
 
 namespace NosGm.Data.Management
 {
+    public interface IManagementDetails
+    {
+        CharacterSheet Sheet(long id);
+        IReadOnlyList<EquipmentRow> Equipment(long id, InventoryType type, int offset, int take);
+    }
+
+    public sealed class CharacterSheet
+    {
+        public long CharacterId { get; set; }
+        public long AccountId { get; set; }
+        public IReadOnlyDictionary<string, string> Fields { get; set; }
+    }
+
+    public sealed class EquipmentRow
+    {
+        public Guid Id { get; set; }
+        public long CharacterId { get; set; }
+        public InventoryType Type { get; set; }
+        public short Slot { get; set; }
+        public short ItemVNum { get; set; }
+        public int Amount { get; set; }
+        public IReadOnlyDictionary<string, string> Fields { get; set; }
+    }
+
     public interface IManagementNameLookup
     {
         long ResolveName(string name, bool character);

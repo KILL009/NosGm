@@ -73,6 +73,8 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
             if (url.pathname === "/api/accounts/101/characters") return reply(200,
                 { status: "Ok", data: { hasMore: false, items: [{ characterId: "9007199254740993", accountId: "101",
                     name: "Prueba sintética", level: "81", jobLevel: "50", heroLevel: "15" }] } });
+            if (url.pathname === "/api/characters/9007199254740993/sheet")
+                return reply(200,{data:{characterId:"9007199254740993",accountId:"101",fields:{Gold:"9007199254740993",Class:"3",MapX:"0"}}});
             if (url.pathname === "/api/characters/9007199254740993")
                 return reply(200, {data:{characterId:"9007199254740993", accountId:"101", name:"Ficha de prueba", level:81}});
             if (url.pathname === "/api/characters/9007199254740993/inventory")
@@ -81,6 +83,8 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
                 const next=url.searchParams.get("offset")==="25";
                 const items=(next?[[30,77,4]]:[[0,77,2],[1,78,8],[2,77,1]]).map(([slot,itemVNum,amount])=>
                     ({slot:String(slot),itemVNum:String(itemVNum),amount:String(amount)}));
+                if(url.searchParams.get("details")==="1")
+                    for(const item of items)item.fields={Rare:"7",Upgrade:"9",FireResistance:"23",ItemName:"Synthetic item"};
                 return reply(200,{data:{items,hasMore:!next}});
             }
             return reply(404, { status: "NotFound" });
@@ -127,6 +131,9 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         await page.getByText("Abrir ficha").click();
         await page.locator("#sheet").getByText("Ficha de prueba").waitFor();
         assert.equal(await page.locator("#target-id").inputValue(),"9007199254740993");
+        await page.getByText("Ver ficha avanzada").click();
+        await page.locator("#sheet").getByText("Mago",{exact:true}).waitFor();
+        assert.equal(await page.locator("#sheet strong").filter({hasText:"9007199254740993"}).count(),2);
         await page.getByText("Ver inventario").click();
         await page.getByText("No tienes permiso para esta consulta.").waitFor();
         assert.equal(await page.locator("#table-body tr").count(),0);
@@ -142,10 +149,26 @@ const output = path.resolve(process.env.RUNNER_TEMP || __dirname, "nosgm-managem
         await page.locator("#query-form button").click();
         await page.getByText("11 unidades", {exact:false}).waitFor();
         assert.equal(await page.locator("#slots > div").count(),3);
+        await page.locator("#catalog").setInputFiles([
+            {name:"Item.dat",mimeType:"text/plain",buffer:Buffer.from("\tVNUM\t78\t99\r\tNAME\tzts12e\r")},
+            {name:"_code_es_Item.txt",mimeType:"text/plain",buffer:Buffer.from("zts12e\tHacha de prueba\r")}
+        ]);
+        await page.locator("#slots").getByText("Hacha de prueba",{exact:false}).waitFor();
         await page.locator("#catalog").setInputFiles({name:"local.json",mimeType:"application/json",
             buffer:Buffer.from(JSON.stringify([{vnum:77,name:"<i>Objeto</i>",icon:"◆"}]))});
         await page.locator("#slots strong").filter({hasText:"<i>Objeto</i>"}).first().waitFor();
         assert.equal(await page.locator("#slots i").count(),0);
+        const png=await page.evaluate(()=>{
+            const c=document.createElement("canvas");c.width=c.height=24;
+            c.getContext("2d").fillRect(0,0,24,24);return c.toDataURL().split(",")[1];
+        });
+        await page.locator("#pictures").setInputFiles({name:"77.png",mimeType:"image/png",buffer:Buffer.from(png,"base64")});
+        await page.locator("#slots canvas").first().waitFor();
+        await page.locator("#load-fields").click();
+        await page.locator("#slots [data-tier=high]").first().click();
+        await page.locator("#object-grid").getByText("23",{exact:true}).waitFor();
+        await page.keyboard.press("Escape");
+        await page.locator("#object-dialog").waitFor({state:"hidden"});
         await page.locator("[name=order]").selectOption("amount");
         assert.equal(await page.locator("#table-body td").first().innerText(),"1");
         await page.locator("[name=vnum]").fill("77");

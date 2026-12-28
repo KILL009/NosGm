@@ -12,7 +12,7 @@ namespace NosGm.DAL.DAO
     /// SQL Server read adapter for the existing schema. Explicitly supplied, fresh
     /// connections avoid EF database initialization and implicit schema creation.
     /// </summary>
-    public sealed class ManagementReadDAO : IManagementReadStore, IEconomyHistoryStore, IManagementNameLookup
+    public sealed class ManagementReadDAO : IManagementReadStore, IEconomyHistoryStore, IManagementNameLookup, IManagementDetails
     {
         private readonly Func<DbConnection> _connectionFactory;
 
@@ -78,6 +78,38 @@ OFFSET @Offset ROWS FETCH NEXT @Take ROWS ONLY;",
                 r => new ManagementInventoryItem(r.GetGuid(0), r.GetInt64(1), (InventoryType)r.GetByte(2),
                     r.GetInt16(3), r.GetInt16(4), r.GetInt32(5)),
                 ("@CharacterId", DbType.Int64, characterId), ("@Type", DbType.Byte, (byte)type),
+                ("@Offset", DbType.Int32, offset), ("@Take", DbType.Int32, take));
+        }
+
+        // Only fixed SELECT lists reach this projection. Numeric strings preserve bigint precision.
+        private static IReadOnlyDictionary<string, string> Fields(DbDataReader reader, int first)
+        {
+            var result = new Dictionary<string, string>();
+            for (int i = first; i < reader.FieldCount; i++)
+                result.Add(reader.GetName(i), reader.IsDBNull(i) ? null :
+                    Convert.ToString(reader.GetValue(i), System.Globalization.CultureInfo.InvariantCulture));
+            return result;
+        }
+
+        public CharacterSheet Sheet(long id) => Query(@"
+SELECT CharacterId, AccountId, [Class], [Gender], [Faction], [Gold], [GoldBank], [Hp], [Mp], [MapId], [MapX], [MapY], [Reputation], [Dignity], [LevelXp], [JobLevelXp], [HeroXp]
+FROM dbo.[Character] WHERE CharacterId = @Id;",
+            r => new CharacterSheet { CharacterId = r.GetInt64(0), AccountId = r.GetInt64(1), Fields = Fields(r, 2) },
+            ("@Id", DbType.Int64, id)).SingleOrDefault();
+
+        public IReadOnlyList<EquipmentRow> Equipment(long id, InventoryType type, int offset, int take)
+        {
+            ValidateBounds(offset, take);
+            if (!Enum.IsDefined(typeof(InventoryType), type)) throw new ArgumentOutOfRangeException(nameof(type));
+            return Query(@"
+SELECT i.Id, i.CharacterId, i.[Type], i.[Slot], i.ItemVNum, i.Amount, LEFT(t.[Name], 120) AS ItemName,
+       i.[Rare], i.[Upgrade], i.[ShellRarity], i.[RuneAmount], i.[DurabilityPoint], i.[SpLevel], i.[SpStoneUpgrade], i.[FairyLevel], i.[FireResistance], i.[WaterResistance], i.[LightResistance], i.[DarkResistance], i.[DamageMinimum], i.[DamageMaximum]
+FROM dbo.ItemInstance i LEFT JOIN dbo.Item t ON t.VNum = i.ItemVNum
+WHERE i.CharacterId = @Id AND i.[Type] = @Type
+ORDER BY i.[Slot], i.Id OFFSET @Offset ROWS FETCH NEXT @Take ROWS ONLY;",
+                r => new EquipmentRow { Id = r.GetGuid(0), CharacterId = r.GetInt64(1), Type = (InventoryType)r.GetByte(2),
+                    Slot = r.GetInt16(3), ItemVNum = r.GetInt16(4), Amount = r.GetInt32(5), Fields = Fields(r, 6) },
+                ("@Id", DbType.Int64, id), ("@Type", DbType.Byte, (byte)type),
                 ("@Offset", DbType.Int32, offset), ("@Take", DbType.Int32, take));
         }
 

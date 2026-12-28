@@ -123,6 +123,12 @@ internal static class SqlIntegrationChecks
                 Require(gm.GetAccount(1).Status == ManagementReadStatus.Ok &&
                     gm.GetAccount(101).Status == ManagementReadStatus.Ok &&
                     administrator.GetAccount(1).Status == ManagementReadStatus.Ok);
+                Require(gm.Sheet(1001).Value.Fields["Gold"] == "9007199254740993");
+                var rows = gm.Equipment(1001, InventoryType.Main, 0, 2).Value.Items;
+                Require(rows.Count == 2 && rows[0].Fields["ItemName"] == "Synthetic item" &&
+                    rows[0].Fields["Rare"] == "-1" && rows[0].Fields["Upgrade"] == "7" && rows[1].Fields["ItemName"] == null);
+                Failure(gm.Sheet(7001), ManagementReadStatus.Forbidden);
+                Failure(strict.Create(new Actor(2)).Sheet(1001), ManagementReadStatus.Forbidden);
                 Require(gm.AccountByName("synthetic-target").Value.AccountId == 101);
                 Require(gm.CharacterByName("synthetic-char").Value.CharacterId == 1001);
                 Failure(gm.CharacterByName("staff-char"), ManagementReadStatus.Forbidden);
@@ -343,13 +349,16 @@ ISNULL(s.ActorAccountId,0)<>ISNULL(c.ActorAccountId,0) OR ISNULL(s.TargetId,0)<>
 CREATE TABLE dbo.Account
 (AccountId bigint NOT NULL PRIMARY KEY, [Name] nvarchar(255) NULL, Authority smallint NOT NULL,
  [Password] varchar(255) NULL, Email nvarchar(255) NULL, RegistrationIP nvarchar(45) NULL, VerificationToken nvarchar(32) NULL);
+CREATE TABLE dbo.Item (VNum smallint PRIMARY KEY, [Name] nvarchar(255));
 CREATE TABLE dbo.[Character]
 (CharacterId bigint NOT NULL PRIMARY KEY, AccountId bigint NOT NULL, [Name] nvarchar(255) NULL,
  [Level] tinyint NOT NULL, JobLevel tinyint NOT NULL, HeroLevel tinyint NOT NULL,
+ [Class] tinyint NULL, [Gender] tinyint NULL, [Faction] tinyint NULL, [Gold] bigint NULL, [GoldBank] bigint NULL, [Hp] int NULL, [Mp] int NULL, [MapId] smallint NULL, [MapX] smallint NULL, [MapY] smallint NULL, [Reputation] bigint NULL, [Dignity] real NULL, [LevelXp] bigint NULL, [JobLevelXp] bigint NULL, [HeroXp] bigint NULL,
  CONSTRAINT FK_TestCharacterAccount FOREIGN KEY (AccountId) REFERENCES dbo.Account(AccountId));
 CREATE TABLE dbo.ItemInstance
 (Id uniqueidentifier NOT NULL PRIMARY KEY, CharacterId bigint NOT NULL, [Type] tinyint NOT NULL,
  [Slot] smallint NOT NULL, ItemVNum smallint NOT NULL, Amount int NOT NULL,
+ [Rare] smallint NULL, [Upgrade] tinyint NULL, [ShellRarity] smallint NULL, [RuneAmount] tinyint NULL, [DurabilityPoint] int NULL, [SpLevel] tinyint NULL, [SpStoneUpgrade] tinyint NULL, [FairyLevel] smallint NULL, [FireResistance] smallint NULL, [WaterResistance] smallint NULL, [LightResistance] smallint NULL, [DarkResistance] smallint NULL, [DamageMinimum] smallint NULL, [DamageMaximum] smallint NULL,
  CONSTRAINT FK_TestItemCharacter FOREIGN KEY (CharacterId) REFERENCES dbo.[Character](CharacterId));";
 
     private const string Seed = @"
@@ -359,15 +368,21 @@ INSERT dbo.Account (AccountId,[Name],Authority,[Password]) VALUES
 (101,'synthetic-target',0,'synthetic-not-a-real-secret'),(102,'synthetic-other',0,NULL);
 INSERT dbo.StaffPermissionProfile (AccountId,PermissionMask,IsEnabled) VALUES
 (1,127,1),(2,1,1),(4,127,1),(5,127,0),(6,64,1),(7,127,1);
-INSERT dbo.[Character] VALUES (1001,101,'synthetic-char',10,5,0),(1002,101,NULL,11,6,1),(2001,102,'other-char',12,7,0),(7001,7,'staff-char',12,7,0);
-INSERT dbo.ItemInstance VALUES
+INSERT dbo.[Character] (CharacterId,AccountId,Name,[Level],JobLevel,HeroLevel) VALUES (1001,101,'synthetic-char',10,5,0),(1002,101,NULL,11,6,1),(2001,102,'other-char',12,7,0),(7001,7,'staff-char',12,7,0);
+UPDATE dbo.[Character] SET Gold=9007199254740993 WHERE CharacterId=1001;
+INSERT dbo.Item VALUES (13,N'Synthetic item');
+INSERT dbo.ItemInstance (Id,CharacterId,[Type],[Slot],ItemVNum,Amount) VALUES
 (NEWID(),1001,1,3,12,4),(NEWID(),1001,1,1,13,2),(NEWID(),1001,2,0,14,1),(NEWID(),2001,1,0,15,1);
+UPDATE dbo.ItemInstance SET Rare=-1, [Upgrade]=7 WHERE ItemVNum=13;
 INSERT dbo.GmCommandAudit (CorrelationId, OccurredAtUtc, AccountId, Authority, CommandHeader, CommandText, RequiredAuthority, Outcome, ChannelId)
 VALUES (NEWID(),'2026-01-01T00:00:00',1,2,'synthetic','not-returned',2,1,1),
 (NEWID(),'2026-01-02T00:00:00',1,2,'synthetic','not-returned',2,3,1),
 (NEWID(),'2026-01-03T00:00:00',2,2,'synthetic','not-returned',2,1,1);";
 
     private const string Grants = @"
+GRANT SELECT ON OBJECT::dbo.[Character] ([Class], [Gender], [Faction], [Gold], [GoldBank], [Hp], [Mp], [MapId], [MapX], [MapY], [Reputation], [Dignity], [LevelXp], [JobLevelXp], [HeroXp]) TO [mgmt_reader];
+GRANT SELECT ON OBJECT::dbo.ItemInstance ([Rare], [Upgrade], [ShellRarity], [RuneAmount], [DurabilityPoint], [SpLevel], [SpStoneUpgrade], [FairyLevel], [FireResistance], [WaterResistance], [LightResistance], [DarkResistance], [DamageMinimum], [DamageMaximum]) TO [mgmt_reader];
+GRANT SELECT ON OBJECT::dbo.Item (VNum, [Name]) TO [mgmt_reader];
 GRANT SELECT ON OBJECT::dbo.BazaarListingOperation (OperationId,BazaarItemId,SellerCharacterId,ItemVNum,AmountBefore,ListedAmount,AmountAfter,Tax,GoldBefore,GoldAfter,CompletedAtUtc) TO [mgmt_reader];
 GRANT SELECT ON OBJECT::dbo.BazaarPriceChangeOperation (OperationId,BazaarItemId,SellerCharacterId,ItemVNum,Amount,NewUnitPrice,CompletedAtUtc) TO [mgmt_reader];
 GRANT SELECT ON OBJECT::dbo.BazaarPurchaseOperation (OperationId,BazaarItemId,BuyerCharacterId,ItemVNum,UnitPrice,Amount,GoldBefore,GoldAfter,GoldBankBefore,GoldBankAfter,BazaarAmountBefore,BazaarAmountAfter,CompletedAtUtc) TO [mgmt_reader];
