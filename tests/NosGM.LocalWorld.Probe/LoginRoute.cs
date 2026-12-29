@@ -137,6 +137,8 @@ internal static class LoginRoute
             }
 
             long selectedId = 0, observerId = 0;
+            var monsterHits = new HashSet<TcpClient>();
+            var hpChanges = new HashSet<TcpClient>();
             var movement = new Dictionary<TcpClient, List<string>>();
             async Task<string> ReadPacket(TcpClient peer)
             {
@@ -145,6 +147,16 @@ internal static class LoginRoute
                 for (int i = 0; i < 64; i++)
                 {
                     string packet = await ReadFrame(peer);
+                    if (packet == $"su 3 601 1 {observerId} 0 600 0 0 0 0 1 99 1 0 0")
+                    {
+                        Check(monsterHits.Add(peer), "one monster strike per client");
+                        continue;
+                    }
+                    if (packet == "stat 99 100 100 100 0 0")
+                    {
+                        Check(monsterHits.Contains(peer) && hpChanges.Add(peer), "HP follows monster strike");
+                        continue;
+                    }
                     if (!packet.StartsWith("mv 2 ", StringComparison.Ordinal) &&
                         !packet.StartsWith("mv 3 ", StringComparison.Ordinal)) return packet;
                     string[] parts = packet.Split(' ');
@@ -224,6 +236,7 @@ internal static class LoginRoute
                 if (index == 1) Check(await ReadPacket(client) == Pet(0), "existing owner's active pet");
                 Check(await ReadPacket(client) == "finit", "ready after map entry");
                 if (index == 0) Check(await ReadPacket(client) == Pet(expectedX), "owner pet at live spawn");
+                Check(await ReadPacket(client) == "stat 100 100 100 100 0 0", "private initial health and mana");
             }
 
             Check(await Exchange(await Request(0, issue: false)) == null, "unknown ticket");
@@ -291,6 +304,23 @@ internal static class LoginRoute
                 shared.Any(m => m.StartsWith("mv 3 601 ", StringComparison.Ordinal)),
                 "both clients see the same monster and pet movement");
             Console.WriteLine($"[PASS] 41.6 TCP: 32 steps, 64 player moves, {common} matching actor moves per peer.");
+            async Task Both(string packet, string stage)
+            {
+                Check(await ReadPacket(first) == packet && await ReadPacket(observer) == packet, stage);
+            }
+            Check(monsterHits.SetEquals(new[] { first, observer }) && hpChanges.SetEquals(new[] { observer }),
+                "shared monster hit and private HP");
+            await first.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(a.Session, "39 u_s 0 3 601"), ct);
+            await Both($"su 1 {selectedId} 3 601 0 600 0 0 0 0 1 80 10 0 0", "basic strike leaves 40 of 50 HP");
+            await observer.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(b.Session, "6 u_s 1 3 601"), ct);
+            await Both($"su 1 {observerId} 3 601 1 10 0 0 0 0 0 0 40 0 0", "skill finishes monster");
+            await Both($"die 3 601 1 {observerId}", "death after lethal hit");
+            Check(await ReadPacket(observer) == "stat 99 100 85 100 0 0", "skill costs 15 MP only for caster");
+            await Both("out 3 601", "monster removed after death");
+            string respawn = await ReadPacket(first);
+            Check(respawn.StartsWith("in 3 402 601 6 0 0 100 100 ", StringComparison.Ordinal) &&
+                await ReadPacket(observer) == respawn, "same fresh SQL spawn for both players");
+            Console.WriteLine("[PASS] 41.7 TCP: shared PvE hits, private HP/MP, death, despawn and full-health respawn.");
             first.Close();
             Check(await ReadPacket(observer) == "out 2 2000001", "pet leaves before owner");
             Check(await ReadPacket(observer) == $"out 1 {selectedId}", "first departure");

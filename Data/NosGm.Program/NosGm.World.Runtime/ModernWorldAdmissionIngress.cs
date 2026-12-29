@@ -32,6 +32,12 @@ namespace NosGm.World.Runtime
     // enables the ordered combat projection, never client attack commands.
     public interface IModernWorldCombatPolicy : IModernWorldEntityPolicy { }
 
+    // Only hosts with an explicit command policy may dispatch combat input.
+    public interface IModernCombatInput : IModernWorldCombatPolicy
+    {
+        bool TryAttack(string orderedFrame);
+    }
+
     // Evaluated on the movement worker for every step. The host must
     // supply a thread-safe, authoritative speed and return zero when frozen.
     public interface IModernWorldMovementPolicy : IModernWorldMapEncoder
@@ -279,6 +285,9 @@ namespace NosGm.World.Runtime
             if (Live(Reserved, token) && _targets != null &&
                 WorldWalkTarget.TryParse(packet, out var target) && _targets.Writer.TryWrite(target with { Queued = WorldTiming.Now() })) return;
 
+            if (Live(Reserved, token) && _targets != null && _policy is IModernCombatInput combat &&
+                packet.Length <= 48 && combat.TryAttack(packet)) return;
+
             // Reservation is not gameplay readiness. No packet can fall through
             // to an unported handler or implicitly change a selected character.
             Disconnect();
@@ -394,6 +403,9 @@ namespace NosGm.World.Runtime
                     if (bytes.IsEmpty && update.Change == WorldMapChange.Entities &&
                         update.Entities?.Change == WorldEntityChange.Upsert &&
                         encoder is IModernWorldEntityPolicy { SuppressUnchangedEntities: true }) continue;
+                    // A private stat change may have no public representation.
+                    if (bytes.IsEmpty && update.Change == WorldMapChange.Combat &&
+                        encoder is IModernCombatInput) continue;
                     if (bytes.IsEmpty || _connection.TryQueue(bytes) != TcpQueueResult.Queued) break;
                 }
             }

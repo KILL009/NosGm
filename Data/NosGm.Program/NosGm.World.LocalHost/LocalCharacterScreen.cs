@@ -116,7 +116,7 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
             connection.Disconnect();
             return;
         }
-        MapPackets.Activate();
+        MapPackets.Activate(character);
         // Ordinary base-map fixtures, with no family, transformation or friends.
         string[] packets =
         {

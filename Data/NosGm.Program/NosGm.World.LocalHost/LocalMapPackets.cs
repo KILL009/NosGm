@@ -36,7 +36,7 @@ internal sealed record LocalEntityCatalog(string Guide, int MonsterId, long Mate
 }
 
 internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView> roster,
-    WorldMapEntityRuntime actors, LocalEntityCatalog catalog)
+    LocalCombat combat, LocalEntityCatalog catalog)
 {
     private readonly WorldCryptography codec = new();
     private readonly HashSet<long> visible = new();
@@ -44,11 +44,38 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
     private bool ready, entitiesReady;
     private readonly Dictionary<WorldNavigationKey, WorldEntityView> known = new();
 
-    // In this scenario the monster pursues the second player after admission.
-    public void Activate()
+    private WorldCombatHandle player;
+    private long sequence;
+    private (int Hp, int Mp)? lastStats;
+
+    public void Activate(NosGm.DAL.WorldCharacterBootstrap character) =>
+        player = combat.Join(character, self != catalog.OwnerId);
+
+    public bool TryAttack(string frame) => combat.Attack(player, frame, ref sequence);
+
+    private byte[] Combat(WorldCombatBatch batch)
     {
-        if (self != catalog.OwnerId && !actors.TrySetMonsterTarget(catalog.MonsterId, self))
-            throw new InvalidOperationException("Unregistered monster target");
+        var packets = new List<string>();
+        foreach (var hit in batch.Hits)
+        {
+            int source = hit.Attacker.Key.Kind == WorldCombatKind.Player ? 1 : 3;
+            int target = hit.Target.Key.Kind == WorldCombatKind.Player ? 1 : 3;
+            int max = batch.Combatants.Single(c => c.Handle == hit.Target).MaxHealth;
+            int percent = (int)(100L * hit.RemainingHealth / max);
+            int alive = hit.RemainingHealth > 0 ? 1 : 0;
+            packets.Add($"su {source} {hit.Attacker.Key.Id} {target} {hit.Target.Key.Id} {hit.SkillId} " +
+                $"{(hit.SkillId == 0 ? 600 : 10)} 0 0 0 0 {alive} {percent} {hit.Damage} 0 0");
+            if (alive == 0)
+                packets.Add($"die {target} {hit.Target.Key.Id} {source} {hit.Attacker.Key.Id}");
+        }
+        foreach (var view in batch.Combatants)
+        {
+            if (view.Handle != player || batch.Change == WorldCombatChange.Remove ||
+                lastStats == (view.Health, view.Mana)) continue;
+            lastStats = (view.Health, view.Mana);
+            packets.Add($"stat {view.Health} {view.MaxHealth} {view.Mana} {view.MaxMana} 0 0");
+        }
+        return packets.SelectMany(p => codec.Encrypt(p)).ToArray();
     }
 
     private byte[] Entities(WorldEntityBatch batch)
@@ -121,6 +148,7 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
             return players.Select(Enter).Append(catalog.Guide).SelectMany(p => codec.Encrypt(p)).ToArray();
         }
 
+        if (update.Change == WorldMapChange.Combat) return Combat(update.Combat);
         if (update.Change == WorldMapChange.Entities) return Entities(update.Entities);
         var player = players.Single();
         long id = player.CharacterId;

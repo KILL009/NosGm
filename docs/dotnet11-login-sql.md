@@ -78,7 +78,7 @@ The two-player test checks mv in both directions, server speed even when
 the request claims 99, private cond, a private tp correction for an
 out-of-bounds destination, and independent SQL positions after reconnect
 and shutdown. PacketInspector expects 14 Login frames (5 replies, 9 denials)
-and 63 World frames including 36 walk requests, one before game_start.
+and 65 World frames including 36 walk requests, one before game_start.
 
 ## Foundation 41.6 — Private entity movement
 
@@ -98,4 +98,22 @@ Repeat on both transports using the commands above.
 This is a two-client sustained test with synthetic definitions, fixed NPC
 and pet IDs and full-health actors. The 252-client capacity suite still uses
 its dedicated load protocol. Production maps, multiple simultaneous pets,
-dialog, combat and the actual game client are outside this scenario.
+dialog and the actual game client are outside this scenario.
+
+## Foundation 41.7 — Private cooperative PvE
+
+The private Login host enables combat after game_start and binds each player
+to the current reservation. Only the two fixture cast slots (0 basic, 1 skill)
+against monster 601 are allowed. No client field determines damage, cost,
+attacker identity or combat generation. Other admission policies retain their
+existing behavior.
+
+The monster pursues the second player and hits for 1 HP. Both clients see
+the first player deal 10 damage and the second complete a 150 ms cast for
+40 damage at a cost of 15 MP. Both receive the lethal hit, death, removal
+and a new full-health spawn at (6, 0). Only the affected player receives
+stat updates. The host replaces the defeated generation after a 500 ms delay.
+
+Values, animations and skill bindings are synthetic. Health and mana remain
+in memory for the encounter. This test covers two simulated TCP clients,
+not live gameplay, PvP, drops, rewards or production persistence.

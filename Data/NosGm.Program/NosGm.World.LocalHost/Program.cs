@@ -276,7 +276,7 @@ try
         var handoff = side == "source" ? new ProcessHandoff() : null;
         var roster = sqlLogin ? new System.Collections.Concurrent.ConcurrentDictionary<long, LocalPlayerView>() : null;
         await using var actors = sqlLogin
-            ? await WorldMapEntityRuntime.OpenAsync(scope, id, 20001, CancellationToken.None)
+            ? await WorldMapEntityRuntime.OpenCombatAsync(scope, id, 20001, CancellationToken.None)
                 ?? throw new InvalidOperationException("Private entity runtime unavailable")
             : null;
         LocalEntityCatalog catalogView = null;
@@ -285,12 +285,13 @@ try
             using var db = Open();
             catalogView = LocalEntityCatalog.Read(db);
         }
+        await using var combat = sqlLogin ? new LocalCombat(actors, catalogView.MonsterId) : null;
         IModernTcpSession Source(ModernTcpConnection socket)
         {
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
             if (sqlLogin)
             {
-                var packets = new LocalMapPackets(roster, actors, catalogView);
+                var packets = new LocalMapPackets(roster, combat, catalogView);
                 return ModernWorldAdmissionSessions.Create(socket, id, scope, authority,
                     new LocalEntityPolicy(accounts, new LocalCharacterScreen(Open, packets), actors), timing);
             }

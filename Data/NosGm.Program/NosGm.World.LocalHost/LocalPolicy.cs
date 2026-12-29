@@ -12,6 +12,7 @@ internal class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
     SemaphoreSlim slots = null, LocalCharacterScreen screen = null)
     : IModernWorldAdmissionPolicy, IModernWorldMovementPolicy
 {
+    protected LocalMapPackets Packets => screen?.MapPackets;
     public IModernWorldGameStart GameStart => screen;
     public byte MovementSpeed => 10;
     private long revision;
@@ -83,8 +84,9 @@ internal class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
 // Opt in only for the private Login route. Other policies receive player updates alone.
 internal sealed class LocalEntityPolicy(IReadOnlyDictionary<string, long> accounts,
     LocalCharacterScreen screen, WorldMapEntityRuntime actors)
-    : LocalPolicy(accounts, screen: screen), IModernWorldEntityPolicy
+    : LocalPolicy(accounts, screen: screen), IModernCombatInput
 {
+    public bool TryAttack(string orderedFrame) => Packets.TryAttack(orderedFrame);
     public bool SuppressUnchangedEntities => true;
     public WorldMapEntityRuntime ResolveEntityRuntime(WorldMapDefinition map) =>
         actors.MapId == map.MapId ? actors : null;
