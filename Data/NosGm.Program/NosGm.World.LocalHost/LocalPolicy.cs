@@ -7,7 +7,7 @@ using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
 
 // Private lab protocol. The account name is a lookup hint only. The runtime
 // resolves SQL ownership and atomically consumes the live World permit.
-internal sealed class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
+internal class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
     Func<int, string, bool> allow = null, Action<WorldCharacterBootstrap> verify = null,
     SemaphoreSlim slots = null, LocalCharacterScreen screen = null)
     : IModernWorldAdmissionPolicy, IModernWorldMovementPolicy
@@ -78,4 +78,14 @@ internal sealed class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
         var rows = map.Occupants.Select(p => $"{p.CharacterId},{p.X},{p.Y}");
         return Encoding.ASCII.GetBytes($"{update.Change}|{string.Join(";", rows)}\n");
     }
+}
+
+// Opt in only for the private Login route. Other policies receive player updates alone.
+internal sealed class LocalEntityPolicy(IReadOnlyDictionary<string, long> accounts,
+    LocalCharacterScreen screen, WorldMapEntityRuntime actors)
+    : LocalPolicy(accounts, screen: screen), IModernWorldEntityPolicy
+{
+    public bool SuppressUnchangedEntities => true;
+    public WorldMapEntityRuntime ResolveEntityRuntime(WorldMapDefinition map) =>
+        actors.MapId == map.MapId ? actors : null;
 }

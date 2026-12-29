@@ -120,7 +120,7 @@ internal static class LoginRoute
             }
 
             // Read exactly one frame even when several updates share a TCP segment.
-            async Task<string> ReadPacket(TcpClient peer)
+            async Task<string> ReadFrame(TcpClient peer)
             {
                 var reader = new NosTaleWorldPacketReader();
                 var nextByte = new byte[1];
@@ -137,6 +137,26 @@ internal static class LoginRoute
             }
 
             long selectedId = 0, observerId = 0;
+            var movement = new Dictionary<TcpClient, List<string>>();
+            async Task<string> ReadPacket(TcpClient peer)
+            {
+                // Navigation runs on its own clock. Validate and retain interleaved
+                // actor deltas instead of assuming a particular scheduler phase.
+                for (int i = 0; i < 64; i++)
+                {
+                    string packet = await ReadFrame(peer);
+                    if (!packet.StartsWith("mv 2 ", StringComparison.Ordinal) &&
+                        !packet.StartsWith("mv 3 ", StringComparison.Ordinal)) return packet;
+                    string[] parts = packet.Split(' ');
+                    Check(parts.Length == 6 && (parts[1] == "2" ? parts[2] == "2000001" : parts[2] == "601") &&
+                        int.Parse(parts[3]) is >= 0 and < 32 && int.Parse(parts[4]) is >= 0 and < 32 &&
+                        parts[5] == "10", "entity movement fields");
+                    movement[peer].Add(packet);
+                }
+                throw new InvalidDataException("Too many actor frames before expected reply");
+            }
+
+            string Pet(int x) => $"in 2 401 2000001 {x} 0 0 100 100 0 0 3 {selectedId} 1 0 9 LabPet 2 -1 0 0 0 0 0 0 0 0 0 0 0";
             string Spawn(long id, int x, int y)
             {
                 bool equipped = id == selectedId;
@@ -149,6 +169,7 @@ internal static class LoginRoute
             async Task ConnectCharacter(TcpClient client, int index, int session, int channel, byte slot,
                 bool expectSelection = true, bool earlyWalk = false, int expectedX = 0)
             {
+                movement.Add(client, new());
                 await Enter(client, index, session, channel, "thisisgfmode");
                 var stream = client.GetStream();
                 string empty = string.Join(".", Enumerable.Repeat("-1", 26));
@@ -194,7 +215,15 @@ internal static class LoginRoute
                 }
                 else if (observerId > 0)
                     Check(await ReadPacket(client) == Spawn(observerId, 0, 1), "existing peer at live position");
+                Check(await ReadPacket(client) ==
+                    "in 2 403 602 8 4 0 100 100 1 0 0 -1 0 0 -1 - 0 -1 0 0 0 0 0 0 0 0", "static SQL NPC");
+                string monster = await ReadPacket(client);
+                Check(monster.StartsWith("in 3 402 601 ", StringComparison.Ordinal) &&
+                    (expectedX != 0 || monster.StartsWith("in 3 402 601 6 0 ", StringComparison.Ordinal)),
+                    "monster from live map");
+                if (index == 1) Check(await ReadPacket(client) == Pet(0), "existing owner's active pet");
                 Check(await ReadPacket(client) == "finit", "ready after map entry");
+                if (index == 0) Check(await ReadPacket(client) == Pet(expectedX), "owner pet at live spawn");
             }
 
             Check(await Exchange(await Request(0, issue: false)) == null, "unknown ticket");
@@ -244,7 +273,26 @@ internal static class LoginRoute
             string reverseMove = $"mv 1 {observerId} 0 1 10";
             Check(await ReadPacket(observer) == reverseMove && await ReadPacket(first) == reverseMove &&
                 await ReadPacket(observer) == $"cond 1 {observerId} 0 0 10", "reverse movement without leaked correction");
+            // Four return trips on the real TCP route. The owner and observer
+            // must receive identical positions, with no dropped or stale updates.
+            for (int step = 0; step < 32; step++)
+            {
+                int x = 1 + 4 - Math.Abs((step % 8) + 1 - 4);
+                await first.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(a.Session,
+                    $"{7 + step} walk {x} 0 0 10"), ct);
+                string expectedMove = $"mv 1 {selectedId} {x} 0 10";
+                Check(await ReadPacket(first) == expectedMove && await ReadPacket(observer) == expectedMove &&
+                    await ReadPacket(first) == $"cond 1 {selectedId} 0 0 10", "sustained two-client movement");
+            }
+            int common = Math.Min(movement[first].Count, movement[observer].Count);
+            var shared = movement[first].Take(common).ToArray();
+            Check(shared.SequenceEqual(movement[observer].Take(common)) &&
+                shared.Any(m => m.StartsWith("mv 2 2000001 ", StringComparison.Ordinal)) &&
+                shared.Any(m => m.StartsWith("mv 3 601 ", StringComparison.Ordinal)),
+                "both clients see the same monster and pet movement");
+            Console.WriteLine($"[PASS] 41.6 TCP: 32 steps, 64 player moves, {common} matching actor moves per peer.");
             first.Close();
+            Check(await ReadPacket(observer) == "out 2 2000001", "pet leaves before owner");
             Check(await ReadPacket(observer) == $"out 1 {selectedId}", "first departure");
             await released(0, a.Session);
             var next = await SignIn(0, await Request(0));
@@ -252,11 +300,12 @@ internal static class LoginRoute
             using var returning = new TcpClient(AddressFamily.InterNetwork);
             await ConnectCharacter(returning, 0, next.Session, next.Port, 1, expectedX: 1);
             Check(await ReadPacket(observer) == Spawn(selectedId, 1, 0), "reentry at saved position");
+            Check(await ReadPacket(observer) == Pet(1), "pet rejoins with owner");
             await returning.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(next.Session,
                 "5 game_start"), ct);
             await ExpectClosed(returning, "duplicate game_start");
-            Check(await ReadPacket(observer) == $"out 1 {selectedId}",
-                "duplicate start removes presence");
+            Check(await ReadPacket(observer) == "out 2 2000001" &&
+                await ReadPacket(observer) == $"out 1 {selectedId}", "duplicate start removes pet and owner");
             returning.Close();
             await released(0, next.Session);
             Check(link.Connections > 0, "private Login used authenticated RPC");
@@ -276,7 +325,7 @@ internal static class LoginRoute
                 positions.Contains($"SLOT {rows[0].Id} 0 0 0") && positions.Contains($"SLOT {rows[1].Id} 0 0 1"),
                 "both positions saved independently and unused slot unchanged");
             await released(1, b.Session);
-            Console.WriteLine("[PASS] 41.5 player in/out, bidirectional mv, private cond/tp, authoritative speed, SQL and reentry.");
+            Console.WriteLine("[PASS] 41.6 SQL NPC, monster pursuit, pet follow, despawn and reentry.");
         }
         finally
         {

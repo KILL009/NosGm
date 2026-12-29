@@ -78,8 +78,24 @@ The two-player test checks mv in both directions, server speed even when
 the request claims 99, private cond, a private tp correction for an
 out-of-bounds destination, and independent SQL positions after reconnect
 and shutdown. PacketInspector expects 14 Login frames (5 replies, 9 denials)
-and 31 World frames including four walk requests, one before game_start.
+and 63 World frames including 36 walk requests, one before game_start.
 
-This is a private base-map subset for ordinary full-health fixture players
-without groups, factions, transformations, families or titles. Appearance
-changes during play, combat, NPCs and the game executable remain untested.
+## Foundation 41.6 — Private entity movement
+
+Only the Login route opts into the existing WorldMapEntityRuntime. The disposable
+SQL catalog contains one static guide, one hostile moving monster and one
+living team pet. The guide and pet share wire type 2 with separate IDs.
+The entity snapshot precedes finit. A newly admitted owner's pet then arrives
+as a live update. State changes without a position change need no movement frame.
+
+The second player is the trusted test target for pursuit. The owner walks
+four round trips (32 additional steps) while two TCP clients check 64 player
+movement deliveries and compare the ordered monster and pet movements.
+The probe checks that the pet leaves before its owner and returns at the
+saved position. The run stays within PacketInspector's 256-event history.
+Repeat on both transports using the commands above.
+
+This is a two-client sustained test with synthetic definitions, fixed NPC
+and pet IDs and full-health actors. The 252-client capacity suite still uses
+its dedicated load protocol. Production maps, multiple simultaneous pets,
+dialog, combat and the actual game client are outside this scenario.

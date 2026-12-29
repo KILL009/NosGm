@@ -23,6 +23,8 @@ namespace NosGm.World.Runtime
     // ordered map feed. The trusted host owns one runtime per base map.
     public interface IModernWorldEntityPolicy : IModernWorldMapEncoder
     {
+        // Some encoders omit navigation state changes with no visible delta.
+        bool SuppressUnchangedEntities => false;
         WorldMapEntityRuntime ResolveEntityRuntime(WorldMapDefinition map);
     }
 
@@ -389,6 +391,9 @@ namespace NosGm.World.Runtime
                     var bytes = encoder.EncodeMapUpdate(update);
                     WorldTiming.End(WorldTiming.Stage.Encode, encodeStart);
                     if (!Live(Reserved, token)) return;
+                    if (bytes.IsEmpty && update.Change == WorldMapChange.Entities &&
+                        update.Entities?.Change == WorldEntityChange.Upsert &&
+                        encoder is IModernWorldEntityPolicy { SuppressUnchangedEntities: true }) continue;
                     if (bytes.IsEmpty || _connection.TryQueue(bytes) != TcpQueueResult.Queued) break;
                 }
             }

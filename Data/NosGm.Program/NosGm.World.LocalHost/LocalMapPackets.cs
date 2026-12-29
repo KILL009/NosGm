@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using NosGm.Core;
+using NosGm.DAL.EF;
+using NosGm.Domain;
 using NosGm.World.Runtime;
 
 // The private host owns a fixed roster for one disposable run. Retain only
@@ -14,12 +16,85 @@ internal sealed record LocalPlayerView(string Name, string Appearance, string Eq
         $"100 100 0 -1 0 0 0 0 0 0 {Upgrades} -1 - 1 0 0 0 0 {Level} 0 0|0|0 0 {Compliment} 106 {HeroLevel} 0";
 }
 
-internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView> roster)
+// The disposable map has one static guide, one hostile spawn and one active pet.
+// NPCs and pets share wire type 2. Use a separate run-local transport ID for the pet.
+internal sealed record LocalEntityCatalog(string Guide, int MonsterId, long MateId, long OwnerId,
+    short PetDefinition, short Skin, string Name)
+{
+    internal const int PetTransport = 2000001;
+    public static LocalEntityCatalog Read(NosGmContext db)
+    {
+        var guide = db.MapNpc.Single(n => n.MapId == 20001 && !n.IsDisabled && !n.IsMoving);
+        var monster = db.MapMonster.Single(m => m.MapId == 20001 && !m.IsDisabled);
+        var pet = db.Mate.Single(m => m.IsTeamMember && m.MateType == MateType.Pet && m.Hp > 0);
+        if (guide.MapNpcId == PetTransport || string.IsNullOrEmpty(pet.Name) ||
+            pet.Name.Any(c => c < '!' || c > '~')) throw new InvalidOperationException();
+        string spawn = $"in 2 {guide.NpcVNum} {guide.MapNpcId} {guide.MapX} {guide.MapY} {guide.Position} " +
+            $"100 100 {guide.Dialog} 0 0 -1 0 0 -1 - 0 -1 0 0 0 0 0 0 0 0";
+        return new(spawn, monster.MapMonsterId, pet.MateId, pet.CharacterId, pet.NpcMonsterVNum, pet.Skin, pet.Name);
+    }
+}
+
+internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView> roster,
+    WorldMapEntityRuntime actors, LocalEntityCatalog catalog)
 {
     private readonly WorldCryptography codec = new();
     private readonly HashSet<long> visible = new();
     private long self;
-    private bool ready;
+    private bool ready, entitiesReady;
+    private readonly Dictionary<WorldNavigationKey, WorldEntityView> known = new();
+
+    // In this scenario the monster pursues the second player after admission.
+    public void Activate()
+    {
+        if (self != catalog.OwnerId && !actors.TrySetMonsterTarget(catalog.MonsterId, self))
+            throw new InvalidOperationException("Unregistered monster target");
+    }
+
+    private byte[] Entities(WorldEntityBatch batch)
+    {
+        bool initial = batch.Change == WorldEntityChange.Initial;
+        if (initial == entitiesReady) throw new InvalidOperationException();
+        var packets = new List<string>();
+        foreach (var entity in batch.Entities)
+        {
+            var key = entity.Navigation.Key;
+            var cell = entity.Navigation.Position;
+            bool monster = key.Kind == WorldNavigationKind.Monster;
+            if (monster ? key.Id != catalog.MonsterId || entity.OwnerId != 0 :
+                key.Kind != WorldNavigationKind.Pet || key.Id != catalog.MateId ||
+                entity.DefinitionId != catalog.PetDefinition || entity.OwnerId != catalog.OwnerId ||
+                (self != entity.OwnerId && !visible.Contains(entity.OwnerId)))
+                throw new InvalidOperationException("Unexpected private actor");
+            int type = monster ? 3 : 2;
+            long id = monster ? key.Id : LocalEntityCatalog.PetTransport;
+            if (batch.Change == WorldEntityChange.Despawn)
+            {
+                if (!known.Remove(key)) throw new InvalidOperationException();
+                packets.Add($"out {type} {id}");
+            }
+            else if (known.TryGetValue(key, out var previous))
+            {
+                if (cell != previous.Navigation.Position)
+                    packets.Add($"mv {type} {id} {cell.X} {cell.Y} {entity.EffectiveSpeed}");
+                known[key] = entity;
+            }
+            else
+            {
+                known.Add(key, entity);
+                string prefix = $"in {type} {entity.DefinitionId} {id} {cell.X} {cell.Y} 0 100 100";
+                packets.Add(monster
+                    ? $"{prefix} 0 0 0 -1 0 0 0 - 0 0 0 0 0 0 0 0 0 0 0 0 0 0"
+                    : $"{prefix} 0 0 3 {entity.OwnerId} 1 0 {catalog.Skin} {catalog.Name} 2 -1 0 0 0 0 0 0 0 0 0 0 0");
+            }
+        }
+        if (initial)
+        {
+            entitiesReady = true;
+            packets.Add("finit");
+        }
+        return packets.SelectMany(p => codec.Encrypt(p)).ToArray();
+    }
 
     public void Prepare(long id, LocalPlayerView view)
     {
@@ -43,9 +118,10 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
         {
             if (update.Change != WorldMapChange.Initial) throw new InvalidOperationException();
             ready = true;
-            return players.Select(Enter).Append("finit").SelectMany(p => codec.Encrypt(p)).ToArray();
+            return players.Select(Enter).Append(catalog.Guide).SelectMany(p => codec.Encrypt(p)).ToArray();
         }
 
+        if (update.Change == WorldMapChange.Entities) return Entities(update.Entities);
         var player = players.Single();
         long id = player.CharacterId;
         switch (update.Change)
