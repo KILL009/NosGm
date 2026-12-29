@@ -140,7 +140,7 @@ internal static class LoginRoute
             var monsterHits = new HashSet<TcpClient>();
             var hpChanges = new HashSet<TcpClient>();
             var movement = new Dictionary<TcpClient, List<string>>();
-            async Task<string> ReadPacket(TcpClient peer)
+            async Task<string> ReadPacket(TcpClient peer, bool expectManaRestore = false)
             {
                 // Navigation runs on its own clock. Validate and retain interleaved
                 // actor deltas instead of assuming a particular scheduler phase.
@@ -152,7 +152,7 @@ internal static class LoginRoute
                         Check(monsterHits.Add(peer), "one monster strike per client");
                         continue;
                     }
-                    if (packet == "stat 99 100 100 100 0 0")
+                    if (!expectManaRestore && packet == "stat 99 100 100 100 0 0")
                     {
                         Check(monsterHits.Contains(peer) && hpChanges.Add(peer), "HP follows monster strike");
                         continue;
@@ -355,7 +355,8 @@ internal static class LoginRoute
             }
             await Command(observer, b.Session, "9 wear 0", "cancel 2 0");
             await Command(observer, b.Session, "10 use 1 1");
-            var updates = new HashSet<string> { await ReadPacket(observer), await ReadPacket(observer) };
+            var updates = new HashSet<string> { await ReadPacket(observer, expectManaRestore: true),
+                await ReadPacket(observer, expectManaRestore: true) };
             Check(updates.SetEquals(new[] { "stat 99 100 100 100 0 0", "ivn 1 1.-1.0.0" }),
                 "mana capped, HP unchanged, potion removed");
             await Command(observer, b.Session, "11 use 1 1", "cancel 2 0");
