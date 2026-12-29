@@ -17,6 +17,8 @@ public readonly record struct WorldMapOccupant(long CharacterId, short X, short 
 public sealed record WorldMapSnapshot(Guid WorldId, short MapId, long Revision,
     IReadOnlyList<WorldMapOccupant> Occupants);
 
+public readonly record struct WorldDefeat(WorldCombatHandle Monster, WorldCombatHandle Player, int X, int Y);
+
 public enum WorldMapChange { Initial, Enter, Leave, Move, Correction, Entities, Combat }
 public enum WorldEntityChange { Initial, Upsert, Despawn }
 public readonly record struct WorldEntityView(WorldNavigationEntity Navigation, short DefinitionId, long OwnerId, byte EffectiveSpeed);
@@ -43,6 +45,8 @@ public sealed partial class WorldMapPresence
         internal readonly Dictionary<WorldNavigationKey, WorldTrackedEntity> Entities = new();
         internal readonly HashSet<long> Subscribers = new();
         internal bool CombatEnabled;
+        // One latest defeat per spawn, bounded by the map roster.
+        internal readonly Dictionary<long, WorldDefeat> Defeats = new();
         internal readonly HashSet<long> CombatSubscribers = new();
         internal readonly HashSet<long> CombatEligible = new();
         internal readonly Dictionary<WorldCombatKey, WorldCombatant> Combatants = new();
@@ -279,6 +283,14 @@ public sealed partial class WorldMapPresence
         WorldCombatView[] combatants, WorldCombatHit[] hits, WorldSkillEvent[] skills = null)
     {
         if (!_feeds.TryGetValue(key, out var peers) || projection.CombatSubscribers.Count == 0) return;
+        foreach (var hit in hits)
+        {
+            if (hit.RemainingHealth != 0 || hit.Target.Key.Kind != WorldCombatKind.Monster ||
+                hit.Attacker.Key.Kind != WorldCombatKind.Player) continue;
+            var entity = projection.Entities[new WorldNavigationKey(WorldNavigationKind.Monster, hit.Target.Key.Id)];
+            var cell = entity.View.Navigation.Position;
+            projection.Defeats[hit.Target.Key.Id] = new(hit.Target, hit.Attacker, cell.X, cell.Y);
+        }
         var update = CombatUpdate(key.World, key.Map, ++_revision, change, combatants, hits, skills);
         foreach (var id in projection.CombatSubscribers)
             if (peers.TryGetValue(id, out var peer) && !peer.Writer.TryWrite(update))
@@ -404,6 +416,13 @@ public sealed partial class WorldMapPresence
             NotifyCombat(key, projection, WorldCombatChange.Upsert, changed.Values.ToArray(), Array.Empty<WorldCombatHit>());
         NotifyCombat(key, projection, WorldCombatChange.Remove, states.Select(c => c.View).ToArray(),
             Array.Empty<WorldCombatHit>());
+    }
+
+    internal WorldDefeat? LastDefeat(Guid world, short map, Guid runtimeId, WorldCombatHandle monster)
+    {
+        lock (_gate)
+            return _entities.TryGetValue((world, map), out var projection) && projection.RuntimeId == runtimeId &&
+                projection.Defeats.TryGetValue(monster.Key.Id, out var kill) && kill.Monster == monster ? kill : null;
     }
 
     internal bool IsEntitySubscriber(Guid world, short map, Guid runtimeId, long characterId)

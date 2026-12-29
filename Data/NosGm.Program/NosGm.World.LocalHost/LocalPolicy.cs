@@ -84,8 +84,10 @@ internal class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
 // Opt in only for the private Login route. Other policies receive player updates alone.
 internal sealed class LocalEntityPolicy(IReadOnlyDictionary<string, long> accounts,
     LocalCharacterScreen screen, WorldMapEntityRuntime actors)
-    : LocalPolicy(accounts, screen: screen), IModernCombatInput
+    : LocalPolicy(accounts, screen: screen), IModernCombatInput, IModernPickupInput
 {
+    public ValueTask<bool> PickupAsync(ModernTcpConnection connection, string frame, CancellationToken token) =>
+        Packets.PickupAsync(connection, frame, token);
     public bool TryAttack(string orderedFrame) => Packets.TryAttack(orderedFrame);
     public bool SuppressUnchangedEntities => true;
     public WorldMapEntityRuntime ResolveEntityRuntime(WorldMapDefinition map) =>

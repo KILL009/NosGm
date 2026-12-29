@@ -38,6 +38,11 @@ namespace NosGm.World.Runtime
         bool TryAttack(string orderedFrame);
     }
 
+    public interface IModernPickupInput
+    {
+        ValueTask<bool> PickupAsync(ModernTcpConnection connection, string frame, CancellationToken token);
+    }
+
     // Evaluated on the movement worker for every step. The host must
     // supply a thread-safe, authoritative speed and return zero when frozen.
     public interface IModernWorldMovementPolicy : IModernWorldMapEncoder
@@ -287,6 +292,9 @@ namespace NosGm.World.Runtime
 
             if (Live(Reserved, token) && _targets != null && _policy is IModernCombatInput combat &&
                 packet.Length <= 48 && combat.TryAttack(packet)) return;
+
+            if (Live(Reserved, token) && _targets != null && _policy is IModernPickupInput pickup &&
+                packet.Length <= 64 && await pickup.PickupAsync(connection, packet, token).ConfigureAwait(false)) return;
 
             // Reservation is not gameplay readiness. No packet can fall through
             // to an unported handler or implicitly change a selected character.

@@ -16,6 +16,22 @@ public sealed partial class WorldMapEntityRuntime
     private int _combatCursor;
     private long? _lastCombatTick;
 
+    public WorldDefeat? LastDefeat(WorldCombatHandle monster) =>
+        _presence.LastDefeat(_world, MapId, _runtimeId, monster);
+
+    public bool InPickupRange(WorldCombatHandle player, int x, int y)
+    {
+        lock (_gate)
+        {
+            if (_closed || player.Key.Kind != WorldCombatKind.Player ||
+                !FindCombatant(player, out var state) || state.Health <= 0 ||
+                !_presence.TryCaptureNavigationTarget(_world, _map, player.Key.Id, out var live) ||
+                live.Lease != state.OwnerLease) return false;
+            return System.Math.Abs((long)live.Position.X - x) <= 2 &&
+                System.Math.Abs((long)live.Position.Y - y) <= 2;
+        }
+    }
+
     public bool CombatEnabled => _combatEnabled;
 
     // Deliberately no client handler or stat source here. The trusted host

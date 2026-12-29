@@ -160,6 +160,7 @@ try
                 db.SaveChanges();
                 if (sqlLogin)
                 {
+                    LocalRewards.Create(db);
                     var hero = db.Character.Single(c => c.Name == "LabSecond");
                     void Equip(short vnum, EquipmentType slot)
                     {
@@ -285,7 +286,7 @@ try
             using var db = Open();
             catalogView = LocalEntityCatalog.Read(db);
         }
-        await using var combat = sqlLogin ? new LocalCombat(actors, catalogView.MonsterId) : null;
+        await using var combat = sqlLogin ? new LocalCombat(actors, catalogView.MonsterId, new LocalRewards(Open, actors)) : null;
         IModernTcpSession Source(ModernTcpConnection socket)
         {
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
@@ -507,6 +508,17 @@ try
                 else
                 {
                     using var db = Open();
+                    if (sqlLogin)
+                    {
+                        var winner = db.Character.Single(c => c.Name == "LabHero001");
+                        var item = db.ItemInstance.Single(i => i.ItemVNum == LocalRewards.ItemNumber);
+                        if (item.CharacterId != winner.CharacterId || item.Type != InventoryType.Main ||
+                            item.Slot != 0 || item.Amount != 1 ||
+                            db.Character.Any(c => c.CharacterId != winner.CharacterId && (c.Level != 1 || c.LevelXp != 0)) ||
+                            db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.LocalReward WHERE Claimed=1").Single() != 1)
+                            throw new InvalidOperationException("Private reward isolation");
+                        Console.WriteLine($"REWARD {winner.CharacterId} {winner.Level} {winner.LevelXp} {item.ItemVNum}");
+                    }
                     foreach (var row in db.Character.ToList().Where(r => owned.Contains(r.AccountId)))
                         Console.WriteLine(sqlLogin
                             ? $"SLOT {row.AccountId} {row.Slot} {row.MapX} {row.MapY}"

@@ -11,9 +11,14 @@ internal sealed class LocalCombat : IAsyncDisposable
     private readonly Task worker;
     private WorldCombatHandle monster;
 
-    public LocalCombat(WorldMapEntityRuntime actors, int monsterId)
+    public LocalRewards Rewards { get; }
+    private volatile LocalDrop latest;
+    public LocalDrop Latest => latest;
+
+    public LocalCombat(WorldMapEntityRuntime actors, int monsterId, LocalRewards rewards)
     {
         this.actors = actors;
+        Rewards = rewards;
         monster = RegisterMonster(monsterId);
         worker = WatchAsync();
     }
@@ -58,6 +63,13 @@ internal sealed class LocalCombat : IAsyncDisposable
             {
                 await Task.Delay(100, stop.Token);
                 if (actors.ReadCombatant(monster) != null) continue;
+                if (actors.LastDefeat(monster) is { } kill)
+                {
+                    latest = await Rewards.AwardAsync(kill, stop.Token);
+                    // Replay the same authoritative event in this private test.
+                    if (latest == null || await Rewards.AwardAsync(kill, stop.Token) != null)
+                        throw new InvalidOperationException("Duplicate defeat reward");
+                }
                 await Task.Delay(500, stop.Token);
                 lock (gate)
                 {

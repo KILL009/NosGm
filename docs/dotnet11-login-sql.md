@@ -78,7 +78,7 @@ The two-player test checks mv in both directions, server speed even when
 the request claims 99, private cond, a private tp correction for an
 out-of-bounds destination, and independent SQL positions after reconnect
 and shutdown. PacketInspector expects 14 Login frames (5 replies, 9 denials)
-and 65 World frames including 36 walk requests, one before game_start.
+and 68 World frames including 36 walk requests, one before game_start.
 
 ## Foundation 41.6 — Private entity movement
 
@@ -117,3 +117,22 @@ stat updates. The host replaces the defeated generation after a 500 ms delay.
 Values, animations and skill bindings are synthetic. Health and mana remain
 in memory for the encounter. This test covers two simulated TCP clients,
 not live gameplay, PvP, drops, rewards or production persistence.
+
+## Foundation 41.8 — Private final-hit rewards
+
+In the disposable Login map the final player hit earns 125 XP against a
+100 XP test threshold. The map records the monster generation and position
+when the server commits lethal damage. Before respawn, the host atomically
+persists the level, XP remainder and private drop. A generation can earn one
+reward. Replaying the event must leave SQL unchanged.
+
+The get request identifies a drop. The authenticated player, current map
+membership, distance (at most two cells on each axis), SQL owner, available
+main inventory slot and unclaimed state decide pickup. The item and claimed
+flag commit together. The probe denies the other player, sends two consecutive
+owner requests and verifies exactly one item, level 2 and 25 XP after shutdown
+in a fresh context before LocalDB teardown.
+
+This scenario uses a fixed item, an empty 48-slot bag and single-encounter
+notifications. It does not restore pending drops after restart or implement
+party sharing, production XP curves, item stacking or a production migration.

@@ -169,13 +169,13 @@ internal static class LoginRoute
             }
 
             string Pet(int x) => $"in 2 401 2000001 {x} 0 0 100 100 0 0 3 {selectedId} 1 0 9 LabPet 2 -1 0 0 0 0 0 0 0 0 0 0 0";
-            string Spawn(long id, int x, int y)
+            string Spawn(long id, int x, int y, int level = 1)
             {
                 bool equipped = id == selectedId;
                 string name = equipped ? "LabSecond" : "LabHero001";
                 string gear = equipped ? "301.-1.302.-1.-1.-1.-1.-1.303.-1.-1" : "-1.-1.-1.-1.-1.-1.-1.-1.-1.-1.-1";
                 return $"in 1 {name} - {id} {x} {y} 0 0 0 0 {(equipped ? 7 : 0)} 0 {gear} " +
-                    "100 100 0 -1 0 0 0 0 0 0 00 00 -1 - 1 0 0 0 0 1 0 0|0|0 0 0 106 0 0";
+                     $"100 100 0 -1 0 0 0 0 0 0 00 00 -1 - 1 0 0 0 0 {level} 0 0|0|0 0 0 106 0 0";
             }
 
             async Task ConnectCharacter(TcpClient client, int index, int session, int channel, byte slot,
@@ -226,7 +226,7 @@ internal static class LoginRoute
                     Check(await ReadPacket(client) == Spawn(selectedId, 0, 0), "initial equipped peer");
                 }
                 else if (observerId > 0)
-                    Check(await ReadPacket(client) == Spawn(observerId, 0, 1), "existing peer at live position");
+                    Check(await ReadPacket(client) == Spawn(observerId, 0, 1, 2), "existing peer at live position");
                 Check(await ReadPacket(client) ==
                     "in 2 403 602 8 4 0 100 100 1 0 0 -1 0 0 -1 - 0 -1 0 0 0 0 0 0 0 0", "static SQL NPC");
                 string monster = await ReadPacket(client);
@@ -317,10 +317,26 @@ internal static class LoginRoute
             await Both($"die 3 601 1 {observerId}", "death after lethal hit");
             Check(await ReadPacket(observer) == "stat 99 100 85 100 0 0", "skill costs 15 MP only for caster");
             await Both("out 3 601", "monster removed after death");
+            Check(await ReadPacket(observer) == "lev 2 25 0 0 100 0 0 0 0 0 0 0" &&
+                await ReadPacket(observer) == $"levelup {observerId}", "level and XP remainder");
+            string[] loot = (await ReadPacket(observer)).Split(' ');
+            Check(loot is ["drop", "701", _, _, _, "1", "0", "0", "-1"] &&
+                long.Parse(loot[2]) > 0 && Math.Abs(int.Parse(loot[3])) <= 2 &&
+                Math.Abs(int.Parse(loot[4]) - 1) <= 2, "private nearby drop");
+            string dropId = loot[2];
             string respawn = await ReadPacket(first);
             Check(respawn.StartsWith("in 3 402 601 6 0 0 100 100 ", StringComparison.Ordinal) &&
                 await ReadPacket(observer) == respawn, "same fresh SQL spawn for both players");
             Console.WriteLine("[PASS] 41.7 TCP: shared PvE hits, private HP/MP, death, despawn and full-health respawn.");
+            await first.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(a.Session,
+                $"40 get 1 {selectedId} {dropId}"), ct);
+            Check(await ReadPacket(first) == $"cancel 2 {dropId}", "other player cannot claim reward");
+            await observer.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(b.Session,
+                $"7 get 1 {observerId} {dropId}").Concat(NosTaleWorldCodec.EncodeClientPacket(b.Session,
+                $"8 get 1 {observerId} {dropId}")).ToArray(), ct);
+            Check(await ReadPacket(observer) == $"get 1 {observerId} {dropId} 0" &&
+                await ReadPacket(observer) == "ivn 1 0.701.1.0" &&
+                await ReadPacket(observer) == $"cancel 2 {dropId}", "exactly one inventory update");
             first.Close();
             Check(await ReadPacket(observer) == "out 2 2000001", "pet leaves before owner");
             Check(await ReadPacket(observer) == $"out 1 {selectedId}", "first departure");
@@ -354,6 +370,8 @@ internal static class LoginRoute
             Check(world.ExitCode == 0 && positions.Contains($"SLOT {rows[0].Id} 1 1 0") &&
                 positions.Contains($"SLOT {rows[0].Id} 0 0 0") && positions.Contains($"SLOT {rows[1].Id} 0 0 1"),
                 "both positions saved independently and unused slot unchanged");
+            Check(positions.Contains($"REWARD {observerId} 2 25 701"), "fresh SQL reward readback");
+            Console.WriteLine("[PASS] 41.8 XP, level, owned drop, denied duplicate and foreign claims, SQL inventory.");
             await released(1, b.Session);
             Console.WriteLine("[PASS] 41.6 SQL NPC, monster pursuit, pet follow, despawn and reentry.");
         }
