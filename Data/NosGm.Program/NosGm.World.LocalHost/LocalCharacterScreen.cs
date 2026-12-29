@@ -116,7 +116,7 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
             connection.Disconnect();
             return;
         }
-        MapPackets.Activate(character);
+        var inventory = await MapPackets.ActivateAsync(character, token);
         // Ordinary base-map fixtures, with no family, transformation or friends.
         string[] packets =
         {
@@ -126,7 +126,7 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
             $"c_map 0 {character.MapId} 0"
         };
         token.ThrowIfCancellationRequested();
-        if (!await connection.SendCriticalAsync(packets.SelectMany(p => codec.Encrypt(p)).ToArray()))
+        if (!await connection.SendCriticalAsync(packets.Concat(inventory).SelectMany(p => codec.Encrypt(p)).ToArray()))
             connection.Disconnect();
     }
 

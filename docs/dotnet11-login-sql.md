@@ -136,3 +136,18 @@ in a fresh context before LocalDB teardown.
 This scenario uses a fixed item, an empty 48-slot bag and single-encounter
 notifications. It does not restore pending drops after restart or implement
 party sharing, production XP curves, item stacking or a production migration.
+
+## Foundation 41.9 — Private equipment and mana
+
+On game_start the selected character gets an ordered SQL snapshot of bag,
+main and worn items. The private lab_atk packet reports fixture attack power.
+The owner moves ring 704 from equipment slot 0 to worn slot 7, reconnects
+with attack 15, then removes it and returns to 10. Another player consumes
+potion 702 from main slot 1 at 85 MP. Its 20 MP effect caps at 100. The
+reward in slot 0 stays intact. Foreign and duplicate attempts are denied.
+
+These commands cover fixed slots and single items on the isolated SQL Login
+route only. Committed item changes survive reconnect within this run. Mana
+is transient. If a session ends after SQL commits but before the map applies
+the potion, the consumed item stays spent. The private packet subset has
+not been validated against a retail client.

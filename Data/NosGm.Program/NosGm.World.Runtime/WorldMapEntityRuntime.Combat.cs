@@ -32,6 +32,14 @@ public sealed partial class WorldMapEntityRuntime
         }
     }
 
+    public bool TryRestorePlayerMana(WorldCombatHandle player, int amount)
+    {
+        lock (_gate)
+            return !_closed && _combatEnabled && player.Key.Kind == WorldCombatKind.Player &&
+                amount > 0 && FindCombatant(player, out var state) &&
+                _presence.RestorePlayerMana(_world, MapId, _runtimeId, state, amount);
+    }
+
     public bool CombatEnabled => _combatEnabled;
 
     // Deliberately no client handler or stat source here. The trusted host

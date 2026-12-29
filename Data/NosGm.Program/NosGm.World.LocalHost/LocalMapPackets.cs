@@ -49,14 +49,25 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
     private long sequence;
     private (int Hp, int Mp)? lastStats;
 
-    public void Activate(NosGm.DAL.WorldCharacterBootstrap character) =>
-        player = combat.Join(character, self != catalog.OwnerId);
+    public async Task<string[]> ActivateAsync(NosGm.DAL.WorldCharacterBootstrap character, CancellationToken token)
+    {
+        var bag = await combat.Rewards.SnapshotAsync(self, token);
+        player = combat.Join(character, self != catalog.OwnerId, bag.Attack);
+        return bag.Packets;
+    }
 
     public bool TryAttack(string frame) => combat.Attack(player, frame, ref sequence);
 
     public async ValueTask<bool> PickupAsync(ModernTcpConnection connection, string frame, CancellationToken token)
     {
-        if (frame.Split(' ') is not [_, "get", "1", var picker, var transport] ||
+        var fields = frame.Split(' ');
+        if (fields is [_, "wear", "0"] or [_, "remove", "7"] or [_, "use", "1", "1"])
+        {
+            var packets = await combat.Rewards.UseAsync(player, fields[1], token) ?? new[] { "cancel 2 0" };
+            var sender = new WorldCryptography();
+            return await connection.SendCriticalAsync(packets.SelectMany(p => sender.Encrypt(p)).ToArray());
+        }
+        if (fields is not [_, "get", "1", var picker, var transport] ||
             picker != self.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
             !long.TryParse(transport, System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out long id) || id <= 0) return false;

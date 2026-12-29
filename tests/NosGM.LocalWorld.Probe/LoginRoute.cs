@@ -220,6 +220,17 @@ internal static class LoginRoute
                 Check(index == 0 ? selectedId == id : selectedId != id, "stable and distinct character IDs");
                 Check(await ReadPacket(client) == $"at {id} 20001 {expectedX} 0 0 0 0 2 -1", "map coordinates");
                 Check(await ReadPacket(client) == "c_map 0 20001 0", "base map");
+                if (index == 0)
+                {
+                    if (expectedX == 0)
+                        Check(await ReadPacket(client) == "ivn 0 0.704.1.0", "ring in bag");
+                    string ring = expectedX == 0 ? "" : " 7.704.1.0";
+                    Check(await ReadPacket(client) == $"ivn 8 0.302.1.0 2.301.1.0{ring} 15.303.1.0",
+                        "SQL worn inventory");
+                }
+                else Check(await ReadPacket(client) == "ivn 1 1.702.1.0", "private potion");
+                Check(await ReadPacket(client) == (expectedX == 0 ? "lab_atk 10" : "lab_atk 15"),
+                    "attack rebuilt on admission");
                 if (index == 1)
                 {
                     observerId = id;
@@ -337,6 +348,19 @@ internal static class LoginRoute
             Check(await ReadPacket(observer) == $"get 1 {observerId} {dropId} 0" &&
                 await ReadPacket(observer) == "ivn 1 0.701.1.0" &&
                 await ReadPacket(observer) == $"cancel 2 {dropId}", "exactly one inventory update");
+            async Task Command(TcpClient client, int session, string command, params string[] expected)
+            {
+                await client.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(session, command), ct);
+                foreach (var packet in expected) Check(await ReadPacket(client) == packet, command);
+            }
+            await Command(observer, b.Session, "9 wear 0", "cancel 2 0");
+            await Command(observer, b.Session, "10 use 1 1");
+            var updates = new HashSet<string> { await ReadPacket(observer), await ReadPacket(observer) };
+            Check(updates.SetEquals(new[] { "stat 99 100 100 100 0 0", "ivn 1 1.-1.0.0" }),
+                "mana capped, HP unchanged, potion removed");
+            await Command(observer, b.Session, "11 use 1 1", "cancel 2 0");
+            await Command(first, a.Session, "41 wear 0", "ivn 0 0.-1.0.0", "ivn 8 7.704.1.0", "lab_atk 15");
+            await Command(first, a.Session, "42 wear 0", "cancel 2 0");
             first.Close();
             Check(await ReadPacket(observer) == "out 2 2000001", "pet leaves before owner");
             Check(await ReadPacket(observer) == $"out 1 {selectedId}", "first departure");
@@ -347,8 +371,9 @@ internal static class LoginRoute
             await ConnectCharacter(returning, 0, next.Session, next.Port, 1, expectedX: 1);
             Check(await ReadPacket(observer) == Spawn(selectedId, 1, 0), "reentry at saved position");
             Check(await ReadPacket(observer) == Pet(1), "pet rejoins with owner");
+            await Command(returning, next.Session, "5 remove 7", "ivn 8 7.-1.0.0", "ivn 0 0.704.1.0", "lab_atk 10");
             await returning.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(next.Session,
-                "5 game_start"), ct);
+                "6 game_start"), ct);
             await ExpectClosed(returning, "duplicate game_start");
             Check(await ReadPacket(observer) == "out 2 2000001" &&
                 await ReadPacket(observer) == $"out 1 {selectedId}", "duplicate start removes pet and owner");
@@ -371,6 +396,7 @@ internal static class LoginRoute
                 positions.Contains($"SLOT {rows[0].Id} 0 0 0") && positions.Contains($"SLOT {rows[1].Id} 0 0 1"),
                 "both positions saved independently and unused slot unchanged");
             Check(positions.Contains($"REWARD {observerId} 2 25 701"), "fresh SQL reward readback");
+            Console.WriteLine("[PASS] 41.9 ring, reconnect, attack, mana potion, duplicate rejection and SQL readback.");
             Console.WriteLine("[PASS] 41.8 XP, level, owned drop, denied duplicate and foreign claims, SQL inventory.");
             await released(1, b.Session);
             Console.WriteLine("[PASS] 41.6 SQL NPC, monster pursuit, pet follow, despawn and reentry.");
