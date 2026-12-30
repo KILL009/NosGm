@@ -42,8 +42,8 @@ Al borrar esa carpeta se elimina el informe.
   Pausar congela la vista. El servidor sigue contando.
 - La página consulta los archivos locales cada medio segundo. Al finalizar
   ambos procesos, deja de leerlos. El gráfico muestra un minuto de eventos
-  retenidos hasta la última actividad. La tabla conserva 256 eventos por
-  proceso y muestra cuántos se han reemplazado. Los totales cubren toda
+  retenidos hasta la última actividad. La tabla conserva 256 eventos de Login
+  y 512 de World. Muestra cuántos se han reemplazado. Los totales cubren toda
   la prueba, aunque se filtre la tabla.
 - Las entradas se cuentan al completar la trama y validar su formato.
   En World se incluye el parámetro inicial aceptado. Una entrada no

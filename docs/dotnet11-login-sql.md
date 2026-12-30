@@ -78,7 +78,7 @@ The two-player test checks mv in both directions, server speed even when
 the request claims 99, private cond, a private tp correction for an
 out-of-bounds destination, and independent SQL positions after reconnect
 and shutdown. PacketInspector expects 14 Login frames (5 replies, 9 denials)
-and 68 World frames including 36 walk requests, one before game_start.
+and 97 World frames including 36 walk requests, one before game_start.
 
 ## Foundation 41.6 — Private entity movement
 

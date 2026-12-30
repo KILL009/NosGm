@@ -17,13 +17,19 @@ public sealed record PacketSnapshot(long Frames, long Writes, long BytesIn, long
 public sealed class PacketTrace
 {
     public const int Capacity = 256;
-    private readonly PacketEvent[] ring = new PacketEvent[Capacity];
+    private readonly PacketEvent[] ring;
     private readonly Lock gate = new();
     private readonly TimeProvider clock;
     private readonly Queue<long> failures = new(3);
     private long sequence, frames, writes, bytesIn, bytesOut, noReplies, alerts;
 
-    public PacketTrace(TimeProvider? clock = null) => this.clock = clock ?? TimeProvider.System;
+    public PacketTrace(TimeProvider? clock = null) : this(false, clock) { }
+
+    internal PacketTrace(bool world, TimeProvider? clock = null)
+    {
+        this.clock = clock ?? TimeProvider.System;
+        ring = new PacketEvent[world ? 2 * Capacity : Capacity];
+    }
 
     public void Received(long connection, PacketKind kind, int bytes)
     {
@@ -72,7 +78,7 @@ public sealed class PacketTrace
     private void Add(long connection, string direction, string kind, int bytes, bool alert = false)
     {
         if (alert) alerts++;
-        int slot = (int)(sequence % Capacity);
+        int slot = (int)(sequence % ring.Length);
         ring[slot] = new(++sequence, clock.GetUtcNow().ToUnixTimeMilliseconds(), connection,
             direction, kind, bytes, alert);
     }
@@ -81,10 +87,10 @@ public sealed class PacketTrace
     {
         lock (gate)
         {
-            int length = (int)Math.Min(sequence, Capacity);
+            int length = (int)Math.Min(sequence, ring.Length);
             long lost = sequence - length;
             var copy = new PacketEvent[length];
-            for (int i = 0; i < length; i++) copy[i] = ring[(lost + i) % Capacity];
+            for (int i = 0; i < length; i++) copy[i] = ring[(lost + i) % ring.Length];
             return new(frames, writes, bytesIn, bytesOut, noReplies, alerts, lost, copy);
         }
     }

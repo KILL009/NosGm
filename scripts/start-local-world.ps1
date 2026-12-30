@@ -273,7 +273,7 @@ try {
             if ($null -eq $state -or -not $state.finished) { throw "Incomplete $side report" }
             $snapshot = $state.snapshot
             if ($snapshot.overwritten -ne 0 -or $snapshot.bytesIn -le 0 -or $snapshot.bytesOut -le 0) {
-                throw "Missing $side telemetry"
+                throw "Missing $side telemetry (overwritten=$($snapshot.overwritten), in=$($snapshot.bytesIn), out=$($snapshot.bytesOut))"
             }
             if ($side -eq 'Login' -and ($snapshot.frames -ne 14 -or $snapshot.writes -ne 5 -or
                 $snapshot.noReplies -ne 9 -or @($snapshot.events | Where-Object kind -eq 'NoS0576').Count -ne 3 -or

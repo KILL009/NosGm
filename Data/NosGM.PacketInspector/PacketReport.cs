@@ -11,10 +11,11 @@ public sealed class PacketReport : IAsyncDisposable
     private readonly string path;
     private readonly string prefix;
     private readonly Task writer;
-    public PacketTrace Trace { get; } = new();
+    public PacketTrace Trace { get; }
 
     private PacketReport(string directory, InspectorHost host)
     {
+        Trace = new PacketTrace(host == InspectorHost.World);
         path = Path.Combine(directory, host + ".js");
         prefix = "window.NosGM" + host + " = ";
         writer = PublishAsync();
