@@ -29,14 +29,12 @@ namespace NosGm.Core.Networking.Modern
     public sealed class ModernWorldIngressSession : IModernTcpSession
     {
         // Existing WireProtocol maximum raw message length; includes delimiter.
-        public const int MaximumFrameBytes = 4096;
+        public const int MaximumFrameBytes = WorldFrameReader.Limit;
         private readonly IModernWorldIngress _owner;
         private readonly WorldCryptography _crypto = new();
-        private readonly byte[] _pending = new byte[MaximumFrameBytes];
-        private int _pendingCount;
+        private readonly WorldFrameReader _frames = new();
         private int _lastPacketId;
         private int _sessionId;
-        private byte _terminator;
 
         public ModernWorldIngressSession(IModernWorldIngress owner)
         {
@@ -56,9 +54,7 @@ namespace NosGm.Core.Networking.Modern
             if (_sessionId == 0)
             {
                 // The server has already bounded and split the initial parameter.
-                string[] parts = _crypto.DecryptCustomParameter(bytes.ToArray()).Split(' ');
-                if (parts.Length < 2 || !ushort.TryParse(parts[0], out ushort initialId) ||
-                    !int.TryParse(parts[1].Split('\\')[0], out int sessionId) || sessionId <= 0)
+                if (!_frames.Start(bytes.ToArray(), _crypto, out ushort initialId, out int sessionId))
                 {
                     connection.RejectWorldPacket(false, bytes.Length);
                     return;
@@ -76,29 +72,19 @@ namespace NosGm.Core.Networking.Modern
                 connection.Trace?.Received(connection.Id, PacketKind.Parameter, bytes.Length);
                 _sessionId = sessionId;
                 _lastPacketId = initialId;
-                _terminator = WorldCryptography.GetInboundFrameTerminator(sessionId);
                 return;
             }
 
             for (int i = 0; i < bytes.Length; i++)
             {
                 if (!connection.IsConnected || cancellationToken.IsCancellationRequested) return;
-                byte next = bytes.Span[i];
-                _pending[_pendingCount++] = next;
-                if (next != _terminator)
+                if (!_frames.Append(bytes.Span[i], out byte[] frame))
                 {
-                    // A full buffer without a delimiter cannot become a legal frame.
-                    if (_pendingCount == MaximumFrameBytes)
-                    {
-                        connection.RejectWorldPacket(true, _pendingCount);
-                        return;
-                    }
-                    continue;
+                    connection.RejectWorldPacket(true, MaximumFrameBytes);
+                    return;
                 }
-
-                int frameLength = _pendingCount;
-                byte[] frame = _pending.AsSpan(0, frameLength).ToArray();
-                _pendingCount = 0;
+                if (frame == null) continue;
+                int frameLength = frame.Length;
                 string packet = _crypto.Decrypt(frame, _sessionId).Replace('^', ' ');
                 int separator = packet.IndexOf(' ');
                 if (separator <= 0 || separator == packet.Length - 1 ||
@@ -131,11 +117,9 @@ namespace NosGm.Core.Networking.Modern
 
         public ValueTask OnClosedAsync(ModernTcpConnection connection, TcpCloseReason reason)
         {
-            Array.Clear(_pending);
-            _pendingCount = 0;
+            _frames.Clear();
             _sessionId = 0;
             _lastPacketId = 0;
-            _terminator = 0;
             return _owner.OnClosedAsync(connection, reason);
         }
     }

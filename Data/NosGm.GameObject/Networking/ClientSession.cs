@@ -2,7 +2,6 @@
 
 using NosGm.Core;
 using NosGm.Core.Handling;
-using NosGm.Core.Networking.Communication.Scs.Communication.Messages;
 using NosGm.Domain;
 using NosGm.GameObject.Characters.Events;
 using NosGm.GameObject.Helpers;
@@ -45,7 +44,7 @@ namespace NosGm.GameObject
             // 10 ms Observable.Interval woke every session 100 times per second,
             // even while its queue was empty.
             _receiveQueue = new ConcurrentQueue<ReceiveQueueItem>();
-            _client.MessageReceived += OnNetworkClientMessageReceived;
+            _client.FrameReceived += OnNetworkClientMessageReceived;
         }
 
         #endregion
@@ -725,16 +724,16 @@ namespace NosGm.GameObject
         /// <summary>
         /// This will be triggered when the underlying NetworkClient receives a packet.
         /// </summary>
-        private void OnNetworkClientMessageReceived(object sender, MessageEventArgs e)
+        private void OnNetworkClientMessageReceived(object sender, NetworkFrameEventArgs e)
         {
-            var message = e.Message as ScsRawDataMessage;
-            if (message?.MessageData == null || message.MessageData.Length <= 2)
+            byte[] data = e.Data;
+            if (data.Length <= 2)
             {
-                if (_isWorldServer && message?.MessageData != null)
+                if (_isWorldServer)
                 {
                     Logger.Warn(
                         $"[WORLD_HANDSHAKE] Stage=FRAME_IGNORED Code=FRAME_TOO_SHORT ClientId={ClientId} " +
-                        $"Bytes={message.MessageData.Length} SessionEstablished={SessionId > 0}");
+                        $"Bytes={data.Length} SessionEstablished={SessionId > 0}");
                 }
                 return;
             }
@@ -760,7 +759,7 @@ namespace NosGm.GameObject
                     long generation = PacketIngressMonitor.RecordEnqueued(depth);
                     _receiveQueue.Enqueue(new ReceiveQueueItem
                     {
-                        Data = message.MessageData,
+                        Data = data,
                         EnqueuedTimestamp = Stopwatch.GetTimestamp(),
                         MetricGeneration = generation
                     });
@@ -782,7 +781,7 @@ namespace NosGm.GameObject
             {
                 if (Interlocked.Exchange(ref _receiveIngressStopped, 1) == 0)
                 {
-                    _client.MessageReceived -= OnNetworkClientMessageReceived;
+                    _client.FrameReceived -= OnNetworkClientMessageReceived;
                 }
 
                 ClearReceiveQueue();

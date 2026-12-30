@@ -25,15 +25,6 @@ namespace NosGm.Core
 
         private const int MaximumInitialCustomParameterBytes = InitialWorldFrameBuffer.MaximumInitialCustomParameterBytes;
 
-        private static readonly HashSet<string> ModernFourArgumentWopenTypes =
-            new HashSet<string>(StringComparer.Ordinal)
-            {
-                "8",
-                "9",
-                "27",
-                "93"
-            };
-
         [ThreadStatic]
         private static ScsRawDataMessage _movementRawMessage;
 
@@ -44,6 +35,8 @@ namespace NosGm.Core
         #endregion
 
         #region Properties
+
+        public event EventHandler<NetworkFrameEventArgs> FrameReceived;
 
         public string IpAddress => RemoteEndPoint.ToString();
 
@@ -67,9 +60,9 @@ namespace NosGm.Core
                 bool isMovement = packet.StartsWith("mv ", StringComparison.Ordinal);
                 if (!isMovement)
                 {
-                    packet = NormalizeOfficialPacketLayout(packet);
+                    packet = OutboundPacketRules.NormalizeOfficialPacketLayout(packet);
                 }
-                priority = NormalizePacketPriority(isMovement, priority);
+                priority = OutboundPacketRules.NormalizePacketPriority(isMovement, priority);
                 byte[] encryptedPacket = _encryptor.Encrypt(packet);
 
                 if (isMovement)
@@ -90,9 +83,9 @@ namespace NosGm.Core
             bool isMovement = packet != null && packet.StartsWith("mv ", StringComparison.Ordinal);
             if (!isMovement)
             {
-                packet = NormalizeOfficialPacketLayout(packet);
+                packet = OutboundPacketRules.NormalizeOfficialPacketLayout(packet);
             }
-            priority = NormalizePacketPriority(isMovement, priority);
+            priority = OutboundPacketRules.NormalizePacketPriority(isMovement, priority);
             ScsRawDataMessage rawDataMessage = new ScsRawDataMessage(_encryptor.Encrypt(packet));
             await SendMessageAsync(rawDataMessage, priority).ConfigureAwait(false);
         }
@@ -118,57 +111,6 @@ namespace NosGm.Core
         public void SetClientSession(object clientSession)
         {
             _session = clientSession;
-        }
-
-        /// <summary>
-        /// Keeps high-priority capacity available for critical World state while
-        /// movement fan-out is under pressure. Movement is transient visual state,
-        /// so packets using the normal priority are routed through the existing
-        /// low-priority queue. Explicit non-default priorities remain untouched.
-        /// </summary>
-        private static byte NormalizePacketPriority(bool isMovement, byte priority)
-        {
-            return priority == 10 && isMovement
-                ? (byte)5
-                : priority;
-        }
-
-        /// <summary>
-        /// Normalizes the current official layout for the window packets observed in
-        /// the live client captures. Older handlers still emit two or three payload
-        /// values for these window types, while the current client emits four.
-        /// Unknown and payload-bearing window types are deliberately left untouched.
-        /// </summary>
-        private static string NormalizeOfficialPacketLayout(string packet)
-        {
-            if (string.IsNullOrWhiteSpace(packet) ||
-                !packet.StartsWith("wopen ", StringComparison.Ordinal))
-            {
-                return packet;
-            }
-
-            string[] fields = packet.Split(
-                new[] { ' ' },
-                StringSplitOptions.RemoveEmptyEntries);
-
-            if (fields.Length < 2 ||
-                fields.Length >= 5 ||
-                !ModernFourArgumentWopenTypes.Contains(fields[1]))
-            {
-                return packet;
-            }
-
-            switch (fields.Length)
-            {
-                case 2:
-                    return $"wopen {fields[1]} 0 0 0";
-                case 3:
-                    return $"wopen {fields[1]} {fields[2]} 0 0";
-                case 4:
-                    return $"wopen {fields[1]} {fields[2]} {fields[3]} 0";
-                default:
-                    return packet;
-            }
         }
 
         /// <summary>
@@ -224,10 +166,12 @@ namespace NosGm.Core
             byte[] data, out byte[] customParameterFrame, out byte[] remainder) =>
             InitialWorldFrameBuffer.TrySplit(data, out customParameterFrame, out remainder);
 
-        private static void RecordReceivedMessage(object sender, MessageEventArgs eventArgs)
+        private void RecordReceivedMessage(object sender, MessageEventArgs eventArgs)
         {
             if (eventArgs?.Message is ScsRawDataMessage rawMessage)
             {
+                if (rawMessage.MessageData != null)
+                    FrameReceived?.Invoke(this, new NetworkFrameEventArgs(rawMessage.MessageData, eventArgs.ReceivedTimestamp));
                 ServerPerformanceMonitor.Instance.RecordReceived(rawMessage.MessageData?.Length ?? 0);
             }
         }
@@ -241,5 +185,68 @@ namespace NosGm.Core
         }
 
         #endregion
+    }
+
+    internal static class OutboundPacketRules
+    {
+        private static readonly HashSet<string> ModernFourArgumentWopenTypes =
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                "8",
+                "9",
+                "27",
+                "93"
+            };
+
+        /// <summary>
+        /// Keeps high-priority capacity available for critical World state while
+        /// movement fan-out is under pressure. Movement is transient visual state,
+        /// so packets using the normal priority are routed through the existing
+        /// low-priority queue. Explicit non-default priorities remain untouched.
+        /// </summary>
+        internal static byte NormalizePacketPriority(bool isMovement, byte priority)
+        {
+            return priority == 10 && isMovement
+                ? (byte)5
+                : priority;
+        }
+
+        /// <summary>
+        /// Normalizes the current official layout for the window packets observed in
+        /// the live client captures. Older handlers still emit two or three payload
+        /// values for these window types, while the current client emits four.
+        /// Unknown and payload-bearing window types are deliberately left untouched.
+        /// </summary>
+        internal static string NormalizeOfficialPacketLayout(string packet)
+        {
+            if (string.IsNullOrWhiteSpace(packet) ||
+                !packet.StartsWith("wopen ", StringComparison.Ordinal))
+            {
+                return packet;
+            }
+
+            string[] fields = packet.Split(
+                new[] { ' ' },
+                StringSplitOptions.RemoveEmptyEntries);
+
+            if (fields.Length < 2 ||
+                fields.Length >= 5 ||
+                !ModernFourArgumentWopenTypes.Contains(fields[1]))
+            {
+                return packet;
+            }
+
+            switch (fields.Length)
+            {
+                case 2:
+                    return $"wopen {fields[1]} 0 0 0";
+                case 3:
+                    return $"wopen {fields[1]} {fields[2]} 0 0";
+                case 4:
+                    return $"wopen {fields[1]} {fields[2]} {fields[3]} 0";
+                default:
+                    return packet;
+            }
+        }
     }
 }

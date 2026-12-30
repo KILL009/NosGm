@@ -137,3 +137,59 @@ if ($serverSource.IndexOf(
 Write-Host "[PASS] Fragment buffering is bounded and transformed messages are dispatched in order."
 
 Write-Host "Modern World ingress preserves the encrypted tail that shares a transport frame with the initial SessionId."
+
+# Run the Framework implementation of the same TCP listener in an isolated
+# process. Socket callbacks run in compiled code, without PowerShell runspaces.
+Add-Type -ReferencedAssemblies @($assembly.Location, "System.dll", "System.Core.dll") -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using NosGm.Core;
+using NosGm.Core.Networking.Modern;
+
+public static class WorldBridgeProbe
+{
+    public static void Run()
+    {
+        var frames = new List<byte[]>();
+        int closed = 0;
+        var server = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, 0), true, 2, 16, 8192,
+            TimeSpan.FromSeconds(5), socket => new WorldNetworkClient(socket, client =>
+            {
+                client.Initialize(new WorldCryptography());
+                client.FrameReceived += (sender, frame) =>
+                {
+                    frames.Add(frame.Data);
+                    if (frames.Count == 3) client.SendPacket("wopen 8");
+                };
+            }, client => Interlocked.Increment(ref closed)));
+        try
+        {
+            using (var tcp = new TcpClient())
+            {
+                tcp.ReceiveTimeout = 10000;
+                tcp.Connect(server.LocalEndPoint);
+                var stream = tcp.GetStream();
+                // Parameter "0 12", then two opaque frames terminated for session 12.
+                stream.Write(new byte[] { 1, 0x50 }, 0, 2);
+                stream.Write(new byte[] { 0x65, 14, 2, 3 }, 0, 4);
+                stream.Write(new byte[] { 75, 4, 5, 75 }, 0, 4);
+                foreach (byte expected in new WorldCryptography().Encrypt("wopen 8 0 0 0"))
+                    if (stream.ReadByte() != expected) throw new Exception("World reply mismatch");
+            }
+        }
+        finally
+        {
+            if (!server.StopAsync().Wait(10000)) throw new Exception("World bridge drain timeout");
+        }
+        if (closed != 1 || server.ActiveConnections != 0 || frames.Count != 3 ||
+            BitConverter.ToString(frames[0]) != "01-50-65-0E" ||
+            BitConverter.ToString(frames[1]) != "02-03-4B" ||
+            BitConverter.ToString(frames[2]) != "04-05-4B") throw new Exception("World frame order or teardown");
+    }
+}
+'@
+[WorldBridgeProbe]::Run()
+Write-Host "[PASS] Framework World bridge: loopback, ordered frames, original packet layout and single detach."

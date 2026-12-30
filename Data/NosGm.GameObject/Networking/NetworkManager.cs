@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.Core.Networking.Communication.Scs.Communication.EndPoints.Tcp;
 using NosGm.Core.Networking.Communication.Scs.Server;
+using NosGm.Core.Networking.Modern;
+using System.Net;
 using NosGm.Domain;
 using NosGm.GameObject.Networking;
 using NosGm.GameObject.NosGm.Thread.System;
@@ -17,13 +19,32 @@ namespace NosGm.GameObject
         #region Instantiation
 
         public NetworkManager(string ipAddress, int port, Type packetHandler, Type fallbackEncryptor,
-            bool isWorldServer) : base(packetHandler, isWorldServer)
+            bool isWorldServer) : this(ipAddress, port, packetHandler, fallbackEncryptor, isWorldServer, false) { }
+
+        // Explicit integration entry point only. Existing listeners keep their configuration.
+        public static NetworkManager<EncryptorT> StartLoopbackWorld(int port, Type packetHandler)
+        {
+            if (typeof(EncryptorT) != typeof(WorldCryptography) || port < 1 || port > 65535 || packetHandler == null)
+                throw new ArgumentException("A World encryptor, handler and valid local port are required.");
+            return new NetworkManager<EncryptorT>("127.0.0.1", port, packetHandler, null, true, true);
+        }
+
+        private NetworkManager(string ipAddress, int port, Type packetHandler, Type fallbackEncryptor,
+            bool isWorldServer, bool modern) : base(packetHandler, isWorldServer)
         {
             _listeningPort = port;
             _encryptor = (EncryptorT)Activator.CreateInstance(typeof(EncryptorT));
 
             if (fallbackEncryptor != null)
                 _fallbackEncryptor = (CryptographyBase)Activator.CreateInstance(fallbackEncryptor);
+
+            if (modern)
+            {
+                _modern = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, port), true,
+                    128, 1024, 1024 * 1024, TimeSpan.FromSeconds(10),
+                    connection => new WorldNetworkClient(connection, AddSession, RemoveSession));
+                return;
+            }
 
             _server = ScsServerFactory.CreateServer(new ScsTcpEndPoint(ipAddress, port));
 
@@ -86,6 +107,7 @@ namespace NosGm.GameObject
 
         private readonly int _listeningPort;
 
+        private readonly ModernTcpServer _modern;
         private readonly IScsServer _server;
 
         private IDictionary<string, DateTime> _connectionLog;
@@ -96,6 +118,11 @@ namespace NosGm.GameObject
 
         public override void StopServer()
         {
+            if (_modern != null)
+            {
+                _modern.StopAsync().GetAwaiter().GetResult();
+                return;
+            }
             _server.Stop();
             _server.ClientConnected -= OnServerClientConnected;
             _server.ClientDisconnected -= OnServerClientDisconnected;

@@ -1,0 +1,46 @@
+# World transport and gameplay ownership
+
+Scope is the 295 paths listed for PR 302 at 16667f28. This is a component
+inventory with targeted source review of the World paths. It is not a
+line-by-line review of the 108 DAL changes or a production migration.
+
+## Transport boundary
+
+The existing Framework World can explicitly call
+`NetworkManager<WorldCryptography>.StartLoopbackWorld(port, packetHandler)`
+instead of constructing its SCS listener in an isolated process. The factory
+binds IPv4 loopback only. Use the same World handler type as the existing host.
+It must not run beside another manager in the same process because session
+and game services have shared static state. Existing startup is unchanged.
+
+The shared ModernTcpServer and ModernTcpConnection own the socket, initial
+parameter buffering, rate checks, bounded priority queues and shutdown.
+Framework socket operations use Begin/End and close on cancellation. The
+.NET 11 implementation retains its asynchronous socket API and inspector.
+WorldFrameReader bounds subsequent encrypted frames for both hosts.
+WorldNetworkClient delivers owned frames into the original SessionManager
+and ClientSession via INetworkClient. SCS adapts to that same frame event.
+Only the original session decides account admission and invokes handlers.
+Transport negotiation by itself grants no access.
+
+## Ownership and retirement
+
+| Area | Keep as authority | Overlap and disposition |
+| --- | --- | --- |
+| Login, RPC, SQL, packet guards, pathfinding, telemetry | Original auth checks, shared contracts, DAL, Core and PathFinder | Preserve regression infrastructure. These are not parallel World gameplay handlers. |
+| Admission, character list and map | ClientSession, existing entry and selection handlers | LocalPolicy, LocalCharacterScreen, ModernWorldSessionAdmission and LocalMapPackets implement a separate synthetic route. Never register them on the original manager. |
+| Movement, AI, skills, combat | WalkPacketHandler, UseSkillPacketHandler, original GameObject runtime | WorldMapEntityRuntime, WorldMapPresence and LocalCombat exercise a disposable map. Retire scenarios once original handlers pass movement, death and reconnect checks. |
+| XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | LocalRewards has synthetic formulas and private tables. Do not migrate its schema. Verify real item metadata, saves and replay protection before removing the fixture. |
+| Trade | ExchangeRequestPacketHandler and existing trade commit service | LocalTrade duplicates negotiation only. Keep SQL conservation tests and migrate their driver. |
+| NPC shops | BuyPacketHandler and SellPacketHandler | LocalShop is a fixed-slot simulation. Require the same receipt and balance checks through original handlers before retirement. |
+| Chat and groups | SayPacketHandler, WhisperPacketHandler, GroupSayPacketHandler, Group, PinvPacketHandler, PJoinPacketHandler, PLeavePacketHandler | LocalChat is isolated. No second party implementation. Preserve privacy and rate checks when switching tests. |
+
+## Evidence required for cutover
+
+Run the Windows frame-tail regression for the Framework bridge and the
+.NET 11 pilot for the shared framing path. The latter still drives the
+private fixture. Before deleting it, run original World with an isolated
+account and database, exercise real Login, handler dispatch and teardown,
+compare both transports, and move each assertion to the original route.
+Neither the loopback adapter nor a passing fixture certifies a retail
+client, transfers GameObject to .NET 11 or removes SCS from other services.

@@ -1,15 +1,27 @@
-﻿using NosGm.Core.Networking.Communication.Scs.Communication.Messages;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
 namespace NosGm.Core
 {
+    // The receive queue takes ownership of the array. Transports may not reuse it.
+    public sealed class NetworkFrameEventArgs : EventArgs
+    {
+        public NetworkFrameEventArgs(byte[] data, DateTime receivedTimestamp)
+        {
+            Data = data ?? throw new ArgumentNullException(nameof(data));
+            ReceivedTimestamp = receivedTimestamp;
+        }
+
+        public byte[] Data { get; }
+        public DateTime ReceivedTimestamp { get; }
+    }
+
     public interface INetworkClient
     {
         #region Events
 
-        event EventHandler<MessageEventArgs> MessageReceived;
+        event EventHandler<NetworkFrameEventArgs> FrameReceived;
 
         #endregion
 

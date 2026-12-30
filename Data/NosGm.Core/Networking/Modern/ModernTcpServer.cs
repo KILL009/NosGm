@@ -4,7 +4,9 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+#if !NETFRAMEWORK
 using NosGM.PacketInspector;
+#endif
 
 namespace NosGm.Core.Networking.Modern
 {
@@ -13,7 +15,11 @@ namespace NosGm.Core.Networking.Modern
     /// sockets asynchronously, bounds active sessions, and owns their lifetime.
     /// No production listener, session authentication or SCS fallback is enabled.
     /// </summary>
+#if NETFRAMEWORK
+    public sealed class ModernTcpServer
+#else
     public sealed class ModernTcpServer : IAsyncDisposable
+#endif
     {
         private readonly TcpListener _listener;
         private readonly CancellationTokenSource _stop = new();
@@ -22,7 +28,9 @@ namespace NosGm.Core.Networking.Modern
         private readonly int _maxQueuedBytes;
         private readonly TimeSpan _handshakeTimeout;
         private readonly bool _world;
+#if !NETFRAMEWORK
         private readonly PacketTrace _trace;
+#endif
         private readonly Func<ModernTcpConnection, IModernTcpSession> _createSession;
         private readonly Task _run;
         private readonly object _stopLock = new();
@@ -33,11 +41,15 @@ namespace NosGm.Core.Networking.Modern
 
         public ModernTcpServer(IPEndPoint endpoint, bool world,
             int maxConnections, int maxQueuedPackets, int maxQueuedBytes,
+#if NETFRAMEWORK
+            TimeSpan handshakeTimeout, Func<ModernTcpConnection, IModernTcpSession> createSession)
+#else
             TimeSpan handshakeTimeout, Func<ModernTcpConnection, IModernTcpSession> createSession,
             PacketTrace trace = null)
+#endif
         {
-            ArgumentNullException.ThrowIfNull(endpoint);
-            ArgumentNullException.ThrowIfNull(createSession);
+            if (endpoint == null) throw new ArgumentNullException(nameof(endpoint));
+            if (createSession == null) throw new ArgumentNullException(nameof(createSession));
             if (!IPAddress.IsLoopback(endpoint.Address))
                 throw new ArgumentException("The modern pilot must bind to loopback.", nameof(endpoint));
             if (maxConnections <= 0) throw new ArgumentOutOfRangeException(nameof(maxConnections));
@@ -51,7 +63,9 @@ namespace NosGm.Core.Networking.Modern
             _maxQueuedBytes = maxQueuedBytes;
             _handshakeTimeout = handshakeTimeout;
             _world = world;
+#if !NETFRAMEWORK
             _trace = trace;
+#endif
             _createSession = createSession;
             _listener = new TcpListener(endpoint);
             try { _listener.Start(maxConnections); }
@@ -75,13 +89,19 @@ namespace NosGm.Core.Networking.Modern
             lock (_stopLock) return _stopTask ??= StopCoreAsync();
         }
 
+#if !NETFRAMEWORK
         public ValueTask DisposeAsync() => new(StopAsync());
+#endif
 
         private async Task StopCoreAsync()
         {
             try
             {
+#if NETFRAMEWORK
+                try { _stop.Cancel(); }
+#else
                 try { await _stop.CancelAsync().ConfigureAwait(false); }
+#endif
                 catch (AggregateException) { Logger.Warn("Modern TCP server cancellation callback failed."); }
                 finally { _listener.Stop(); }
                 await _run.ConfigureAwait(false);
@@ -98,7 +118,11 @@ namespace NosGm.Core.Networking.Modern
             {
                 while (!token.IsCancellationRequested)
                 {
+#if NETFRAMEWORK
+                    Socket socket = await _listener.AcceptSocketAsync().ConfigureAwait(false);
+#else
                     Socket socket = await _listener.AcceptSocketAsync(token).ConfigureAwait(false);
+#endif
                     try
                     {
                         // A worker decrements ActiveConnections just before its task
@@ -132,7 +156,11 @@ namespace NosGm.Core.Networking.Modern
                     try
                     {
                         connection = new ModernTcpConnection(++_nextId, socket, _world,
+#if NETFRAMEWORK
+                            _maxQueuedPackets, _maxQueuedBytes, _handshakeTimeout, token);
+#else
                             _maxQueuedPackets, _maxQueuedBytes, _handshakeTimeout, token, _trace);
+#endif
                     }
                     catch (SocketException)
                     {
@@ -157,7 +185,11 @@ namespace NosGm.Core.Networking.Modern
             {
                 // Even an unexpected accept fault terminates admitted sessions.
                 _listener.Stop();
+#if NETFRAMEWORK
+                try { _stop.Cancel(); }
+#else
                 try { await _stop.CancelAsync().ConfigureAwait(false); }
+#endif
                 catch (AggregateException) { Logger.Warn("Modern TCP listener cancellation callback failed."); }
                 finally { await Task.WhenAll(workers).ConfigureAwait(false); }
             }
