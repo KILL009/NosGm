@@ -242,7 +242,15 @@ try {
     $probe.ReceiveTimeout = 5000
     $stream.Write([byte[]](79,26,43),0,3)
     $stream.Write([byte[]](10,75,79,25,43,9,75),0,7)
-    if ($stream.ReadByte() -ne -1 -or $session.IsAuthenticated -or $session.HasSelectedCharacter -or
+    try {
+        if ($stream.ReadByte() -ne -1) { throw "Unexpected response to incomplete entry" }
+    } catch {
+        $cause = $_.Exception.GetBaseException()
+        if ($cause -isnot [Net.Sockets.SocketException] -or
+            $cause.SocketErrorCode -ne [Net.Sockets.SocketError]::ConnectionReset) { throw }
+    }
+    $lastId = $session.GetType().GetField("_lastPacketId", [Reflection.BindingFlags]"NonPublic,Instance")
+    if ($lastId.GetValue($session) -ne 2 -or $session.IsAuthenticated -or $session.HasSelectedCharacter -or
         $null -ne $entryWait.GetValue($session)) { throw "Incomplete World entry was not rejected after assembly" }
     Write-Host "[PASS] Original World entry assembled fragmented and combined frames and refused incomplete account data."
 } finally {

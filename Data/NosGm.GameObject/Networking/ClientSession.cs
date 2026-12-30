@@ -324,7 +324,7 @@ namespace NosGm.GameObject
         public void Disconnect()
         {
             StopPacketIngress();
-            Character?.SaveObs?.Dispose();
+            if (HasSelectedCharacter) Character?.SaveObs?.Dispose();
             _client.Disconnect();
         }
 
