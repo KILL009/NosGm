@@ -78,7 +78,7 @@ The two-player test checks mv in both directions, server speed even when
 the request claims 99, private cond, a private tp correction for an
 out-of-bounds destination, and independent SQL positions after reconnect
 and shutdown. PacketInspector expects 14 Login frames (5 replies, 9 denials)
-and 97 World frames including 36 walk requests, one before game_start.
+and 117 World frames including 43 walk requests, one before game_start.
 
 ## Foundation 41.6 — Private entity movement
 
@@ -185,3 +185,19 @@ Fresh SQL readback requires one ledger entry, one transferred item, balances
 130 and 70, and the earlier rewards and material counts intact. This private
 two-player route supports one pending offer, no negotiation or automatic
 expiry, and uses lab_trade commands rather than a retail client protocol.
+
+## Foundation 41.12 — Private NPC shop
+
+The SQL Login fixture links guide 602 to one Shop and ShopItem listing
+for supply 707. The server reads the current Item prices and checks live
+membership within two cells on both axes. Only main slot 7 is used, with
+a limit of 20 plain units. The lab_shop open response includes the latest
+per-character receipt revision. A buy or sell specifies NPC, listing,
+positive quantity and expected revision. The server accepts no price field.
+A serializable transaction locks the receipt range, validates the balance
+and stock, then commits inventory, gold and the next receipt together.
+
+After the player trade the buyer walks to (6,2), spends 30 of 70 gold and
+receives 8 back. Fresh SQL readback checks both receipts, one unit and 48
+gold. The earlier trade balances are verified against TradeOperation.
+This isolated catalog has unlimited vendor stock and no retail client UI.

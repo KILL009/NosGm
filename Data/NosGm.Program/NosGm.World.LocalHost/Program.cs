@@ -198,6 +198,7 @@ try
                         MapX = 6, MapY = 0, IsMoving = true });
                     db.MapNpc.Add(new NosGm.DAL.EF.MapNpc { MapNpcId = 602, MapId = 20001, NpcVNum = 403,
                         MapX = 8, MapY = 4, Dialog = 1 });
+                    LocalShop.Seed(db);
                     var seeded = db.Account.ToList().OrderBy(a => a.Name, StringComparer.Ordinal).ToArray();
                     foreach (int index in new[] { 0, 2 })
                         db.PenaltyLog.Add(new PenaltyLog { AccountId = seeded[index].AccountId, AdminName = "TestKit",
@@ -299,13 +300,14 @@ try
         }
         await using var combat = sqlLogin ? new LocalCombat(actors, catalogView.MonsterId, new LocalRewards(Open, actors)) : null;
         if (sqlLogin) await combat.Rewards.CheckContentionAsync(catalogView.OwnerId);
+        var shop = sqlLogin ? new LocalShop(Open, actors) : null;
         var trade = sqlLogin ? new LocalTrade(Open, actors) : null;
         IModernTcpSession Source(ModernTcpConnection socket)
         {
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
             if (sqlLogin)
             {
-                var packets = new LocalMapPackets(roster, combat, catalogView, trade);
+                var packets = new LocalMapPackets(roster, combat, catalogView, trade, shop);
                 return ModernWorldAdmissionSessions.Create(socket, id, scope, authority,
                     new LocalEntityPolicy(accounts, new LocalCharacterScreen(Open, packets), actors), timing);
             }
@@ -523,6 +525,7 @@ try
                     using var db = Open();
                     if (sqlLogin)
                     {
+                        LocalShop.Verify(db);
                         LocalTrade.Verify(db, catalogView.OwnerId);
                         var stacks = db.ItemInstance.Where(i => i.ItemVNum == LocalRewards.Material).OrderBy(i => i.Slot).ToArray();
                         if (stacks.Length != 2 || stacks.Any(i => i.CharacterId != catalogView.OwnerId || i.Type != InventoryType.Main) ||

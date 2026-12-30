@@ -424,6 +424,24 @@ internal static class LoginRoute
                 await ReadPacket(observer) == $"out 1 {selectedId}", "duplicate start removes pet and owner");
             returning.Close();
             await released(0, next.Session);
+            await Command(observer, b.Session, "18 lab_shop open 602", "cancel 2 0");
+            for (int x = 1; x <= 6; x++)
+                await Command(observer, b.Session, $"{18 + x} walk {x} 1 0 10",
+                    $"mv 1 {observerId} {x} 1 10", $"cond 1 {observerId} 0 0 10");
+            await Command(observer, b.Session, "25 walk 6 2 0 10", $"mv 1 {observerId} 6 2 10",
+                $"cond 1 {observerId} 0 0 10");
+            await Command(observer, b.Session, "26 lab_shop open 601", "cancel 2 0");
+            await Command(observer, b.Session, "27 lab_shop open 602", "shop 602 707 10 4 0 70");
+            await Command(observer, b.Session, "28 lab_shop buy 602 707 3 0 1", "cancel 2 0");
+            await Command(observer, b.Session, "29 lab_shop buy 602 707 8 0", "cancel 2 0");
+            await Command(observer, b.Session, "30 lab_shop buy 602 707 0 0", "cancel 2 0");
+            await Command(observer, b.Session, "31 lab_shop buy 602 707 3 0", "shop_done 1 40", "ivn 1 7.707.3.0");
+            await Command(observer, b.Session, "32 lab_shop buy 602 707 3 0", "cancel 2 0");
+            await Command(observer, b.Session, "33 lab_shop sell 602 706 1 1", "cancel 2 0");
+            await Command(observer, b.Session, "34 lab_shop sell 602 707 4 1", "cancel 2 0");
+            await Command(observer, b.Session, "35 lab_shop sell 602 707 2 1", "shop_done 2 48", "ivn 1 7.707.1.0");
+            await Command(observer, b.Session, "36 lab_shop sell 602 707 2 1", "cancel 2 0");
+            await Command(observer, b.Session, "37 lab_shop open 602", "shop 602 707 10 4 2 48");
             Check(link.Connections > 0, "private Login used authenticated RPC");
             await link.DisconnectAsync();
             Check(await Exchange(await Request(0)) == null, "Login authority outage fails closed");
@@ -438,9 +456,10 @@ internal static class LoginRoute
             await world.WaitForExitAsync(ct);
             var positions = saved.Split('\n').Select(line => line.Trim()).ToHashSet();
             Check(world.ExitCode == 0 && positions.Contains($"SLOT {rows[0].Id} 1 1 0") &&
-                positions.Contains($"SLOT {rows[0].Id} 0 0 0") && positions.Contains($"SLOT {rows[1].Id} 0 0 1"),
+                positions.Contains($"SLOT {rows[0].Id} 0 0 0") && positions.Contains($"SLOT {rows[1].Id} 0 6 2"),
                 "both positions saved independently and unused slot unchanged");
             Check(positions.Contains($"REWARD {observerId} 2 25 701"), "fresh SQL reward readback");
+            Console.WriteLine("[PASS] 41.12 NPC shop range, SQL prices, replay refusal, two receipts, one item and 48 gold.");
             Console.WriteLine("[PASS] 41.11 trade disconnect, bilateral confirmation, replay, one SQL trade and 130+70 gold.");
             Console.WriteLine("[PASS] 41.10 concurrent writers, merge, move, split, delete, replay and SQL balance 25-2=23.");
             Console.WriteLine("[PASS] 41.9 ring, reconnect, attack, mana potion, duplicate rejection and SQL readback.");
