@@ -202,6 +202,9 @@ $handlers = [Reflection.Assembly]::LoadFrom((Join-Path $world "NosGm.Handler.dll
 $entry = $handlers.GetType("NosGm.Handler.PacketHandler.Command.Act4Handler", $true)
 $managerType = $game.GetType('NosGm.GameObject.NetworkManager`1', $true).MakeGenericType(
     $assembly.GetType("NosGm.Core.WorldCryptography", $true))
+$packets = [Reflection.Assembly]::LoadFrom((Join-Path $world "NosGm.Packets.dll"))
+$entryPacket = $packets.GetType("NosGm.Packets.Packets.ClientPackets.NosGmEntryPointPacket", $true)
+$assembly.GetType("NosGm.Core.PacketFactory", $true).GetMethod("Initialize").MakeGenericMethod($entryPacket).Invoke($null, $null)
 $reserve = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $reserve.Start()
 try { $port = $reserve.LocalEndpoint.Port } finally { $reserve.Stop() }
@@ -229,6 +232,19 @@ try {
     if ($session.SessionId -ne 12 -or $session.IsAuthenticated -or $session.HasSelectedCharacter) {
         throw "Original ClientSession did not negotiate the unauthenticated parameter"
     }
+    # The original handler must reject an incomplete three-part entry before account lookup.
+    # Session 12 test vectors from NosTaleWorldCodec.EncodeClientPacket for "1 A" and "2 B".
+    $entryWait = $session.GetType().GetField("_waitForPacketsAmount", [Reflection.BindingFlags]"NonPublic,Instance")
+    $timer.Restart()
+    while ($entryWait.GetValue($session) -ne 3 -and $timer.Elapsed.TotalSeconds -lt 5) { Start-Sleep -Milliseconds 20 }
+    if ($entryWait.GetValue($session) -ne 3) { throw "Entry handler did not request three parts" }
+    $stream = $probe.GetStream()
+    $probe.ReceiveTimeout = 5000
+    $stream.Write([byte[]](79,26,43),0,3)
+    $stream.Write([byte[]](10,75,79,25,43,9,75),0,7)
+    if ($stream.ReadByte() -ne -1 -or $session.IsAuthenticated -or $session.HasSelectedCharacter -or
+        $null -ne $entryWait.GetValue($session)) { throw "Incomplete World entry was not rejected after assembly" }
+    Write-Host "[PASS] Original World entry assembled fragmented and combined frames and refused incomplete account data."
 } finally {
     $probe.Dispose()
     $listener = $managerType.GetField("_modern", [Reflection.BindingFlags]"NonPublic,Instance").GetValue($manager)

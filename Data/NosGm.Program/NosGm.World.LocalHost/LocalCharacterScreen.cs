@@ -67,10 +67,6 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
             var gear = worn.ToDictionary(i => i.EquipmentSlot);
             int ItemAt(EquipmentType slot) => gear.TryGetValue(slot, out var item) ? item.ItemVNum : -1;
             int skin = ItemAt(EquipmentType.WeaponSkin);
-            string equipment = string.Join(".", new[] { ItemAt(EquipmentType.Hat), ItemAt(EquipmentType.Armor),
-                skin >= 0 ? skin : ItemAt(EquipmentType.MainWeapon), ItemAt(EquipmentType.SecondaryWeapon),
-                ItemAt(EquipmentType.Mask), ItemAt(EquipmentType.Fairy), ItemAt(EquipmentType.CostumeSuit),
-                ItemAt(EquipmentType.CostumeHat) });
             int dye = gear.TryGetValue(EquipmentType.Hat, out var hat) && hat.IsColored ? hat.Design : 0;
             // Unlike clist, in carries both the actual weapon and its skin.
             string wornSlots = string.Join(".", new[] { ItemAt(EquipmentType.Hat), ItemAt(EquipmentType.Armor),
@@ -85,10 +81,9 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
                 c.Level, c.HeroLevel, c.Compliment));
             var mates = await db.Mate.AsNoTracking().Where(m => m.CharacterId == c.CharacterId)
                 .OrderBy(m => m.MateId).Select(m => new { m.Skin, m.NpcMonsterVNum }).Take(26).ToArrayAsync(token);
-            string pets = string.Join(".", mates.Select(m => $"{m.Skin}.{m.NpcMonsterVNum}")
-                .Concat(Enumerable.Repeat("-1", 26 - mates.Length)));
-            packets.Add($"clist {c.Slot} {c.Name} 0 {appearance} 0 " +
-                $"{c.Class} {c.Level} {c.HeroLevel} {equipment} {c.JobLevel}  1 1 {pets} {dye} 0");
+            string row = CharacterListRow.Fields(c.Slot, c.Name, appearance, (byte)c.Class,
+                c.Level, c.HeroLevel, c.JobLevel, ItemAt, dye, mates.Select(m => $"{m.Skin}.{m.NpcMonsterVNum}"));
+            packets.Add($"clist {row}");
         }
         transaction.Commit();
         packets.Add("clist_end");
