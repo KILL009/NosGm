@@ -193,3 +193,45 @@ public static class WorldBridgeProbe
 '@
 [WorldBridgeProbe]::Run()
 Write-Host "[PASS] Framework World bridge: loopback, ordered frames, original packet layout and single detach."
+
+# Load the real World binaries without starting the World executable, its
+# external services or a credential exchange. No gameplay is authorized.
+$world = (Resolve-Path -LiteralPath "bin/Release/World").Path
+$game = [Reflection.Assembly]::LoadFrom((Join-Path $world "NosGm.GameObject.dll"))
+$handlers = [Reflection.Assembly]::LoadFrom((Join-Path $world "NosGm.Handler.dll"))
+$entry = $handlers.GetType("NosGm.Handler.PacketHandler.Command.Act4Handler", $true)
+$managerType = $game.GetType('NosGm.GameObject.NetworkManager`1', $true).MakeGenericType(
+    $assembly.GetType("NosGm.Core.WorldCryptography", $true))
+$reserve = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$reserve.Start()
+try { $port = $reserve.LocalEndpoint.Port } finally { $reserve.Stop() }
+$manager = $managerType.GetMethod("StartLoopbackWorld").Invoke($null, @([int]$port, $entry))
+$probe = [Net.Sockets.TcpClient]::new()
+try {
+    $sessions = $managerType.BaseType.GetField("_sessions", [Reflection.BindingFlags]"NonPublic,Instance").GetValue($manager)
+    $probe.Connect([Net.IPAddress]::Loopback, $port)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($sessions.IsEmpty -and $timer.Elapsed.TotalSeconds -lt 8) { Start-Sleep -Milliseconds 20 }
+    if ($sessions.Count -ne 1) { throw "Original World session did not attach" }
+    $session = @($sessions.Values)[0]
+    if ($session.ListeningPort -ne $port -or $session.IsAuthenticated -or $session.HasSelectedCharacter) {
+        throw "Unexpected initial World session state"
+    }
+    $registered = @($session.HandlerMethods.Values | ForEach-Object { $_.ParentHandler.GetType().Name })
+    foreach ($name in @("WalkPacketHandler","UseSkillPacketHandler","GetPacketHandler","WearPacketHandler",
+        "ExchangeRequestPacketHandler","BuyPacketHandler","SellPacketHandler","SayPacketHandler",
+        "WhisperPacketHandler","GroupSayPacketHandler","PJoinPacketHandler","PLeavePacketHandler")) {
+        if ($name -notin $registered) { throw "Original handler not registered: $name" }
+    }
+    $probe.GetStream().Write([byte[]](1,0x50,0x65,14),0,4)
+    $timer.Restart()
+    while ($session.SessionId -eq 0 -and $timer.Elapsed.TotalSeconds -lt 5) { Start-Sleep -Milliseconds 20 }
+    if ($session.SessionId -ne 12 -or $session.IsAuthenticated -or $session.HasSelectedCharacter) {
+        throw "Original ClientSession did not negotiate the unauthenticated parameter"
+    }
+} finally {
+    $probe.Dispose()
+    $manager.StopServer()
+}
+if (-not $sessions.IsEmpty) { throw "World manager retained a disconnected session" }
+Write-Host "[PASS] Original World ClientSession, 12 original handler registrations, pre-auth parameter and disconnect."

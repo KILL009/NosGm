@@ -220,11 +220,23 @@ namespace NosGm.World
             NetworkManager<WorldCryptography> networkManager = null;
 
             string ipAddress = ServerConfiguration.IPAddress;
+            bool labTcp = Environment.GetEnvironmentVariable("NOSGM_LAB_WORLD_TRANSPORT") == "modern-loopback";
+            if (labTcp && (ipAddress != "127.0.0.1" || ServerConfiguration.SessionLimit < 1 ||
+                ServerConfiguration.SessionLimit > 128))
+                throw new InvalidOperationException("Local TCP requires 127.0.0.1 and a session limit of 1 to 128.");
 
         portloop:
             try
             {
-                networkManager = new NetworkManager<WorldCryptography>(ipAddress, _port, typeof(Act4Handler), typeof(LoginCryptography), true);
+                if (labTcp)
+                {
+                    networkManager = NetworkManager<WorldCryptography>.StartLoopbackWorld(_port, typeof(Act4Handler));
+                    Logger.Info("World listening on local TCP with original packet handlers.");
+                }
+                else
+                {
+                    networkManager = new NetworkManager<WorldCryptography>(ipAddress, _port, typeof(Act4Handler), typeof(LoginCryptography), true);
+                }
             }
             catch (SocketException ex)
             {

@@ -11,7 +11,12 @@ The existing Framework World can explicitly call
 instead of constructing its SCS listener in an isolated process. The factory
 binds IPv4 loopback only. Use the same World handler type as the existing host.
 It must not run beside another manager in the same process because session
-and game services have shared static state. Existing startup is unchanged.
+and game services have shared static state. Default startup is unchanged. For an isolated original World process only,
+set NOSGM_LAB_WORLD_TRANSPORT=modern-loopback with the configured IP
+127.0.0.1 and a session limit from 1 through 128. Invalid settings reject
+startup. Unset the variable to return to SCS. Use a disposable environment
+for all services. The switch changes the listener only and does not isolate
+the configured database, Master or plugins.
 
 The shared ModernTcpServer and ModernTcpConnection own the socket, initial
 parameter buffering, rate checks, bounded priority queues and shutdown.
