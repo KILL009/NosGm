@@ -231,6 +231,8 @@ try {
     }
 } finally {
     $probe.Dispose()
+    $listener = $managerType.GetField("_modern", [Reflection.BindingFlags]"NonPublic,Instance").GetValue($manager)
+    if (-not $listener.StopAsync().Wait(10000)) { throw "Original World did not drain within 10 seconds" }
     $manager.StopServer()
 }
 if (-not $sessions.IsEmpty) { throw "World manager retained a disconnected session" }

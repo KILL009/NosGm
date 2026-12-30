@@ -202,6 +202,10 @@ namespace NosGm.GameObject
         {
             StopPacketIngress();
 
+            // SetCharacter owns the subscriptions. A pre-entry disconnect
+            // has no remote identity or events to release.
+            if (Account == null && !HasSelectedCharacter) return;
+
             // unregister from WCF events
             CommunicationServiceClient.Instance.CharacterConnectedEvent -= OnOtherCharacterConnected;
             CommunicationServiceClient.Instance.CharacterDisconnectedEvent -= OnOtherCharacterDisconnected;
