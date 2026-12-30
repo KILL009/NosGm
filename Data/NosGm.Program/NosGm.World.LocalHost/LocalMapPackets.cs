@@ -61,6 +61,12 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
     public async ValueTask<bool> PickupAsync(ModernTcpConnection connection, string frame, CancellationToken token)
     {
         var fields = frame.Split(' ');
+        if (fields is [_, "lab_move" or "lab_delete", ..])
+        {
+            var packets = await combat.Rewards.StackAsync(player, fields, token) ?? new[] { "cancel 2 0" };
+            var sender = new WorldCryptography();
+            return await connection.SendCriticalAsync(packets.SelectMany(p => sender.Encrypt(p)).ToArray());
+        }
         if (fields is [_, "wear", "0"] or [_, "remove", "7"] or [_, "use", "1", "1"])
         {
             var packets = await combat.Rewards.UseAsync(player, fields[1], token) ?? new[] { "cancel 2 0" };

@@ -178,6 +178,7 @@ try
                         db.ItemInstance.Add(new NosGm.DAL.EF.ItemInstance { Id = Guid.NewGuid(), Character = owner,
                             Item = item, ItemVNum = number, Type = type, Slot = slot, Amount = 1 });
                     }
+                    LocalRewards.SeedStacks(db, hero);
                     Give(hero, LocalRewards.Ring, InventoryType.Equipment, 0, EquipmentType.Ring);
                     Give(db.Character.Single(c => c.Name == "LabHero001"), LocalRewards.Potion, InventoryType.Main, 1, default);
                     Equip(301, EquipmentType.Hat);
@@ -296,6 +297,7 @@ try
             catalogView = LocalEntityCatalog.Read(db);
         }
         await using var combat = sqlLogin ? new LocalCombat(actors, catalogView.MonsterId, new LocalRewards(Open, actors)) : null;
+        if (sqlLogin) await combat.Rewards.CheckContentionAsync(catalogView.OwnerId);
         IModernTcpSession Source(ModernTcpConnection socket)
         {
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
@@ -519,6 +521,11 @@ try
                     using var db = Open();
                     if (sqlLogin)
                     {
+                        var stacks = db.ItemInstance.Where(i => i.ItemVNum == LocalRewards.Material).OrderBy(i => i.Slot).ToArray();
+                        if (stacks.Length != 2 || stacks.Any(i => i.CharacterId != catalogView.OwnerId || i.Type != InventoryType.Main) ||
+                            stacks[0].Slot != 3 || stacks[0].Amount != 20 || stacks[1].Slot != 4 || stacks[1].Amount != 3 ||
+                            db.Database.SqlQuery<int>("SELECT Revision FROM dbo.LocalStackVersion").Single() != 6)
+                            throw new InvalidOperationException("Private stack conservation");
                         var ring = db.ItemInstance.Single(i => i.ItemVNum == LocalRewards.Ring);
                         if (ring.CharacterId != db.Character.Single(c => c.Name == "LabSecond").CharacterId ||
                             ring.Type != InventoryType.Equipment || ring.Slot != 0 || ring.Amount != 1 ||

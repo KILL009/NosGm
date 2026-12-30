@@ -224,11 +224,15 @@ internal static class LoginRoute
                 {
                     if (expectedX == 0)
                         Check(await ReadPacket(client) == "ivn 0 0.704.1.0", "ring in bag");
+                    Check(await ReadPacket(client) == (expectedX == 0
+                        ? "ivn 1 2.705.11.0 3.705.14.0" : "ivn 1 3.705.20.0 4.705.3.0"), "material snapshot");
                     string ring = expectedX == 0 ? "" : " 7.704.1.0";
                     Check(await ReadPacket(client) == $"ivn 8 0.302.1.0 2.301.1.0{ring} 15.303.1.0",
                         "SQL worn inventory");
                 }
                 else Check(await ReadPacket(client) == "ivn 1 1.702.1.0", "private potion");
+                Check(await ReadPacket(client) == (index == 1 ? "lab_rev 0" : expectedX == 0 ? "lab_rev 1" : "lab_rev 6"),
+                    "private material revision");
                 Check(await ReadPacket(client) == (expectedX == 0 ? "lab_atk 10" : "lab_atk 15"),
                     "attack rebuilt on admission");
                 if (index == 1)
@@ -362,6 +366,17 @@ internal static class LoginRoute
             await Command(observer, b.Session, "11 use 1 1", "cancel 2 0");
             await Command(first, a.Session, "41 wear 0", "ivn 0 0.-1.0.0", "ivn 8 7.704.1.0", "lab_atk 15");
             await Command(first, a.Session, "42 wear 0", "cancel 2 0");
+            await Command(observer, b.Session, "12 lab_delete 0 0 1", "cancel 2 0");
+            await Command(first, a.Session, "43 lab_move 1 2 3 7", "cancel 2 0");
+            await Command(first, a.Session, "44 lab_move 1 2 3 6", "ivn 1 2.705.5.0 3.705.20.0", "lab_rev 2");
+            await Command(first, a.Session, "45 lab_move 2 2 48 5", "cancel 2 0");
+            await Command(first, a.Session, "46 lab_move 2 2 4 5", "ivn 1 2.-1.0.0 4.705.5.0", "lab_rev 3");
+            await Command(first, a.Session, "47 lab_move 3 4 5 2", "ivn 1 4.705.3.0 5.705.2.0", "lab_rev 4");
+            await Command(first, a.Session, "48 lab_delete 4 5 3", "cancel 2 0");
+            await Command(first, a.Session, "49 lab_delete 4 5 0", "cancel 2 0");
+            await Command(first, a.Session, "50 lab_delete 4 5 1", "ivn 1 5.705.1.0", "lab_rev 5");
+            await Command(first, a.Session, "51 lab_delete 4 5 1", "cancel 2 0");
+            await Command(first, a.Session, "52 lab_delete 5 5 1", "ivn 1 5.-1.0.0", "lab_rev 6");
             first.Close();
             Check(await ReadPacket(observer) == "out 2 2000001", "pet leaves before owner");
             Check(await ReadPacket(observer) == $"out 1 {selectedId}", "first departure");
@@ -373,8 +388,9 @@ internal static class LoginRoute
             Check(await ReadPacket(observer) == Spawn(selectedId, 1, 0), "reentry at saved position");
             Check(await ReadPacket(observer) == Pet(1), "pet rejoins with owner");
             await Command(returning, next.Session, "5 remove 7", "ivn 8 7.-1.0.0", "ivn 0 0.704.1.0", "lab_atk 10");
+            await Command(returning, next.Session, "6 lab_delete 5 4 1", "cancel 2 0");
             await returning.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(next.Session,
-                "6 game_start"), ct);
+                "7 game_start"), ct);
             await ExpectClosed(returning, "duplicate game_start");
             Check(await ReadPacket(observer) == "out 2 2000001" &&
                 await ReadPacket(observer) == $"out 1 {selectedId}", "duplicate start removes pet and owner");
@@ -397,6 +413,7 @@ internal static class LoginRoute
                 positions.Contains($"SLOT {rows[0].Id} 0 0 0") && positions.Contains($"SLOT {rows[1].Id} 0 0 1"),
                 "both positions saved independently and unused slot unchanged");
             Check(positions.Contains($"REWARD {observerId} 2 25 701"), "fresh SQL reward readback");
+            Console.WriteLine("[PASS] 41.10 concurrent writers, merge, move, split, delete, replay and SQL balance 25-2=23.");
             Console.WriteLine("[PASS] 41.9 ring, reconnect, attack, mana potion, duplicate rejection and SQL readback.");
             Console.WriteLine("[PASS] 41.8 XP, level, owned drop, denied duplicate and foreign claims, SQL inventory.");
             await released(1, b.Session);

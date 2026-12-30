@@ -151,3 +151,20 @@ route only. Committed item changes survive reconnect within this run. Mana
 is transient. If a session ends after SQL commits but before the map applies
 the potion, the consumed item stays spent. The private packet subset has
 not been validated against a retail client.
+
+## Foundation 41.10 — Private material stacks
+
+Only the disposable SQL Login scenario gives LabSecond material 705. Main
+slots 0–47 accept up to 20 units per stack. The private commands are
+`lab_move revision from to amount` and `lab_delete revision from amount`.
+The authenticated character supplies the owner. A conditional SQL revision
+update and all slot changes commit together. Invalid requests roll back,
+including the revision. A fresh snapshot includes lab_rev. This revision
+covers the material commands only, not equipment or potion use.
+
+Two independent contexts request the same merge before admission. Exactly
+one must commit. The TCP probe verifies the resulting 11 and 14 units,
+merges to the limit, moves and splits, deletes two units, and rejects
+invalid counts, overflow, slot 48 and stale revisions across reconnect.
+A fresh context checks exactly two stacks (20 and 3) with revision 6.
+This is a fixture for unmodified material, not a generic item copier.
