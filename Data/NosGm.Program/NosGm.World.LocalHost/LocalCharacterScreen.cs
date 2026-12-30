@@ -116,7 +116,7 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
             connection.Disconnect();
             return;
         }
-        var inventory = await MapPackets.ActivateAsync(character, token);
+        var inventory = await MapPackets.ActivateAsync(character, connection, token);
         // Ordinary base-map fixtures, with no family, transformation or friends.
         string[] packets =
         {

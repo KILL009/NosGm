@@ -168,3 +168,20 @@ merges to the limit, moves and splits, deletes two units, and rejects
 invalid counts, overflow, slot 48 and stale revisions across reconnect.
 A fresh context checks exactly two stacks (20 and 3) with revision 6.
 This is a fixture for unmodified material, not a generic item copier.
+
+## Foundation 41.11 — Private bilateral trade
+
+The SQL Login fixture embeds the repository TradeOperation migration and applies
+it only in the disposable catalog. The seller offers one item 706 in main slot
+6 at a fixed price of 30 gold. The buyer must have that slot free. Both receive
+the same terms and server-generated operation ID. Only the buyer accepts.
+Each live participant confirms once. Closing a session before the second
+confirmation cancels the pending offer. After both confirmations, the existing
+runtime trade commit decides the result even if the TCP receipt is lost.
+
+The probe disconnects a seller after one confirmation, checks the item on
+reentry, rejects the old operation ID and repeats confirmation after success.
+Fresh SQL readback requires one ledger entry, one transferred item, balances
+130 and 70, and the earlier rewards and material counts intact. This private
+two-player route supports one pending offer, no negotiation or automatic
+expiry, and uses lab_trade commands rather than a retail client protocol.

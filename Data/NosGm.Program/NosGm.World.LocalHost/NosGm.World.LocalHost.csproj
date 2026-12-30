@@ -13,6 +13,7 @@
     <Error Text="The isolated World pilot requires the modern .NET 11 profile." />
   </Target>
   <ItemGroup>
+    <EmbeddedResource Include="../../../Database/Migrations/20260720_TradeOperation.sql" LogicalName="TradeOperation.sql" />
     <ProjectReference Include="../NosGm.World.Runtime/NosGm.World.Runtime.csproj" />
   </ItemGroup>
 </Project>

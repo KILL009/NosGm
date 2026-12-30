@@ -37,7 +37,7 @@ internal sealed record LocalEntityCatalog(string Guide, int MonsterId, long Mate
 }
 
 internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView> roster,
-    LocalCombat combat, LocalEntityCatalog catalog)
+    LocalCombat combat, LocalEntityCatalog catalog, LocalTrade trade)
 {
     private readonly WorldCryptography codec = new();
     private readonly HashSet<long> visible = new();
@@ -49,18 +49,23 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
     private long sequence;
     private (int Hp, int Mp)? lastStats;
 
-    public async Task<string[]> ActivateAsync(NosGm.DAL.WorldCharacterBootstrap character, CancellationToken token)
+    public async Task<string[]> ActivateAsync(NosGm.DAL.WorldCharacterBootstrap character, ModernTcpConnection connection, CancellationToken token)
     {
         var bag = await combat.Rewards.SnapshotAsync(self, token);
         player = combat.Join(character, self != catalog.OwnerId, bag.Attack);
+        await trade.JoinAsync(player, connection, token);
         return bag.Packets;
     }
+
+    public ValueTask LeaveTradeAsync() => trade.LeaveAsync(player);
 
     public bool TryAttack(string frame) => combat.Attack(player, frame, ref sequence);
 
     public async ValueTask<bool> PickupAsync(ModernTcpConnection connection, string frame, CancellationToken token)
     {
         var fields = frame.Split(' ');
+        if (fields is [_, "lab_trade", ..])
+            return await trade.HandleAsync(player, connection, fields, token);
         if (fields is [_, "lab_move" or "lab_delete", ..])
         {
             var packets = await combat.Rewards.StackAsync(player, fields, token) ?? new[] { "cancel 2 0" };
