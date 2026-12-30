@@ -67,7 +67,7 @@ internal class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
     public ValueTask ClosedAsync(ModernTcpConnection connection, TcpCloseReason reason, Result releaseResult)
     {
         FinishEntry();
-        return screen == null ? ValueTask.CompletedTask : screen.MapPackets.LeaveTradeAsync();
+        return screen == null ? ValueTask.CompletedTask : screen.MapPackets.LeaveAsync();
     }
 
     public ReadOnlyMemory<byte> EncodeMapUpdate(WorldMapUpdate update)
@@ -84,10 +84,12 @@ internal class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
 // Opt in only for the private Login route. Other policies receive player updates alone.
 internal sealed class LocalEntityPolicy(IReadOnlyDictionary<string, long> accounts,
     LocalCharacterScreen screen, WorldMapEntityRuntime actors)
-    : LocalPolicy(accounts, screen: screen), IModernCombatInput, IModernPickupInput
+    : LocalPolicy(accounts, screen: screen), IModernCombatInput, IModernPickupInput, IModernChatInput
 {
     public ValueTask<bool> PickupAsync(ModernTcpConnection connection, string frame, CancellationToken token) =>
         Packets.PickupAsync(connection, frame, token);
+    public ValueTask<bool> ChatAsync(string frame, CancellationToken token) =>
+        Packets.ChatAsync(frame, token);
     public bool TryAttack(string orderedFrame) => Packets.TryAttack(orderedFrame);
     public bool SuppressUnchangedEntities => true;
     public WorldMapEntityRuntime ResolveEntityRuntime(WorldMapDefinition map) =>

@@ -78,7 +78,7 @@ The two-player test checks mv in both directions, server speed even when
 the request claims 99, private cond, a private tp correction for an
 out-of-bounds destination, and independent SQL positions after reconnect
 and shutdown. PacketInspector expects 14 Login frames (5 replies, 9 denials)
-and 117 World frames including 43 walk requests, one before game_start.
+and 126 World frames including 43 walk requests, one before game_start.
 
 ## Foundation 41.6 — Private entity movement
 
@@ -201,3 +201,23 @@ After the player trade the buyer walks to (6,2), spends 30 of 70 gold and
 receives 8 back. Fresh SQL readback checks both receipts, one unit and 48
 gold. The earlier trade balances are verified against TradeOperation.
 This isolated catalog has unlimited vendor stock and no retail client UI.
+
+## Foundation 41.13 — Private chat
+
+Only the SQL Login policy opts into lab_chat after game_start. Map delivery
+includes the sender and same-map peers. Channel delivery includes every
+connected character in the channel hub. A pm names a character ID and sends
+text to that online recipient only. The sender receives a delivery status.
+The server supplies the sender ID from the current combat handle.
+
+The private wire accepts 1–80 printable ASCII characters without surrounding
+spaces. One rolling budget per character allows four attempts in ten seconds,
+including malformed requests and offline whispers. Rejoining the same host
+retains that budget. The fixed lab roster bounds the timestamp queues.
+The router keeps no chat history. It does not provide offline delivery,
+cross-process routing, moderation tools or retail client support.
+
+A deterministic in-process check covers three recipients, two maps, an
+isolated channel, stale departure, reconnect and clock expiry. The two-player
+TCP probe checks sender identity, private acknowledgment, map and channel
+delivery, invalid input, offline refusal and burst limiting.

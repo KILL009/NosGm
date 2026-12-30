@@ -300,6 +300,8 @@ try
         }
         await using var combat = sqlLogin ? new LocalCombat(actors, catalogView.MonsterId, new LocalRewards(Open, actors)) : null;
         if (sqlLogin) await combat.Rewards.CheckContentionAsync(catalogView.OwnerId);
+        if (sqlLogin) await LocalChat.VerifyAsync();
+        var chat = sqlLogin ? new LocalChat(TimeProvider.System) : null;
         var shop = sqlLogin ? new LocalShop(Open, actors) : null;
         var trade = sqlLogin ? new LocalTrade(Open, actors) : null;
         IModernTcpSession Source(ModernTcpConnection socket)
@@ -307,7 +309,7 @@ try
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
             if (sqlLogin)
             {
-                var packets = new LocalMapPackets(roster, combat, catalogView, trade, shop);
+                var packets = new LocalMapPackets(roster, combat, catalogView, trade, shop, chat);
                 return ModernWorldAdmissionSessions.Create(socket, id, scope, authority,
                     new LocalEntityPolicy(accounts, new LocalCharacterScreen(Open, packets), actors), timing);
             }
