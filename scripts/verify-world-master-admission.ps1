@@ -47,6 +47,13 @@ try {
     $map = [NosGm.DAL.EF.Map]::new()
     $map.MapId = 1
     $map.Name = 'Admission'
+    $map.GridMapId = 1
+    # Original Map format: little-endian dimensions and row-major collision bytes.
+    $grid = [byte[]]::new(4+16*16)
+    $grid[0] = 16
+    $grid[2] = 16
+    $grid[4+9*16+7] = 1
+    $map.Data = $grid
     $null = $context.Map.Add($map)
     $null = $context.Account.Add($account)
     $null = $context.SaveChanges()
@@ -71,6 +78,12 @@ $active = $dao.LoadBySlot($id,0)
 if ($null -eq $active -or $active.Name -ne 'SqlHero0' -or $active.MapId -ne 1 -or
     $active.MapX -ne 8 -or $active.MapY -ne 9 -or $null -ne $dao.LoadBySlot($id,1) -or
     $null -ne $dao.LoadBySlot(($id+1),0)) { throw 'SQL slot, owner or saved location mismatch' }
+
+$saved = [NosGm.DAL.DAOFactory]::MapDAO.LoadById($active.MapId)
+$zone = [NosGm.GameObject.Map]::new($saved.MapId,$saved.GridMapId,$saved.Data)
+if ($zone.IsBlockedZone($active.MapX,$active.MapY) -or !$zone.IsBlockedZone(7,9)) {
+    throw 'Original World map rejected the saved tile or missed its blocked neighbor'
+}
 
 # Session 12 uses the first client framing mode. Reuse the original World
 # codec for the packet body and apply that session's byte offset.
@@ -161,6 +174,20 @@ try {
     $timer.Restart()
     while ($timer.Elapsed.TotalSeconds -lt 12) {
         if ($sessions.IsEmpty -and $state.CharacterScreenSessions.Count -eq 0 -and !$rpc.IsAccountSessionRegistered($id,12)) {
+            # Separate RPC contract check. Do not mark the World session selected.
+            $rpc.RegisterAccountLogin($id,13,'127.0.0.1')
+            try {
+                if (!$rpc.ConnectAccount($state.WorldId,$id,13) -or
+                    !$rpc.ConnectCharacter($state.WorldId,$id,13,$active.CharacterId)) {
+                    throw 'Original Master rejected the SQL-backed character'
+                }
+                $online = $rpc.RetrieveOnlineCharacters($active.CharacterId)
+                if ($online.Length -ne 1 -or $online[0][0] -ne $active.CharacterId) {
+                    throw 'Master online list mismatch'
+                }
+                $rpc.DisconnectCharacter($state.WorldId,$id,13,$active.CharacterId)
+            } finally { $rpc.DisconnectAccount($id,13,$false) }
+            if ($rpc.IsAccountSessionRegistered($id,13)) { throw 'Master kept the active test registration' }
             'WORLD_MASTER_ADMISSION_OK'
             return
         }

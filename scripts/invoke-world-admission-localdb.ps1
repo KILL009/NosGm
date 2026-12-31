@@ -34,7 +34,7 @@ public class WorldAdmissionHost {
             foreach (var item in ps.Invoke())
                 if (item != null && item.ToString() == "WORLD_MASTER_ADMISSION_OK") passed = true;
             foreach (var error in ps.Streams.Error) {
-                Console.Error.WriteLine(error.InvocationInfo.PositionMessage);
+                Console.Error.WriteLine(error.ScriptStackTrace);
                 Console.Error.WriteLine(error.Exception);
             }
             return passed && !ps.HadErrors ? 0 : 1;
@@ -58,10 +58,13 @@ public class WorldAdmissionHost {
   </entityFramework>
 </configuration>
 "@ | Set-Content -LiteralPath "$exe.config" -Encoding UTF8
-    $child = Start-Process -FilePath $exe -ArgumentList $instance -WorkingDirectory (Get-Location).Path -NoNewWindow -PassThru
+    $start = [Diagnostics.ProcessStartInfo]::new($exe,$instance)
+    $start.WorkingDirectory = (Get-Location).Path
+    $start.UseShellExecute = $false
+    $child = [Diagnostics.Process]::Start($start)
     if (!$child.WaitForExit(180000)) { throw 'World SQL admission timed out' }
     if ($child.ExitCode -ne 0) { throw "World SQL admission failed ($($child.ExitCode))" }
-    Write-Host '[PASS] Original SQL account and character list, Master RPC, replay refusal, inactive selection and teardown.'
+    Write-Host '[PASS] Original SQL account, character list, inactive selection, teardown, active Master registration and saved map tile.'
 } finally {
     if ($child -and !$child.HasExited) { $child.Kill(); $child.WaitForExit() }
     Remove-Item -LiteralPath $exe,"$exe.config" -Force -ErrorAction SilentlyContinue
