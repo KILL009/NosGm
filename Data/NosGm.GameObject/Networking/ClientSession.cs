@@ -363,7 +363,7 @@ namespace NosGm.GameObject
             return CompleteAccountRegistration(accepted, account, preserveAccountRegistrationOnDisconnect);
         }
 
-        private bool CompleteAccountRegistration(bool accepted, Account account, bool preserve)
+        private bool CompleteAccountRegistration(bool accepted, Account account, bool preserveAccountRegistrationOnDisconnect)
         {
             if (!accepted) return false;
 
@@ -372,14 +372,14 @@ namespace NosGm.GameObject
                 if (_receiveIngressStopped == 0 && IsConnected && !IsDisposing)
                 {
                     Account = account;
-                    PreserveAccountRegistrationOnDisconnect = preserve;
+                    PreserveAccountRegistrationOnDisconnect = preserveAccountRegistrationOnDisconnect;
                     IsAuthenticated = true;
                     return true;
                 }
             }
 
             // The socket closed during the RPC. Teardown never saw this account.
-            CommunicationServiceClient.Instance.DisconnectAccount(account.AccountId, SessionId, preserve);
+            CommunicationServiceClient.Instance.DisconnectAccount(account.AccountId, SessionId, preserveAccountRegistrationOnDisconnect);
             return false;
         }
 
