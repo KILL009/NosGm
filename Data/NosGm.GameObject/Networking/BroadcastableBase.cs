@@ -161,7 +161,10 @@ namespace NosGm.GameObject
         internal void UnregisterSession(ClientSession session)
         {
             // Teardown may arrive after a replacement registered for the same ID.
-            if (_sessions.Remove(session)) LastUnregister = DateTime.Now;
+            if (!_sessions.Remove(session)) return;
+            if (session.HasCurrentMapInstance && ReferenceEquals(session.CurrentMapInstance, this) && _sessions.Count == 0)
+                session.CurrentMapInstance.IsSleeping = true;
+            LastUnregister = DateTime.Now;
         }
 
         public void UnregisterSession(long characterId)

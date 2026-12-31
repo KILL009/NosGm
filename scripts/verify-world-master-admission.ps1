@@ -199,7 +199,11 @@ try {
                 $null -eq $state.GetSessionByCharacterId($active.CharacterId) -and !$rpc.IsAccountSessionRegistered($id,12)) { break }
             Start-Sleep -Milliseconds 100
         }
-        if ($timer.Elapsed.TotalSeconds -ge 15) { throw "World or Master retained slot $slot" }
+        if ($timer.Elapsed.TotalSeconds -ge 15) {
+            $inWorld = $null -ne $state.GetSessionByCharacterId($active.CharacterId)
+            $inMaster = $rpc.IsAccountSessionRegistered($id,12)
+            throw "Retained slot $slot TCP=$($sessions.Count) screens=$($state.CharacterScreenSessions.Count) world=$inWorld master=$inMaster"
+        }
     }
     'WORLD_MASTER_ADMISSION_OK'
 } finally {

@@ -214,77 +214,86 @@ namespace NosGm.GameObject
             CommunicationServiceClient.Instance.CharacterConnectedEvent -= OnOtherCharacterConnected;
             CommunicationServiceClient.Instance.CharacterDisconnectedEvent -= OnOtherCharacterDisconnected;
 
-            // do everything necessary before removing client, DB save, Whatever
-            if (HasSelectedCharacter)
+            try
             {
-                MapInstance mapInstance = ServerManager.GetMapInstanceByMapId(1);
-
-                MapNpc npc = mapInstance.Npcs.Find(n => n.OwnerZ == Character);
-
-                if (npc != null)
+                if (HasSelectedCharacter) DisposeSelectedCharacter();
+            }
+            finally
+            {
+                // Character.Dispose may fail before game_start has attached a map.
+                // Release the exact World registration even on that path.
+                try
                 {
-                    mapInstance?.Broadcast(StaticPacketHelper.Out(UserType.Npc, npc.MapNpcId));
-                    mapInstance?.RemoveNpc(npc);
-                }
-                Character.Dispose();
-                
-                //LOGGER($"[DISCONNECT] {Character.Name} logged out");
-                PlayerCountThread.UpdatePlayerCount(PlayerCountType.Decreased);
-
-                if (Character.MapInstance?.MapInstanceType == MapInstanceType.TimeSpaceInstance || Character.MapInstance?.MapInstanceType == MapInstanceType.RaidInstance)
-                {
-                    Character.MapInstance.InstanceBag.DeadList.Add(Character.CharacterId);
-                    if (Character.MapInstance.MapInstanceType == MapInstanceType.RaidInstance)
+                    if (HasSelectedCharacter)
                     {
-                        Character?.Group?.Sessions?.ForEach(s =>
+                        ServerManager.Instance.UnregisterSession(this);
+                        CurrentMapInstance?.UnregisterSession(this);
+                        CurrentMapInstance = null;
+                        CommunicationServiceClient.Instance.DisconnectCharacter(ServerManager.Instance.WorldId, Character.CharacterId);
+                    }
+                }
+                finally
+                {
+                    if (Account != null)
+                    {
+                        CommunicationServiceClient.Instance.DisconnectAccount(
+                            Account.AccountId,
+                            SessionId,
+                            PreserveAccountRegistrationOnDisconnect);
+                    }
+                }
+            }
+        }
+
+        private void DisposeSelectedCharacter()
+        {
+            MapInstance mapInstance = ServerManager.GetMapInstanceByMapId(1);
+
+            MapNpc npc = mapInstance?.Npcs?.Find(n => n.OwnerZ == Character);
+
+            if (npc != null)
+            {
+                mapInstance?.Broadcast(StaticPacketHelper.Out(UserType.Npc, npc.MapNpcId));
+                mapInstance?.RemoveNpc(npc);
+            }
+            Character.Dispose();
+
+            //LOGGER($"[DISCONNECT] {Character.Name} logged out");
+            PlayerCountThread.UpdatePlayerCount(PlayerCountType.Decreased);
+
+            if (Character.MapInstance?.MapInstanceType == MapInstanceType.TimeSpaceInstance || Character.MapInstance?.MapInstanceType == MapInstanceType.RaidInstance)
+            {
+                Character.MapInstance.InstanceBag.DeadList.Add(Character.CharacterId);
+                if (Character.MapInstance.MapInstanceType == MapInstanceType.RaidInstance)
+                {
+                    Character?.Group?.Sessions?.ForEach(s =>
+                    {
+                        if (s?.Character != null)
                         {
-                            if (s?.Character != null)
-                            {
-                                s.SendPacket(s.Character.Group.GeneraterRaidmbf(s));
-                                s.SendPacket(s.Character.Group.GenerateRdlst());
-                            }
-                        });
-                    }
+                            s.SendPacket(s.Character.Group.GeneraterRaidmbf(s));
+                            s.SendPacket(s.Character.Group.GenerateRdlst());
+                        }
+                    });
                 }
-                if (Character?.Miniland != null)
-                {
-                    ServerManager.RemoveMapInstance(Character.Miniland.MapInstanceId);
-                }
-
-                Character.CloseExchangeOrTrade();
-
-                foreach (Mate mate in Character.Mates)
-                {
-                    if (!mate.IsTeamMember)
-                    {
-                        continue;
-                    }
-
-                    CurrentMapInstance?.Broadcast(mate.GenerateOut());
-                }
-
-                CurrentMapInstance?.Broadcast(this, StaticPacketHelper.Out(UserType.Player, this.Character.CharacterId), ReceiverType.AllExceptMe);
-
-                // disconnect client
-                CommunicationServiceClient.Instance.DisconnectCharacter(ServerManager.Instance.WorldId, Character.CharacterId);
-
-                // unregister from map if registered
-                if (CurrentMapInstance != null)
-                {
-                    CurrentMapInstance.UnregisterSession(Character.CharacterId);
-                    CurrentMapInstance = null;
-                }
-                // SetCharacter registers before game_start attaches the map.
-                ServerManager.Instance.UnregisterSession(this);
             }
-
-            if (Account != null)
+            if (Character?.Miniland != null)
             {
-                CommunicationServiceClient.Instance.DisconnectAccount(
-                    Account.AccountId,
-                    SessionId,
-                    PreserveAccountRegistrationOnDisconnect);
+                ServerManager.RemoveMapInstance(Character.Miniland.MapInstanceId);
             }
+
+            Character.CloseExchangeOrTrade();
+
+            foreach (Mate mate in Character.Mates)
+            {
+                if (!mate.IsTeamMember)
+                {
+                    continue;
+                }
+
+                CurrentMapInstance?.Broadcast(mate.GenerateOut());
+            }
+
+            CurrentMapInstance?.Broadcast(this, StaticPacketHelper.Out(UserType.Player, this.Character.CharacterId), ReceiverType.AllExceptMe);
         }
 
         public void PrepareDisconnection()
