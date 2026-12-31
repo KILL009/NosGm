@@ -1,4 +1,5 @@
 # Windows Release integration probe. Run in a disposable process only.
+param([Parameter(Mandatory)][ValidatePattern('^WorldAdmission_[0-9a-f]{32}$')][string]$Instance)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 function Get-FreePort {
@@ -18,6 +19,67 @@ $packets = Import-WorldAssembly NosGm.Packets
 $library = Import-WorldAssembly NosGm.Master.Library
 $config = (Import-WorldAssembly NosGm.Configuration).GetType('NosGm.Configuration.ServerConfiguration', $true)
 $master = [Reflection.Assembly]::LoadFrom((Resolve-Path 'bin/Release/Master/NosGm.Master.Server.exe').Path)
+$null = Import-WorldAssembly NosGm.DAL.EF
+$null = Import-WorldAssembly NosGm.DAL
+$null = Import-WorldAssembly EntityFramework
+$null = Import-WorldAssembly EntityFramework.SqlServer
+$secret = [Guid]::NewGuid().ToString('N')
+[string]$hash = ''
+if (-not [NosGm.Core.PasswordHashService]::TryHashPassword($secret,[ref]$hash)) { throw 'Test password setup failed' }
+$context = [NosGm.DAL.EF.NosGmContext]::new()
+try {
+    $connection = $context.Database.Connection
+    if ($connection.DataSource -ne "(localdb)\$Instance" -or $connection.Database -ne 'WorldAdmission') {
+        throw 'Refusing non-fixture EF database'
+    }
+    $context.Database.Create()
+    $account = [NosGm.DAL.EF.Account]::new()
+    $account.Name = 'AdmissionTest'
+    $account.Password = $hash
+    $account.RegistrationIP = '127.0.0.1'
+    $account.Language = 'en'
+    $map = [NosGm.DAL.EF.Map]::new()
+    $map.MapId = 1
+    $map.Name = 'Admission'
+    $null = $context.Map.Add($map)
+    $null = $context.Account.Add($account)
+    $null = $context.SaveChanges()
+    $id = $account.AccountId
+    foreach ($slot in 0,1) {
+        $row = [NosGm.DAL.EF.Character]::new()
+        $row.AccountId = $id
+        $row.Name = "SqlHero$slot"
+        $row.MapId = 1
+        $row.MapX = 8
+        $row.MapY = 9
+        $row.Slot = $slot
+        $row.State = $slot + 1
+        $row.Level = 1
+        $row.JobLevel = 1
+        $null = $context.Character.Add($row)
+    }
+    $null = $context.SaveChanges()
+} finally { $context.Dispose() }
+$dao = [NosGm.DAL.DAOFactory]::CharacterDAO
+$active = $dao.LoadBySlot($id,0)
+if ($null -eq $active -or $active.Name -ne 'SqlHero0' -or $active.MapId -ne 1 -or
+    $active.MapX -ne 8 -or $active.MapY -ne 9 -or $null -ne $dao.LoadBySlot($id,1) -or
+    $null -ne $dao.LoadBySlot(($id+1),0)) { throw 'SQL slot, owner or saved location mismatch' }
+
+# Session 12 uses the first client framing mode. Reuse the original World
+# codec for the packet body and apply that session's byte offset.
+$codec = [NosGm.Core.WorldCryptography]::new()
+function Send-Frame([string]$value) {
+    [byte[]]$bytes = $codec.Encrypt($value)
+    for ($i=0; $i -lt $bytes.Length; $i++) { $bytes[$i] = ($bytes[$i]+76) -band 255 }
+    $stream.Write($bytes,0,$bytes.Length)
+}
+function Assert-Frame([string]$value) {
+    foreach ($expected in $codec.Encrypt($value)) {
+        if ($stream.ReadByte() -ne $expected) { throw "Unexpected response for $($value.Split(' ')[0])" }
+    }
+}
+
 $rpcPort = Get-FreePort
 $key = [Guid]::NewGuid().ToString('N')
 $config::IPAddress = '127.0.0.1'
@@ -62,30 +124,34 @@ try {
     }
     if ($timer.Elapsed.TotalSeconds -ge 6 -or $session.IsAuthenticated) { throw 'World handshake failed' }
 
-    # Exercise the original handler after account lookup. The temporary DTO
-    # replaces the database row only. Password validation and RPCs are real.
-    $entry = @($session.HandlerMethods.Values | ForEach-Object { $_.ParentHandler } |
-        Where-Object { $_.GetType().Name -eq 'EntryPointPacketHandler' })[0]
-    $initialize = $entry.GetType().GetMethod('CompleteAccountInitialization',$flags)
-    $account = [Activator]::CreateInstance($initialize.GetParameters()[0].ParameterType)
-    $account.AccountId = 710001
-    $account.Name = 'AdmissionTest'
-    $secret = [Guid]::NewGuid().ToString('N')
-    [string]$hash = ''
-    if (-not [NosGm.Core.PasswordHashService]::TryHashPassword($secret,[ref]$hash)) { throw 'Test password setup failed' }
-    $account.Password = $hash
-    $id = $account.AccountId
     $rpc.RegisterAccountLogin($id,12,'127.0.0.1')
     if ($rpc.IsLoginPermitted($id,13) -or !$rpc.IsLoginPermitted($id,12)) { throw 'Wrong Master session binding' }
-    $parts = [string[]]::new(8)
-    $parts[7] = $secret
-    if (!$initialize.Invoke($entry,@($account,$parts,$false,$false)) -or !$session.IsAuthenticated -or
+    $socket.ReceiveTimeout = 30000
+    $stream = $socket.GetStream()
+    Send-Frame '1 AdmissionTest'
+    Send-Frame "2 0 0 $secret"
+    Assert-Frame 'clist_start 0'
+    $gear = (@('-1') * 8) -join '.'
+    $pets = (@('-1') * 26) -join '.'
+    Assert-Frame "clist 0 SqlHero0 0 0 0 0 0 0 1 0 $gear 1  1 1 $pets 0 0"
+    Assert-Frame 'clist_end'
+    if (!$session.IsAuthenticated -or
         $session.Account.AccountId -ne $id -or $session.HasSelectedCharacter -or
         ![object]::ReferenceEquals($state.CharacterScreenSessions[$id],$session) -or
         !$rpc.IsAccountSessionRegistered($id,12) -or $rpc.IsLoginPermitted($id,12)) {
         throw 'World account admission or replay protection failed'
     }
-    $socket.Dispose()
+    Send-Frame '3 select 1'
+    try {
+        if ($stream.ReadByte() -ne -1) { throw 'Inactive selection received a response' }
+    } catch {
+        $cause = $_.Exception.GetBaseException()
+        if ($cause -isnot [Net.Sockets.SocketException] -or
+            $cause.SocketErrorCode -ne [Net.Sockets.SocketError]::ConnectionReset) { throw }
+    }
+    if ($session.HasSelectedCharacter -or $session.GetType().GetField('_lastPacketId',$flags).GetValue($session) -ne 3) {
+        throw 'Inactive selection was not processed and rejected'
+    }
     $timer.Restart()
     while ($timer.Elapsed.TotalSeconds -lt 12) {
         if ($sessions.IsEmpty -and $state.CharacterScreenSessions.Count -eq 0 -and !$rpc.IsAccountSessionRegistered($id,12)) {

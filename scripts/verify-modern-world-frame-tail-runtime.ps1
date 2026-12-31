@@ -275,20 +275,4 @@ try {
 if (-not $sessions.IsEmpty) { throw "World manager retained a disconnected session" }
 Write-Host "[PASS] Original World ClientSession, 13 original handler registrations, pre-auth parameter and disconnect."
 
-# The legacy RPC client retries indefinitely. Bound its lifetime and keep
-# singleton configuration and the temporary Master key in a disposable process.
-$admissionJob = Start-Job -ArgumentList (Get-Location).Path -ScriptBlock {
-    param($root)
-    Set-Location -LiteralPath $root
-    & ./scripts/verify-world-master-admission.ps1
-}
-try {
-    if (-not (Wait-Job $admissionJob -Timeout 75)) { throw "World/Master admission timed out" }
-    $result = @(Receive-Job $admissionJob -ErrorAction Stop)
-    if ($admissionJob.State -ne 'Completed' -or 'WORLD_MASTER_ADMISSION_OK' -notin $result) {
-        throw "Original Master admission did not complete"
-    }
-    Write-Host "[PASS] Original Master RPC, World password admission, replay refusal and pre-selection disconnect."
-} finally {
-    Remove-Job $admissionJob -Force
-}
+& "$PSScriptRoot/invoke-world-admission-localdb.ps1"

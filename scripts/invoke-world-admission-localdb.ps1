@@ -1,0 +1,73 @@
+# Windows PowerShell 5.1. Run the original EF6 assemblies with a private
+# executable configuration so no developer World connection string is used.
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$instance = 'WorldAdmission_' + [Guid]::NewGuid().ToString('N')
+$local = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
+if ($local) { $db = $local.Source } else {
+    $db = (Get-ChildItem "$env:ProgramFiles/Microsoft SQL Server/*/Tools/Binn/SqlLocalDB.exe" |
+        Sort-Object FullName -Descending | Select-Object -First 1).FullName
+}
+$world = (Resolve-Path 'bin/Release/World').Path
+$exe = Join-Path $world "$instance.exe"
+$created = $false
+$child = $null
+try {
+    $existing = @(& $db info)
+    if ($LASTEXITCODE -ne 0 -or $existing -contains $instance) { throw 'Private LocalDB name unavailable' }
+    & $db create $instance
+    if ($LASTEXITCODE -ne 0) { throw 'LocalDB creation failed' }
+    $created = $true
+    & $db start $instance
+    if ($LASTEXITCODE -ne 0) { throw 'LocalDB startup failed' }
+
+    # A new process isolates EF configuration, RPC retries and static registries.
+    Add-Type -OutputAssembly $exe -OutputType ConsoleApplication -ReferencedAssemblies ([PowerShell].Assembly.Location) -TypeDefinition @'
+using System;
+using System.Management.Automation;
+public class WorldAdmissionHost {
+    public static int Main(string[] args) {
+        using (PowerShell ps = PowerShell.Create()) {
+            ps.AddScript("Set-Location -LiteralPath $args[0]; & ./scripts/verify-world-master-admission.ps1 -Instance $args[1]")
+              .AddArgument(Environment.CurrentDirectory).AddArgument(args[0]);
+            bool passed = false;
+            foreach (var item in ps.Invoke())
+                if (item != null && item.ToString() == "WORLD_MASTER_ADMISSION_OK") passed = true;
+            foreach (var error in ps.Streams.Error) {
+                Console.Error.WriteLine(error.InvocationInfo.PositionMessage);
+                Console.Error.WriteLine(error.Exception);
+            }
+            return passed && !ps.HadErrors ? 0 : 1;
+        }
+    }
+}
+'@
+    @"
+<configuration>
+  <configSections>
+    <section name="entityFramework" type="System.Data.Entity.Internal.ConfigFile.EntityFrameworkSection, EntityFramework" />
+  </configSections>
+  <connectionStrings>
+    <clear />
+    <add name="NosGmContext" providerName="System.Data.SqlClient" connectionString="Data Source=(localdb)\$instance;Initial Catalog=WorldAdmission;Integrated Security=True;MultipleActiveResultSets=True;Connect Timeout=30" />
+  </connectionStrings>
+  <entityFramework>
+    <providers>
+      <provider invariantName="System.Data.SqlClient" type="System.Data.Entity.SqlServer.SqlProviderServices, EntityFramework.SqlServer" />
+    </providers>
+  </entityFramework>
+</configuration>
+"@ | Set-Content -LiteralPath "$exe.config" -Encoding UTF8
+    $child = Start-Process -FilePath $exe -ArgumentList $instance -WorkingDirectory (Get-Location).Path -NoNewWindow -PassThru
+    if (!$child.WaitForExit(180000)) { throw 'World SQL admission timed out' }
+    if ($child.ExitCode -ne 0) { throw "World SQL admission failed ($($child.ExitCode))" }
+    Write-Host '[PASS] Original SQL account and character list, Master RPC, replay refusal, inactive selection and teardown.'
+} finally {
+    if ($child -and !$child.HasExited) { $child.Kill(); $child.WaitForExit() }
+    Remove-Item -LiteralPath $exe,"$exe.config" -Force -ErrorAction SilentlyContinue
+    if ($created) {
+        & $db stop $instance -k
+        & $db delete $instance
+        if ($LASTEXITCODE -ne 0) { throw 'Private LocalDB cleanup failed' }
+    }
+}
