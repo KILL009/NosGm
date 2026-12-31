@@ -139,7 +139,8 @@ try {
     $baseMap = $serverType::GenerateMapInstance($zone.MapId,[NosGm.Domain.MapInstanceType]::BaseMapInstance,
         [NosGm.GameObject.InstanceBag]::new(),$false,$false)
     if ($null -eq $baseMap) { throw 'Base map creation failed' }
-    foreach ($slot in 1,0) {
+    foreach ($scenario in 'Inactive','BeforeMap','OnMap') {
+        $slot = if ($scenario -eq 'Inactive') { 1 } else { 0 }
         $socket = [Net.Sockets.TcpClient]::new()
         $socket.Connect([Net.IPAddress]::Loopback,$port)
         $socket.GetStream().Write([byte[]](1,0x50,0x65,14),0,4)
@@ -192,17 +193,29 @@ try {
                 $session.Character.PositionX -ne 8 -or $session.Character.PositionY -ne 9 -or
                 $state.CharacterScreenSessions.Count -ne 0) { throw 'Active World selection or spawn location mismatch' }
         }
+        if ($scenario -eq 'OnMap') {
+            # Exercise the original ChangeMap path used by GameStartPacketHandler.
+            # The full game_start sequence also needs external mail/log services.
+            $session.CurrentMapInstance = $session.Character.MapInstance
+            $state.ChangeMap($active.CharacterId,$null,$null,$null)
+            if (![object]::ReferenceEquals($baseMap.GetSessionByCharacterId($active.CharacterId),$session) -or
+                ![object]::ReferenceEquals($session.CurrentMapInstance,$baseMap) -or
+                $session.Character.GenerateCMap() -ne 'c_map 0 1 0') {
+                throw 'Original ChangeMap did not register the SQL character on the selected map'
+            }
+        }
         $socket.Dispose()
         $timer.Restart()
         while ($timer.Elapsed.TotalSeconds -lt 15) {
             if ($sessions.IsEmpty -and $state.CharacterScreenSessions.Count -eq 0 -and
+                $null -eq $baseMap.GetSessionByCharacterId($active.CharacterId) -and
                 $null -eq $state.GetSessionByCharacterId($active.CharacterId) -and !$rpc.IsAccountSessionRegistered($id,12)) { break }
             Start-Sleep -Milliseconds 100
         }
         if ($timer.Elapsed.TotalSeconds -ge 15) {
             $inWorld = $null -ne $state.GetSessionByCharacterId($active.CharacterId)
             $inMaster = $rpc.IsAccountSessionRegistered($id,12)
-            throw "Retained slot $slot TCP=$($sessions.Count) screens=$($state.CharacterScreenSessions.Count) world=$inWorld master=$inMaster"
+            throw "Retained $scenario TCP=$($sessions.Count) screens=$($state.CharacterScreenSessions.Count) world=$inWorld master=$inMaster"
         }
     }
     'WORLD_MASTER_ADMISSION_OK'

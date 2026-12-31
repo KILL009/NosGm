@@ -49,3 +49,19 @@ account and database, exercise real Login, handler dispatch and teardown,
 compare both transports, and move each assertion to the original route.
 Neither the loopback adapter nor a passing fixture certifies a retail
 client, transfers GameObject to .NET 11 or removes SCS from other services.
+
+## Original World SQL regression
+
+The Windows frame-tail job launches a disposable LocalDB instance and creates
+the compiled EF6 model there. The original Master communication service runs
+on loopback. The probe registers a synthetic Login session via RPC, then sends
+World entry and selection over TCP. It checks the SQL character list, rejects
+an inactive slot, reconnects, confirms active selection and exercises disconnect
+both before and after ServerManager.ChangeMap. There must be exactly one
+SelectPacket handler. The former SelectPacketHandler.cs retains the life
+scheduler only. Channel 51 spawn rules and fishing logs use the shared selector.
+
+This test calls ChangeMap directly after selection. It does not exercise the
+Login executable, production migrations, all game_start services or a retail
+client. Keep the private gameplay scenarios until their assertions have
+equivalent coverage through the original handlers.
