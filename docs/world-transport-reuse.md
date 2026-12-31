@@ -70,3 +70,10 @@ through CharacterDAO and checks it on a new session while the observer
 stays connected. This does not cover Login.exe, production migrations,
 crash recovery or a retail client. Keep private gameplay scenarios until
 their remaining assertions have equivalent coverage through original handlers.
+
+The same disposable World also seeds a single-target skill for one character
+only. After reconnect and the normal revival window, the client sends u_s
+against the other player. The probe checks the non-PvP refusal, then enables
+PvP on the disposable map only. It requires nonlethal HP loss, a blocked
+cooldown retry, unchanged caster coordinates and su replies on both sockets.
+No production skill data or damage formulas are replaced.

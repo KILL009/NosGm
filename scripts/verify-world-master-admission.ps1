@@ -182,6 +182,8 @@ try {
     $state.CharacterRelations = [Activator]::CreateInstance($serverType.GetProperty("CharacterRelations").PropertyType)
     $skillDto = [NosGm.DAL.DAOFactory]::SkillDAO.LoadById($spell.SkillVNum)
     $serverType::Skills.Add([NosGm.GameObject.Skill]::new($skillDto))
+    $state.PenaltyLogs = [Activator]::CreateInstance($serverType.GetProperty("PenaltyLogs").PropertyType)
+    foreach ($penalty in [NosGm.DAL.DAOFactory]::PenaltyLogDAO.LoadAll()) { $state.PenaltyLogs.Add($penalty) }
     $state.RefreshRanking()
     $serverType::Maps.Add($zone)
     $serverType::Maps.Add([NosGm.GameObject.Map]::new(20001,20001,$saved.Data))
