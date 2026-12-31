@@ -187,7 +187,7 @@ try {
     $state.RefreshRanking()
     # Gold and XP share the death path. Supply the normal act metadata for this base map.
     $act = [NosGm.Data.MapTypeDTO]::new()
-    $act.MapTypeId = [short][NosGm.Domain.MapTypeEnum]::Act1
+    $act.MapTypeId = [Int16][NosGm.Domain.MapTypeEnum]::Act1
     $act.MapTypeName = "Act1"
     $zone.MapTypes.Add($act)
     $serverType::Maps.Add($zone)
