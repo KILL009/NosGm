@@ -97,6 +97,12 @@ try {
         $null = $context.Character.Add($row)
     }
     $null = $context.SaveChanges()
+    $material = [NosGm.DAL.EF.Item]::new()
+    $material.VNum = 29003
+    $material.Name = 'AdmissionMaterial'
+    $material.Type = [byte][NosGm.Domain.InventoryType]::Etc
+    $material.ItemType = [byte][NosGm.Domain.ItemType]::Production
+    $null = $context.Item.Add($material)
     # One isolated, single-target magic skill. Damage comes from World.
     $spell = [NosGm.DAL.EF.Skill]::new()
     $spell.SkillVNum = 29001
@@ -131,10 +137,10 @@ if ($zone.IsBlockedZone($active.MapX,$active.MapY) -or !$zone.IsBlockedZone(7,9)
 # Sessions 12 through 14 use the first client framing mode. Reuse the original World
 # codec for the packet body and apply that session's byte offset.
 $codec = [NosGm.Core.WorldCryptography]::new()
-function Send-Frame([string]$value) {
+function Send-Frame([string]$value,$outputStream=$stream,[int]$sessionNumber=$sid) {
     [byte[]]$bytes = $codec.Encrypt($value)
-    for ($i=0; $i -lt $bytes.Length; $i++) { $bytes[$i] = ($bytes[$i]+64+$sid) -band 255 }
-    $stream.Write($bytes,0,$bytes.Length)
+    for ($i=0; $i -lt $bytes.Length; $i++) { $bytes[$i] = ($bytes[$i]+64+$sessionNumber) -band 255 }
+    $outputStream.Write($bytes,0,$bytes.Length)
 }
 function Assert-Frame([string]$value) {
     foreach ($expected in $codec.Encrypt($value)) {
@@ -180,6 +186,8 @@ try {
     # World normally allocates this registry during plugin startup.
     $state.ThreadSafeGroupList = [Activator]::CreateInstance($serverType.GetField("ThreadSafeGroupList").FieldType)
     $state.CharacterRelations = [Activator]::CreateInstance($serverType.GetProperty("CharacterRelations").PropertyType)
+    $materialDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($material.VNum)
+    $serverType::Items.Add([NosGm.GameObject.NoFunctionItem]::new($materialDto))
     $skillDto = [NosGm.DAL.DAOFactory]::SkillDAO.LoadById($spell.SkillVNum)
     $serverType::Skills.Add([NosGm.GameObject.Skill]::new($skillDto))
     $state.PenaltyLogs = [Activator]::CreateInstance($serverType.GetProperty("PenaltyLogs").PropertyType)
@@ -219,6 +227,15 @@ try {
             if ($match -and $j -ge $expected.Length - 1) { return }
         }
         throw "Missing peer reply: $prefix"
+    }
+    function Assert-SavedPickup {
+        $items = [NosGm.DAL.DAOFactory]::ItemInstanceDAO
+        $owned = @($items.LoadByCharacterId($hero.CharacterId) | Where-Object { $_.ItemVNum -eq $material.VNum })
+        $other = @($items.LoadByCharacterId($peerId) | Where-Object { $_.ItemVNum -eq $material.VNum })
+        if ($owned.Count -ne 1 -or $owned[0].Id -ne $pickupId -or $owned[0].Amount -ne $loot.Amount -or
+            $owned[0].Slot -ne $pickupSlot -or $owned[0].Type -ne [NosGm.Domain.InventoryType]::Etc -or $other.Count) {
+            throw "SQL pickup mismatch owner=$($owned.Count) observer=$($other.Count)"
+        }
     }
     foreach ($scenario in 'Inactive','BeforeMap','Observer','OnMap','Reconnect') {
         $slot = if ($scenario -eq 'Inactive') { 1 } else { 0 }
@@ -285,14 +302,14 @@ try {
         if ($scenario -in 'OnMap','Observer','Reconnect') {
             $last = $session.GetType().GetField('_lastPacketId',$flags)
             $drain = $session.GetType().GetField('_receiveDrainScheduled',$flags)
-            function Send-Command([int]$sequence,[string]$command) {
-                Send-Frame "$sequence $command"
+            function Send-Command([int]$sequence,[string]$command,$sender=$session,$wire=$stream) {
+                Send-Frame "$sequence $command" $wire $sender.SessionId
                 $wait = [Diagnostics.Stopwatch]::StartNew()
-                while ($wait.Elapsed.TotalSeconds -lt 20 -and $session.IsConnected) {
-                    if ($last.GetValue($session) -eq $sequence -and $drain.GetValue($session) -eq 0) { return }
+                while ($wait.Elapsed.TotalSeconds -lt 20 -and $sender.IsConnected) {
+                    if ($last.GetValue($sender) -eq $sequence -and $drain.GetValue($sender) -eq 0) { return }
                     Start-Sleep -Milliseconds 15
                 }
-                throw "World did not finish command $sequence (connected=$($session.IsConnected))"
+                throw "World did not finish command $sequence (connected=$($sender.IsConnected))"
             }
             Send-Command 4 'game_start'
             if (![object]::ReferenceEquals($baseMap.GetSessionByCharacterId($active.CharacterId),$session) -or
@@ -358,7 +375,7 @@ try {
             }
             $loot = [NosGm.Data.DropDTO]::new()
             $loot.MonsterVNum = $definition.NpcMonsterVNum
-            $loot.ItemVNum = 29003
+            $loot.ItemVNum = $material.VNum
             $loot.Amount = 2
             $loot.DropChance = 100000
             $definition.Drops.Add($loot)
@@ -406,10 +423,45 @@ try {
             $notice = "drop $($loot.ItemVNum) $($drop.TransportId) $($drop.PositionX) $($drop.PositionY) $($loot.Amount) 0 $($player.CharacterId)"
             Wait-Reply $stream $notice
             Wait-Reply ($observer.GetStream()) $notice
+
+            # Respect the post-attack pickup delay. Exercise the ownership
+            # check with a second authenticated socket inside the reserve window.
+            $delay = ($player.LastSkillUse.AddMilliseconds(1100) - [DateTime]::Now).TotalMilliseconds
+            if ($delay -gt 0) { Start-Sleep -Milliseconds ([int]$delay) }
+            $transport = $drop.TransportId
+            $peerInventory = $peerSession.Character.Inventory
+            if ($drop.CreatedDate.AddSeconds(30) -le [DateTime]::Now -or
+                !$peerSession.Character.IsInRange($drop.PositionX,$drop.PositionY,8)) { throw 'Invalid pickup preconditions' }
+            Send-Command 5 "get 1 $peerId $transport" $peerSession ($observer.GetStream())
+            if (![object]::ReferenceEquals($baseMap.DroppedList[$transport],$drop) -or
+                $peerInventory.CountItem($material.VNum) -ne 0 -or $player.Inventory.CountItem($material.VNum) -ne 0) {
+                throw 'Reserved drop changed during non-owner pickup'
+            }
+            $pickup = "get 1 $($player.CharacterId) $transport"
+            Send-Command 9 $pickup
+            Wait-Reply $stream "$pickup 0"
+            Wait-Reply ($observer.GetStream()) "$pickup 0"
+            $stack = @($player.Inventory.GetAllItems() | Where-Object { $_.ItemVNum -eq $material.VNum })
+            if ($baseMap.DroppedList.ContainsKey($transport) -or $stack.Count -ne 1 -or
+                $stack[0].Amount -ne $loot.Amount -or $stack[0].CharacterId -ne $player.CharacterId -or
+                $stack[0].Id -eq [Guid]::Empty) { throw 'Pickup did not transfer exactly one stack' }
+            $pickupId = $stack[0].Id
+            $pickupSlot = $stack[0].Slot
+            # Fresh packet IDs ensure the original get handler sees both retries.
+            Send-Command 10 $pickup
+            Send-Command 6 "get 1 $peerId $transport" $peerSession ($observer.GetStream())
+            if ($player.Inventory.CountItem($material.VNum) -ne $loot.Amount -or
+                $peerInventory.CountItem($material.VNum) -ne 0) { throw 'Repeated pickup changed inventory' }
         }
         if ($scenario -eq 'Reconnect') {
             if ($active.LevelXp -ne $earned -or $session.Character.LevelXp -ne $earned) {
                 throw 'Monster XP was not preserved in SQL and on reconnect'
+            }
+            Assert-SavedPickup
+            $restored = $session.Character.Inventory.GetItemInstanceById($pickupId)
+            if (!$restored -or $restored.Slot -ne $pickupSlot -or $restored.Amount -ne $loot.Amount -or
+                $session.Character.Inventory.CountItem($material.VNum) -ne $loot.Amount) {
+                throw 'Reconnected inventory lost or duplicated the drop'
             }
             $caster = $session.Character
             $target = $peerSession.Character
@@ -468,6 +520,7 @@ try {
         Start-Sleep -Milliseconds 100
     }
     if ($dao.LoadBySlot($peer.AccountId,0).MapX -ne 10) { throw 'Observer SQL position changed' }
+    Assert-SavedPickup
     'WORLD_MASTER_ADMISSION_OK'
 } finally {
     if ($null -ne $observer) { $observer.Dispose() }

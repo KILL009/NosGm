@@ -82,5 +82,10 @@ Before reconnect, the same TCP client targets a disposable one-HP monster.
 The probe advances one original MapMonster.StartLife tick because this host
 does not run the global monster worker. It checks kill credit, attacker-only
 XP, the hit and owned ground drop on both sockets, and saved XP on reconnect.
-Auto-loot is disabled in the child process only. A guaranteed drop tests
-delivery and ownership, not probability, pickup or inventory persistence.
+Auto-loot is disabled in the child process only. The guaranteed drop has a
+stackable item definition in LocalDB. During the reservation window an
+ungrouped observer attempts pickup, then the owner collects it. Both sockets
+must receive the get reply. Each retries with a fresh sequence number.
+The test compares item ID, slot and quantity across the original save handler,
+SQL readback and reconnect. It does not test drop probability, simultaneous
+pickup races, party sharing or automatic pickup.
