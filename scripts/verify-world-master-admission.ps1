@@ -32,7 +32,13 @@ try {
     if ($connection.DataSource -ne "(localdb)\$Instance" -or $connection.Database -ne 'WorldAdmission') {
         throw 'Refusing non-fixture EF database'
     }
-    $context.Database.Create()
+    # This empty, per-run database needs the compiled model, not a replay
+    # of production migrations. Never enable automatic migrations.
+    $efDatabase = [System.Data.Entity.Database]
+    $efDatabase.GetMethod('SetInitializer').MakeGenericMethod($context.GetType()).Invoke($null, [object[]]@($null))
+    $adapter = [System.Data.Entity.Infrastructure.IObjectContextAdapter]
+    $objectContext = $adapter.GetProperty('ObjectContext').GetValue($context,$null)
+    $objectContext.CreateDatabase()
     $account = [NosGm.DAL.EF.Account]::new()
     $account.Name = 'AdmissionTest'
     $account.Password = $hash
