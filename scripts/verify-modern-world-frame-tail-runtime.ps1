@@ -221,7 +221,7 @@ try {
         throw "Unexpected initial World session state"
     }
     $registered = @($session.HandlerMethods.Values | ForEach-Object { $_.ParentHandler.GetType().Name })
-    foreach ($name in @("WalkPacketHandler","UseSkillPacketHandler","GetPacketHandler","WearPacketHandler",
+    foreach ($name in @("SelectCharacterPacketHandler","WalkPacketHandler","UseSkillPacketHandler","GetPacketHandler","WearPacketHandler",
         "ExchangeRequestPacketHandler","BuyPacketHandler","SellPacketHandler","SayPacketHandler",
         "WhisperPacketHandler","GroupSayPacketHandler","PJoinPacketHandler","PLeavePacketHandler")) {
         if ($name -notin $registered) { throw "Original handler not registered: $name" }
@@ -232,6 +232,19 @@ try {
     if ($session.SessionId -ne 12 -or $session.IsAuthenticated -or $session.HasSelectedCharacter) {
         throw "Original ClientSession did not negotiate the unauthenticated parameter"
     }
+    # Feed a refused RPC result to the compiled session. No account is registered
+    # with a live Master and no credentials or authenticated state are needed.
+    $complete = $session.GetType().GetMethod("CompleteAccountRegistration", [Reflection.BindingFlags]"NonPublic,Instance")
+    $accountType = $session.GetType().GetProperty("Account").PropertyType
+    $candidate = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($accountType)
+    foreach ($preserve in @($false, $true)) {
+        if ($complete.Invoke($session, @($false, $candidate, $preserve)) -or
+            $null -ne $session.Account -or $session.IsAuthenticated -or
+            $session.PreserveAccountRegistrationOnDisconnect -or $session.HasSelectedCharacter) {
+            throw "Rejected Master attachment published account state"
+        }
+    }
+    Write-Host "[PASS] Original World session refused both account preservation modes after Master denial."
     # The original handler must reject an incomplete three-part entry before account lookup.
     # Session 12 test vectors from NosTaleWorldCodec.EncodeClientPacket for "1 A" and "2 B".
     $entryWait = $session.GetType().GetField("_waitForPacketsAmount", [Reflection.BindingFlags]"NonPublic,Instance")
@@ -260,4 +273,4 @@ try {
     $manager.StopServer()
 }
 if (-not $sessions.IsEmpty) { throw "World manager retained a disconnected session" }
-Write-Host "[PASS] Original World ClientSession, 12 original handler registrations, pre-auth parameter and disconnect."
+Write-Host "[PASS] Original World ClientSession, 13 original handler registrations, pre-auth parameter and disconnect."

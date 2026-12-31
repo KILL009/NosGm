@@ -218,10 +218,22 @@ namespace NosGm.Handler.BasicPacket.CharScreen
                 "CREDENTIALS_ACCEPTED",
                 $"Mode={(isCrossServerLogin ? "CrossServer" : isGameforgePasswordlessLogin ? "Gameforge" : "Password")}");
 
-            Session.InitializeAccount(
-                new Account(account),
-                isCrossServerLogin,
-                isGameforgePasswordlessLogin);
+            try
+            {
+                if (!Session.InitializeAccount(
+                    new Account(account),
+                    isCrossServerLogin,
+                    isGameforgePasswordlessLogin))
+                {
+                    RejectEntry("ACCOUNT_ATTACH_REJECTED");
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                RejectEntry("ACCOUNT_ATTACH_FAILED", ex);
+                return false;
+            }
             ServerManager.Instance.CharacterScreenSessions[Session.Account.AccountId] = Session;
             LogEntryStage("ACCOUNT_INITIALIZED", $"CrossServer={isCrossServerLogin}");
             return true;
@@ -244,7 +256,8 @@ namespace NosGm.Handler.BasicPacket.CharScreen
                     return;
                 }
                 new SelectCharacterPacketHandler(Session).SelectCharacter(new SelectPacket { Slot = slot });
-                LogEntryStage("CROSS_SERVER_CHARACTER_SELECTED");
+                if (Session.IsConnected && !Session.IsDisposing && Session.HasSelectedCharacter)
+                    LogEntryStage("CROSS_SERVER_CHARACTER_SELECTED");
             }
             else
             {

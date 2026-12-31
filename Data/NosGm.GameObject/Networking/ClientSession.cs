@@ -351,22 +351,36 @@ namespace NosGm.GameObject
             GenerateHandlerReferences(packetHandler, isWorldServer);
         }
 
-        public void InitializeAccount(
+        public bool InitializeAccount(
             Account account,
             bool crossServer = false,
             bool preserveAccountRegistrationOnDisconnect = false)
         {
-            Account = account;
-            PreserveAccountRegistrationOnDisconnect = preserveAccountRegistrationOnDisconnect;
-            if (crossServer)
+            if (Account != null || !IsConnected || IsDisposing) return false;
+            bool accepted = crossServer
+                ? CommunicationServiceClient.Instance.ConnectAccountCrossServer(ServerManager.Instance.WorldId, account.AccountId, SessionId)
+                : CommunicationServiceClient.Instance.ConnectAccount(ServerManager.Instance.WorldId, account.AccountId, SessionId);
+            return CompleteAccountRegistration(accepted, account, preserveAccountRegistrationOnDisconnect);
+        }
+
+        private bool CompleteAccountRegistration(bool accepted, Account account, bool preserve)
+        {
+            if (!accepted) return false;
+
+            lock (_receiveIngressSync)
             {
-                CommunicationServiceClient.Instance.ConnectAccountCrossServer(ServerManager.Instance.WorldId, account.AccountId, SessionId);
+                if (_receiveIngressStopped == 0 && IsConnected && !IsDisposing)
+                {
+                    Account = account;
+                    PreserveAccountRegistrationOnDisconnect = preserve;
+                    IsAuthenticated = true;
+                    return true;
+                }
             }
-            else
-            {
-                CommunicationServiceClient.Instance.ConnectAccount(ServerManager.Instance.WorldId, account.AccountId, SessionId);
-            }
-            IsAuthenticated = true;
+
+            // The socket closed during the RPC. Teardown never saw this account.
+            CommunicationServiceClient.Instance.DisconnectAccount(account.AccountId, SessionId, preserve);
+            return false;
         }
 
         public void ReceivePacket(string packet, bool ignoreAuthority = false)
