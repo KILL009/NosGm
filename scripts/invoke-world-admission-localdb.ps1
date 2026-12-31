@@ -42,6 +42,9 @@ public class WorldAdmissionHost {
     }
 }
 '@
+    # WorldPolicyConfiguration reads the environment once per process.
+    foreach ($mode in 'false','true') {
+        $catalog = if ($mode -eq 'true') { 'WorldAdmissionAuto' } else { 'WorldAdmission' }
     @"
 <configuration>
   <configSections>
@@ -49,7 +52,7 @@ public class WorldAdmissionHost {
   </configSections>
   <connectionStrings>
     <clear />
-    <add name="NosGmContext" providerName="System.Data.SqlClient" connectionString="Data Source=(localdb)\$instance;Initial Catalog=WorldAdmission;Integrated Security=True;MultipleActiveResultSets=True;Connect Timeout=30" />
+    <add name="NosGmContext" providerName="System.Data.SqlClient" connectionString="Data Source=(localdb)\$instance;Initial Catalog=$catalog;Integrated Security=True;MultipleActiveResultSets=True;Connect Timeout=30" />
   </connectionStrings>
   <entityFramework>
     <providers>
@@ -58,14 +61,16 @@ public class WorldAdmissionHost {
   </entityFramework>
 </configuration>
 "@ | Set-Content -LiteralPath "$exe.config" -Encoding UTF8
-    $start = [Diagnostics.ProcessStartInfo]::new($exe,$instance)
-    $start.WorkingDirectory = (Get-Location).Path
-    $start.UseShellExecute = $false
-    $start.EnvironmentVariables['NOSGM_AUTO_LOOT_ENABLED'] = 'false'
-    $child = [Diagnostics.Process]::Start($start)
-    if (!$child.WaitForExit(180000)) { throw 'World SQL admission timed out' }
-    if ($child.ExitCode -ne 0) { throw "World SQL admission failed ($($child.ExitCode))" }
-    Write-Host '[PASS] Original SQL account, character list, inactive selection, teardown, active Master registration, TCP game_start, map reply, blocked and valid walk, two-client visibility, monster kill, reserved pickup, replay rejection, ByOrder and Everyone, concurrent TCP pickup and party SQL totals, SQL inventory and XP reconnect, PvP damage, cooldown, both skill replies and teardown.'
+        $start = [Diagnostics.ProcessStartInfo]::new($exe,$instance)
+        $start.WorkingDirectory = (Get-Location).Path
+        $start.UseShellExecute = $false
+        $start.EnvironmentVariables['NOSGM_AUTO_LOOT_ENABLED'] = $mode
+        $child = [Diagnostics.Process]::Start($start)
+        if (!$child.WaitForExit(180000)) { throw 'World SQL admission timed out' }
+        if ($child.ExitCode -ne 0) { throw "World SQL admission failed ($($child.ExitCode))" }
+        Write-Host "[PASS] World admission NOSGM_AUTO_LOOT_ENABLED=$mode"
+    }
+    Write-Host '[PASS] Original SQL account, character list, inactive selection, teardown, active Master registration, TCP game_start, map reply, blocked and valid walk, two-client visibility, monster kill, reserved pickup, replay rejection, ByOrder and Everyone, concurrent TCP pickup and party SQL totals, automatic rotation, quest ownership, SQL inventory and XP reconnect, PvP damage, cooldown, both skill replies and teardown.'
 } finally {
     if ($child -and !$child.HasExited) { $child.Kill(); $child.WaitForExit() }
     Remove-Item -LiteralPath $exe,"$exe.config" -Force -ErrorAction SilentlyContinue

@@ -82,7 +82,7 @@ Before reconnect, the same TCP client targets a disposable one-HP monster.
 The probe advances one original MapMonster.StartLife tick because this host
 does not run the global monster worker. It checks kill credit, attacker-only
 XP, the hit and owned ground drop on both sockets, and saved XP on reconnect.
-Auto-loot is disabled in the child process only. The guaranteed drop has a
+The first child runs with auto-loot disabled. The guaranteed drop has a
 stackable item definition in LocalDB. During the reservation window an
 ungrouped observer attempts pickup, then the owner collects it. Both sockets
 must receive the get reply. Each retries with a fresh sequence number.
@@ -92,5 +92,13 @@ and two assigned drops. ByOrder protects the first until Everyone permits
 the peer to collect it. For the second, both TCP sessions must advance their
 sequence numbers while the fixture holds the handler's dropped-list lock.
 Either player can win. Both sockets must report the same winner and SQL must
-preserve the resulting quantities after logout. Party invitations, assignment
-rotation, drop probability and automatic pickup remain outside this test.
+preserve the resulting quantities after logout.
+
+A second child uses a separate catalog on the same private LocalDB instance
+and enables auto-loot. The TCP kill must credit the attacker directly.
+The fixture then calls MapInstance.DropItemByMonster with fixed quantities
+for the same two group members. A quest drop stays with the owner without
+advancing ByOrder. Three ordinary drops go to the peer, hero and peer.
+Everyone preserves the specified owner. Each delivery checks both inventories
+and the ground list. The hero reconnects and both final SQL totals must match
+(4 and 11). This does not exercise party invitations or random drop rates.

@@ -38,7 +38,12 @@ if (-not [NosGm.Core.PasswordHashService]::TryHashPassword($secret,[ref]$hash)) 
 $context = [NosGm.DAL.EF.NosGmContext]::new()
 try {
     $connection = $context.Database.Connection
-    if ($connection.DataSource -ne "(localdb)\$Instance" -or $connection.Database -ne 'WorldAdmission') {
+    $automatic = $env:NOSGM_AUTO_LOOT_ENABLED -eq 'true'
+    if ([NosGm.Configuration.WorldPolicyConfiguration]::EnableAutoLoot -ne $automatic) {
+        throw 'Unexpected auto-loot policy'
+    }
+    $catalog = if ($automatic) { 'WorldAdmissionAuto' } else { 'WorldAdmission' }
+    if ($connection.DataSource -ne "(localdb)\$Instance" -or $connection.Database -ne $catalog) {
         throw 'Refusing non-fixture EF database'
     }
     # This empty, per-run database needs the compiled model, not a replay
@@ -423,101 +428,138 @@ try {
             Wait-Reply $stream $hit
             Wait-Reply ($observer.GetStream()) $hit
             $waitLoot = [Diagnostics.Stopwatch]::StartNew()
-            do {
-                Start-Sleep -Milliseconds 50
-                $drops = @($baseMap.DroppedList.GetAllItems() | Where-Object { $_.ItemVNum -eq $loot.ItemVNum })
-            } while (!$drops.Count -and $waitLoot.Elapsed.TotalSeconds -lt 5)
-            if ($drops.Count -ne 1 -or $drops[0].Amount -ne $loot.Amount -or $drops[0].OwnerId -ne $player.CharacterId) {
-                throw "Expected one owned monster drop, found $($drops.Count)"
-            }
-            $drop = $drops[0]
-            $notice = "drop $($loot.ItemVNum) $($drop.TransportId) $($drop.PositionX) $($drop.PositionY) $($loot.Amount) 0 $($player.CharacterId)"
-            Wait-Reply $stream $notice
-            Wait-Reply ($observer.GetStream()) $notice
-
-            # Respect the post-attack pickup delay. Exercise the ownership
-            # check with a second authenticated socket inside the reserve window.
-            $delay = ($player.LastSkillUse.AddMilliseconds(1100) - [DateTime]::Now).TotalMilliseconds
-            if ($delay -gt 0) { Start-Sleep -Milliseconds ([int]$delay) }
-            $transport = $drop.TransportId
             $peerInventory = $peerSession.Character.Inventory
-            if ($drop.CreatedDate.AddSeconds(30) -le [DateTime]::Now -or
-                !$peerSession.Character.IsInRange($drop.PositionX,$drop.PositionY,8)) { throw 'Invalid pickup preconditions' }
-            Send-Command 5 "get 1 $peerId $transport" $peerSession ($observer.GetStream())
-            if (![object]::ReferenceEquals($baseMap.DroppedList[$transport],$drop) -or
-                $peerInventory.CountItem($material.VNum) -ne 0 -or $player.Inventory.CountItem($material.VNum) -ne 0) {
-                throw 'Reserved drop changed during non-owner pickup'
+            if ($automatic) {
+                while (!$player.Inventory.CountItem($material.VNum) -and $waitLoot.Elapsed.TotalSeconds -lt 5) {
+                    Start-Sleep -Milliseconds 50
+                }
+                if ($peerInventory.CountItem($material.VNum)) { throw 'Observer received solo loot' }
+            } else {
+                do {
+                    Start-Sleep -Milliseconds 50
+                    $drops = @($baseMap.DroppedList.GetAllItems() | Where-Object { $_.ItemVNum -eq $loot.ItemVNum })
+                } while (!$drops.Count -and $waitLoot.Elapsed.TotalSeconds -lt 5)
+                if ($drops.Count -ne 1 -or $drops[0].Amount -ne $loot.Amount -or $drops[0].OwnerId -ne $player.CharacterId) {
+                    throw "Expected one owned monster drop, found $($drops.Count)"
+                }
+                $drop = $drops[0]
+                $notice = "drop $($loot.ItemVNum) $($drop.TransportId) $($drop.PositionX) $($drop.PositionY) $($loot.Amount) 0 $($player.CharacterId)"
+                Wait-Reply $stream $notice
+                Wait-Reply ($observer.GetStream()) $notice
+
+                # Respect the post-attack pickup delay. Exercise the ownership
+                # check with a second authenticated socket inside the reserve window.
+                $delay = ($player.LastSkillUse.AddMilliseconds(1100) - [DateTime]::Now).TotalMilliseconds
+                if ($delay -gt 0) { Start-Sleep -Milliseconds ([int]$delay) }
+                $transport = $drop.TransportId
+                if ($drop.CreatedDate.AddSeconds(30) -le [DateTime]::Now -or
+                    !$peerSession.Character.IsInRange($drop.PositionX,$drop.PositionY,8)) { throw 'Invalid pickup preconditions' }
+                Send-Command 5 "get 1 $peerId $transport" $peerSession ($observer.GetStream())
+                if (![object]::ReferenceEquals($baseMap.DroppedList[$transport],$drop) -or
+                    $peerInventory.CountItem($material.VNum) -ne 0 -or $player.Inventory.CountItem($material.VNum) -ne 0) {
+                    throw 'Reserved drop changed during non-owner pickup'
+                }
+                $pickup = "get 1 $($player.CharacterId) $transport"
+                Send-Command 9 $pickup
+                Wait-Reply $stream "$pickup 0"
+                Wait-Reply ($observer.GetStream()) "$pickup 0"
             }
-            $pickup = "get 1 $($player.CharacterId) $transport"
-            Send-Command 9 $pickup
-            Wait-Reply $stream "$pickup 0"
-            Wait-Reply ($observer.GetStream()) "$pickup 0"
+            $remaining = @($baseMap.DroppedList.GetAllItems() | Where-Object { $_.ItemVNum -eq $material.VNum })
             $stack = @($player.Inventory.GetAllItems() | Where-Object { $_.ItemVNum -eq $material.VNum })
-            if ($baseMap.DroppedList.ContainsKey($transport) -or $stack.Count -ne 1 -or
+            if ($remaining.Count -or $stack.Count -ne 1 -or
                 $stack[0].Amount -ne $loot.Amount -or $stack[0].CharacterId -ne $player.CharacterId -or
                 $stack[0].Id -eq [Guid]::Empty) { throw 'Pickup did not transfer exactly one stack' }
             $pickupId = $stack[0].Id
             $pickupSlot = $stack[0].Slot
-            # Fresh packet IDs ensure the original get handler sees both retries.
-            Send-Command 10 $pickup
-            Send-Command 6 "get 1 $peerId $transport" $peerSession ($observer.GetStream())
-            if ($player.Inventory.CountItem($material.VNum) -ne $loot.Amount -or
-                $peerInventory.CountItem($material.VNum) -ne 0) { throw 'Repeated pickup changed inventory' }
+            if (!$automatic) {
+                # Fresh packet IDs ensure the original get handler sees both retries.
+                Send-Command 10 $pickup
+                Send-Command 6 "get 1 $peerId $transport" $peerSession ($observer.GetStream())
+                if ($player.Inventory.CountItem($material.VNum) -ne $loot.Amount -or
+                    $peerInventory.CountItem($material.VNum) -ne 0) { throw 'Repeated pickup changed inventory' }
+            }
 
             # Use the original group and drop types. Only the fixture creates the
-            # party and places drops. Both clients collect via TCP get packets.
+            # party. Manual claims use TCP, automatic drops use the map method.
             $party = [NosGm.GameObject.Group]::new()
             $party.GroupType = [NosGm.Domain.GroupType]::Group
             $state.AddGroup($party)
             try {
                 if (!$party.JoinGroup($session) -or !$party.JoinGroup($peerSession)) { throw 'Party join failed' }
                 $party.SharingMode = [byte][NosGm.Domain.GroupSharingType]::ByOrder
-                $reserved = [NosGm.GameObject.MonsterMapItem]::new(9,9,$shared.VNum,3,$player.CharacterId)
-                $key = $reserved.TransportId
-                $baseMap.DroppedList[$key] = $reserved
-                $claim = "get 1 $peerId $key"
-                Send-Command 7 $claim $peerSession ($observer.GetStream())
-                if (![object]::ReferenceEquals($baseMap.DroppedList[$key],$reserved) -or
-                    $peerInventory.CountItem($shared.VNum) -or $player.Inventory.CountItem($shared.VNum)) {
-                    throw 'ByOrder lost the assigned drop'
-                }
-                $party.SharingMode = [byte][NosGm.Domain.GroupSharingType]::Everyone
-                Send-Command 8 $claim $peerSession ($observer.GetStream())
-                if ($reserved.CreatedDate.AddSeconds(30) -le [DateTime]::Now -or
-                    $baseMap.DroppedList.ContainsKey($key) -or $peerInventory.CountItem($shared.VNum) -ne 3 -or
-                    $player.Inventory.CountItem($shared.VNum)) { throw 'Everyone pickup failed during reservation' }
-                Wait-Reply $stream "$claim 0"
-                Wait-Reply ($observer.GetStream()) "$claim 0"
+                if ($automatic) {
+                    # Exercise the production map delivery path with fixed quantities.
+                    # Check both inventories after every drop, including the wrap.
+                    function Assert-Delivery([int]$quantity,[bool]$quest,[int]$heroTotal,[int]$peerTotal,[long]$ownerId=$player.CharacterId) {
+                        $reward = [NosGm.Data.DropDTO]::new()
+                        $reward.ItemVNum = $shared.VNum
+                        $reward.Amount = $quantity
+                        $baseMap.DropItemByMonster($ownerId,$reward,9,9,$quest)
+                        $ground = @($baseMap.DroppedList.GetAllItems() | Where-Object { $_.ItemVNum -eq $shared.VNum })
+                        $mine = $player.Inventory.CountItem($shared.VNum)
+                        $theirs = $peerInventory.CountItem($shared.VNum)
+                        if ($ground.Count -or $mine -ne $heroTotal -or $theirs -ne $peerTotal) {
+                            throw "Auto-loot amount=$quantity quest=$quest hero=$mine peer=$theirs ground=$($ground.Count)"
+                        }
+                    }
+                    # A quest drop belongs to the original owner and must not advance the turn.
+                    Assert-Delivery 1 $true 1 0
+                    Assert-Delivery 2 $false 1 2
+                    Assert-Delivery 3 $false 4 2
+                    Assert-Delivery 4 $false 4 6
+                    $party.SharingMode = [byte][NosGm.Domain.GroupSharingType]::Everyone
+                    # The peer owns this drop. ByOrder would have selected the hero next.
+                    $heroAmount = 4
+                    $peerAmount = 11
+                    Assert-Delivery 5 $false $heroAmount $peerAmount $peerId
+                } else {
+                    $reserved = [NosGm.GameObject.MonsterMapItem]::new(9,9,$shared.VNum,3,$player.CharacterId)
+                    $key = $reserved.TransportId
+                    $baseMap.DroppedList[$key] = $reserved
+                    $claim = "get 1 $peerId $key"
+                    Send-Command 7 $claim $peerSession ($observer.GetStream())
+                    if (![object]::ReferenceEquals($baseMap.DroppedList[$key],$reserved) -or
+                        $peerInventory.CountItem($shared.VNum) -or $player.Inventory.CountItem($shared.VNum)) {
+                        throw 'ByOrder lost the assigned drop'
+                    }
+                    $party.SharingMode = [byte][NosGm.Domain.GroupSharingType]::Everyone
+                    Send-Command 8 $claim $peerSession ($observer.GetStream())
+                    if ($reserved.CreatedDate.AddSeconds(30) -le [DateTime]::Now -or
+                        $baseMap.DroppedList.ContainsKey($key) -or $peerInventory.CountItem($shared.VNum) -ne 3 -or
+                        $player.Inventory.CountItem($shared.VNum)) { throw 'Everyone pickup failed during reservation' }
+                    Wait-Reply $stream "$claim 0"
+                    Wait-Reply ($observer.GetStream()) "$claim 0"
 
-                $race = [NosGm.GameObject.MonsterMapItem]::new(9,9,$shared.VNum,5,$player.CharacterId)
-                $key = $race.TransportId
-                $floor = $baseMap.DroppedList
-                $floor[$key] = $race
-                # GetPacketHandler locks this collection after sequence validation.
-                # Hold it until both receive loops have accepted their commands.
-                [Threading.Monitor]::Enter($floor)
-                try {
-                    Send-Frame "11 get 1 $($player.CharacterId) $key"
-                    Send-Frame "9 get 1 $peerId $key" ($observer.GetStream()) $peerSession.SessionId
-                    $barrier = [Diagnostics.Stopwatch]::StartNew()
-                    while ($last.GetValue($session) -ne 11 -or $last.GetValue($peerSession) -ne 9) {
-                        if ($barrier.Elapsed.TotalSeconds -gt 10) { throw 'Pickup requests did not overlap' }
-                        Start-Sleep -Milliseconds 10
+                    $race = [NosGm.GameObject.MonsterMapItem]::new(9,9,$shared.VNum,5,$player.CharacterId)
+                    $key = $race.TransportId
+                    $floor = $baseMap.DroppedList
+                    $floor[$key] = $race
+                    # GetPacketHandler locks this collection after sequence validation.
+                    # Hold it until both receive loops have accepted their commands.
+                    [Threading.Monitor]::Enter($floor)
+                    try {
+                        Send-Frame "11 get 1 $($player.CharacterId) $key"
+                        Send-Frame "9 get 1 $peerId $key" ($observer.GetStream()) $peerSession.SessionId
+                        $barrier = [Diagnostics.Stopwatch]::StartNew()
+                        while ($last.GetValue($session) -ne 11 -or $last.GetValue($peerSession) -ne 9) {
+                            if ($barrier.Elapsed.TotalSeconds -gt 10) { throw 'Pickup requests did not overlap' }
+                            Start-Sleep -Milliseconds 10
+                        }
+                        if (!$drain.GetValue($session) -or !$drain.GetValue($peerSession)) {
+                            throw 'A pickup completed before contention'
+                        }
+                    } finally { [Threading.Monitor]::Exit($floor) }
+                    Wait-Command 11 $session
+                    Wait-Command 9 $peerSession
+                    $heroAmount = $player.Inventory.CountItem($shared.VNum)
+                    $peerAmount = $peerInventory.CountItem($shared.VNum)
+                    if ($floor.ContainsKey($key) -or $heroAmount -notin 0,5 -or $heroAmount + $peerAmount -ne 8) {
+                        throw "Concurrent pickup mismatch hero=$heroAmount peer=$peerAmount"
                     }
-                    if (!$drain.GetValue($session) -or !$drain.GetValue($peerSession)) {
-                        throw 'A pickup completed before contention'
-                    }
-                } finally { [Threading.Monitor]::Exit($floor) }
-                Wait-Command 11 $session
-                Wait-Command 9 $peerSession
-                $heroAmount = $player.Inventory.CountItem($shared.VNum)
-                $peerAmount = $peerInventory.CountItem($shared.VNum)
-                if ($floor.ContainsKey($key) -or $heroAmount -notin 0,5 -or $heroAmount + $peerAmount -ne 8) {
-                    throw "Concurrent pickup mismatch hero=$heroAmount peer=$peerAmount"
+                    $winner = if ($heroAmount) { $player.CharacterId } else { $peerId }
+                    Wait-Reply $stream "get 1 $winner $key 0"
+                    Wait-Reply ($observer.GetStream()) "get 1 $winner $key 0"
                 }
-                $winner = if ($heroAmount) { $player.CharacterId } else { $peerId }
-                Wait-Reply $stream "get 1 $winner $key 0"
-                Wait-Reply ($observer.GetStream()) "get 1 $winner $key 0"
             } finally {
                 if ($party.IsMemberOfGroup($peerSession)) { $party.LeaveGroup($peerSession) }
                 if ($party.IsMemberOfGroup($session)) { $party.LeaveGroup($session) }
