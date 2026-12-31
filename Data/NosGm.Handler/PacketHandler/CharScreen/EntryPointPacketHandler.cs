@@ -235,6 +235,12 @@ namespace NosGm.Handler.BasicPacket.CharScreen
                 return false;
             }
             ServerManager.Instance.CharacterScreenSessions[Session.Account.AccountId] = Session;
+            // Teardown may have raced publication while Master was answering.
+            if (!Session.IsConnected || Session.IsDisposing)
+            {
+                ServerManager.Instance.CharacterScreenSessions.Remove(Session);
+                return false;
+            }
             LogEntryStage("ACCOUNT_INITIALIZED", $"CrossServer={isCrossServerLogin}");
             return true;
         }

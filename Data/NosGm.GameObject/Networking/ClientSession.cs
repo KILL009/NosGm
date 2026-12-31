@@ -206,6 +206,10 @@ namespace NosGm.GameObject
             // has no remote identity or events to release.
             if (Account == null && !HasSelectedCharacter) return;
 
+            // A delayed teardown must never evict a newer session for the same account.
+            if (!HasSelectedCharacter)
+                ServerManager.Instance.CharacterScreenSessions?.Remove(this);
+
             // unregister from WCF events
             CommunicationServiceClient.Instance.CharacterConnectedEvent -= OnOtherCharacterConnected;
             CommunicationServiceClient.Instance.CharacterDisconnectedEvent -= OnOtherCharacterDisconnected;
@@ -452,7 +456,7 @@ namespace NosGm.GameObject
 
             // register for servermanager
             ServerManager.Instance.RegisterSession(this);
-            ServerManager.Instance.CharacterScreenSessions.Remove(character.AccountId);
+            ServerManager.Instance.CharacterScreenSessions.Remove(this);
             Character.SetSession(this);
         }
 

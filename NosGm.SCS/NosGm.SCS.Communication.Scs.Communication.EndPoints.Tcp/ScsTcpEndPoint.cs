@@ -10,6 +10,9 @@ namespace NosGm.SCS.Communication.Scs.Communication.EndPoints.Tcp
     {
         public string IpAddress { get; set; }
 
+        // Listener scope is explicit. Existing endpoints retain their historical binding.
+        public bool LoopbackOnly { get; set; }
+
         public int TcpPort { get; private set; }
 
         public ScsTcpEndPoint(int tcpPort) => this.TcpPort = tcpPort;
