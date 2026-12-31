@@ -226,6 +226,12 @@ try {
         "WhisperPacketHandler","GroupSayPacketHandler","PJoinPacketHandler","PLeavePacketHandler")) {
         if ($name -notin $registered) { throw "Original handler not registered: $name" }
     }
+    $selectors = @($session.HandlerMethods.Values | Where-Object {
+        $_.PacketDefinitionParameterType -and $_.PacketDefinitionParameterType.Name -eq 'SelectPacket'
+    })
+    if ($selectors.Count -ne 1 -or $selectors[0].ParentHandler.GetType().Name -ne 'SelectCharacterPacketHandler') {
+        throw 'World must register exactly one original character selector'
+    }
     $probe.GetStream().Write([byte[]](1,0x50,0x65,14),0,4)
     $timer.Restart()
     while ($session.SessionId -eq 0 -and $timer.Elapsed.TotalSeconds -lt 5) { Start-Sleep -Milliseconds 20 }

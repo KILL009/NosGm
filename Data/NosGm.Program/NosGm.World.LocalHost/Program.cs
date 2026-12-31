@@ -118,7 +118,12 @@ try
     bool measure = Environment.GetEnvironmentVariable("NOSGM_MEASURE_WORLD") == "1";
     bool pooling = Environment.GetEnvironmentVariable("NOSGM_LAB_SQL_POOLING") != "0";
     string runtimeSql = new SqlConnectionStringBuilder(builder.ConnectionString) { Pooling = pooling }.ConnectionString;
-    if (owner) model.CreateDatabase();
+    if (owner)
+    {
+        stage = "private catalog creation";
+        model.CommandTimeout = 120;
+        model.CreateDatabase();
+    }
     try
     {
         // Lab A/B switch. Only runtime operations pool; schema creation, fixtures
@@ -617,6 +622,7 @@ catch (WorldHeartbeatLostException)
 }
 catch (Exception ex)
 {
-    Console.Error.WriteLine($"Local World failed during {stage} ({ex.GetType().Name}).");
+    string code = ex is SqlException sql ? $" SQL number={sql.Number} state={sql.State}" : "";
+    Console.Error.WriteLine($"Local World failed during {stage} ({ex.GetType().Name}).{code}");
     return 1;
 }

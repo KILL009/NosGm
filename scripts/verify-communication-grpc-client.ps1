@@ -81,7 +81,7 @@ $pulseHandler = Read-RepositoryFile `
     "Data\NosGm.Handler\PacketHandler\Basic\PulsePacketHandler.cs"
 $selectCharacterHandler = Read-RepositoryFile `
     "Data\NosGm.Handler\PacketHandler\CharScreen\SelectCharacterPacketHandler.cs"
-$selectPacketHandler = Read-RepositoryFile `
+$schedulerSource = Read-RepositoryFile `
     "Data\NosGm.Handler\PacketHandler\CharScreen\SelectPacketHandler.cs"
 
 Assert-Contains $project `
@@ -227,15 +227,10 @@ Assert-Contains $legacyClient 'NormalizeNsTeSTPacketLayout' `
 
 Assert-Contains $pulseHandler 'Session.SessionId' `
     "World pulses preserve the stable SessionID"
-foreach ($handler in @($selectCharacterHandler, $selectPacketHandler)) {
-    Assert-Contains $handler 'Session.Account.AccountId' `
-        "Every character selector carries its authenticated account identity"
-    Assert-Contains $handler 'Session.SessionId' `
-        "Every character selector carries its stable SessionID"
-}
-Assert-NotContains $selectPacketHandler `
-    'ConnectCharacter(ServerManager.Instance.WorldId, character.CharacterId)' `
-    "The legacy character selector no longer drops its account/session tuple"
+Assert-NotContains $schedulerSource 'IPacketHandler' 'The life scheduler must not register a second selector'
+Assert-Contains $selectCharacterHandler 'Session.Account.AccountId' 'Character selection carries the authenticated account'
+Assert-Contains $selectCharacterHandler 'Session.SessionId' 'Character selection carries the stable SessionID'
+Assert-NotContains $selectCharacterHandler 'ConnectCharacter(ServerManager.Instance.WorldId, character.CharacterId)' 'Character selection must propagate the full tuple'
 
 Write-Host `
     "NosGM communication transport abstraction, complete character tuple propagation and split-brain prevention contract passed." `

@@ -77,9 +77,13 @@ namespace NosGm.Handler.BasicPacket.CharScreen
 
                 character.Initialize();
 
-                character.MapInstanceId = ServerManager.GetBaseMapInstanceIdByMapId(character.MapId);
-                character.PositionX = character.MapX;
-                character.PositionY = character.MapY;
+                bool act4 = ServerManager.Instance.ChannelId == 51;
+                short entryMap = act4
+                    ? (short)(character.Faction == FactionType.Angel ? 130 : 131)
+                    : character.MapId;
+                character.MapInstanceId = ServerManager.GetBaseMapInstanceIdByMapId(entryMap);
+                character.PositionX = act4 ? (short)40 : character.MapX;
+                character.PositionY = act4 ? (short)42 : character.MapY;
                 character.Authority = Session.Account.Authority;
 
                 // SetCharacter publishes the session and enables save-on-disconnect.
@@ -132,6 +136,8 @@ namespace NosGm.Handler.BasicPacket.CharScreen
 
                 #region Other Character Stuffs
 
+                DAOFactory.CharacterFishDAO.LoadByCharacterId(character.CharacterId)?.ToList()
+                    .ForEach(log => character.FishingLogs.Add(log));
                 Session.Character.Respawns = DAOFactory.RespawnDAO.LoadByCharacter(Session.Character.CharacterId).ToList();
                 Session.Character.StaticBonusList = DAOFactory.StaticBonusDAO.LoadByCharacterId(Session.Character.CharacterId).ToList();
                 Session.Character.LoadInventory();

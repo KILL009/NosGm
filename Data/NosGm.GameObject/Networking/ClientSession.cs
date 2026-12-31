@@ -273,8 +273,9 @@ namespace NosGm.GameObject
                 {
                     CurrentMapInstance.UnregisterSession(Character.CharacterId);
                     CurrentMapInstance = null;
-                    ServerManager.Instance.UnregisterSession(Character.CharacterId);
                 }
+                // SetCharacter registers before game_start attaches the map.
+                ServerManager.Instance.UnregisterSession(this);
             }
 
             if (Account != null)

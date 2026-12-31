@@ -158,6 +158,12 @@ namespace NosGm.GameObject
             }
         }
 
+        internal void UnregisterSession(ClientSession session)
+        {
+            // Teardown may arrive after a replacement registered for the same ID.
+            if (_sessions.Remove(session)) LastUnregister = DateTime.Now;
+        }
+
         public void UnregisterSession(long characterId)
         {
             // Get client from client list, if not in list do not continue

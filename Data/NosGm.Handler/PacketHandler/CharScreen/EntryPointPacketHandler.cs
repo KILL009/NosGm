@@ -9,7 +9,6 @@ using NosGm.GameObject;
 using NosGm.GameObject.Helpers;
 using NosGm.GameObject.Networking;
 using NosGm.GameObject.Service;
-using NosGm.Handler.Packets.CharScreenPackets;
 using NosGm.Master.Library.Client;
 using System;
 using System.Collections.Concurrent;

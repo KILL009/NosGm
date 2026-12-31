@@ -67,6 +67,8 @@ try {
         $row.MapY = 9
         $row.Slot = $slot
         $row.State = $slot + 1
+        $row.Hp = 100
+        $row.Mp = 100
         $row.Level = 1
         $row.JobLevel = 1
         $null = $context.Character.Add($row)
@@ -113,7 +115,7 @@ $add = $scs.GetType('NosGm.SCS.Communication.ScsServices.Service.IScsServiceAppl
 $add.MakeGenericMethod($contract,$implementation).Invoke($server,@([Activator]::CreateInstance($implementation,$true)))
 $server.Start()
 $manager = $null
-$socket = [Net.Sockets.TcpClient]::new()
+$socket = $null
 try {
     $rpc = [NosGm.Master.Library.Client.CommunicationServiceClient]::Instance
     if (-not $rpc.Authenticate($key)) { throw 'Master RPC authentication failed' }
@@ -131,71 +133,77 @@ try {
     $manager = $type.GetMethod('StartLoopbackWorld').Invoke($null,@([int]$port,$handler))
     $flags = [Reflection.BindingFlags]'NonPublic,Instance'
     $sessions = $type.BaseType.GetField('_sessions',$flags).GetValue($manager)
-    $socket.Connect([Net.IPAddress]::Loopback,$port)
-    $socket.GetStream().Write([byte[]](1,0x50,0x65,14),0,4)
-    $timer = [Diagnostics.Stopwatch]::StartNew()
-    while ($timer.Elapsed.TotalSeconds -lt 6) {
-        if ($sessions.Count -eq 1) {
-            $session = @($sessions.Values)[0]
-            if ($session.SessionId -eq 12 -and $session.GetType().GetField('_waitForPacketsAmount',$flags).GetValue($session) -eq 3) { break }
+    $serverType = $state.GetType()
+    $state.Configuration = [Activator]::CreateInstance($serverType.GetProperty('Configuration').PropertyType)
+    $serverType::Maps.Add($zone)
+    $baseMap = $serverType::GenerateMapInstance($zone.MapId,[NosGm.Domain.MapInstanceType]::BaseMapInstance,
+        [NosGm.GameObject.InstanceBag]::new(),$false,$false)
+    if ($null -eq $baseMap) { throw 'Base map creation failed' }
+    foreach ($slot in 1,0) {
+        $socket = [Net.Sockets.TcpClient]::new()
+        $socket.Connect([Net.IPAddress]::Loopback,$port)
+        $socket.GetStream().Write([byte[]](1,0x50,0x65,14),0,4)
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while ($timer.Elapsed.TotalSeconds -lt 6) {
+            if ($sessions.Count -eq 1) {
+                $session = @($sessions.Values)[0]
+                if ($session.SessionId -eq 12 -and $session.GetType().GetField('_waitForPacketsAmount',$flags).GetValue($session) -eq 3) { break }
+            }
+            Start-Sleep -Milliseconds 20
         }
-        Start-Sleep -Milliseconds 20
-    }
-    if ($timer.Elapsed.TotalSeconds -ge 6 -or $session.IsAuthenticated) { throw 'World handshake failed' }
+        if ($timer.Elapsed.TotalSeconds -ge 6 -or $session.IsAuthenticated) { throw 'World handshake failed' }
 
-    $rpc.RegisterAccountLogin($id,12,'127.0.0.1')
-    if ($rpc.IsLoginPermitted($id,13) -or !$rpc.IsLoginPermitted($id,12)) { throw 'Wrong Master session binding' }
-    $socket.ReceiveTimeout = 30000
-    $stream = $socket.GetStream()
-    Send-Frame '1 AdmissionTest'
-    Send-Frame "2 0 0 $secret"
-    Assert-Frame 'clist_start 0'
-    $gear = (@('-1') * 8) -join '.'
-    $pets = (@('-1') * 26) -join '.'
-    Assert-Frame "clist 0 SqlHero0 0 0 0 0 0 0 1 0 $gear 1  1 1 $pets 0 0"
-    Assert-Frame 'clist_end'
-    if (!$session.IsAuthenticated -or
-        $session.Account.AccountId -ne $id -or $session.HasSelectedCharacter -or
-        ![object]::ReferenceEquals($state.CharacterScreenSessions[$id],$session) -or
-        !$rpc.IsAccountSessionRegistered($id,12) -or $rpc.IsLoginPermitted($id,12)) {
-        throw 'World account admission or replay protection failed'
-    }
-    Send-Frame '3 select 1'
-    try {
-        if ($stream.ReadByte() -ne -1) { throw 'Inactive selection received a response' }
-    } catch {
-        $cause = $_.Exception.GetBaseException()
-        if ($cause -isnot [Net.Sockets.SocketException] -or
-            $cause.SocketErrorCode -ne [Net.Sockets.SocketError]::ConnectionReset) { throw }
-    }
-    if ($session.HasSelectedCharacter -or $session.GetType().GetField('_lastPacketId',$flags).GetValue($session) -ne 3) {
-        throw 'Inactive selection was not processed and rejected'
-    }
-    $timer.Restart()
-    while ($timer.Elapsed.TotalSeconds -lt 12) {
-        if ($sessions.IsEmpty -and $state.CharacterScreenSessions.Count -eq 0 -and !$rpc.IsAccountSessionRegistered($id,12)) {
-            # Separate RPC contract check. Do not mark the World session selected.
-            $rpc.RegisterAccountLogin($id,13,'127.0.0.1')
-            try {
-                if (!$rpc.ConnectAccount($state.WorldId,$id,13) -or
-                    !$rpc.ConnectCharacter($state.WorldId,$id,13,$active.CharacterId)) {
-                    throw 'Original Master rejected the SQL-backed character'
-                }
-                $online = $rpc.RetrieveOnlineCharacters($active.CharacterId)
-                if ($online.Length -ne 1 -or $online[0][0] -ne $active.CharacterId) {
-                    throw 'Master online list mismatch'
-                }
-                $rpc.DisconnectCharacter($state.WorldId,$id,13,$active.CharacterId)
-            } finally { $rpc.DisconnectAccount($id,13,$false) }
-            if ($rpc.IsAccountSessionRegistered($id,13)) { throw 'Master kept the active test registration' }
-            'WORLD_MASTER_ADMISSION_OK'
-            return
+        $rpc.RegisterAccountLogin($id,12,'127.0.0.1')
+        if ($rpc.IsLoginPermitted($id,13) -or !$rpc.IsLoginPermitted($id,12)) { throw 'Wrong Master session binding' }
+        $socket.ReceiveTimeout = 30000
+        $stream = $socket.GetStream()
+        Send-Frame '1 AdmissionTest'
+        Send-Frame "2 0 0 $secret"
+        Assert-Frame 'clist_start 0'
+        $gear = (@('-1') * 8) -join '.'
+        $pets = (@('-1') * 26) -join '.'
+        Assert-Frame "clist 0 SqlHero0 0 0 0 0 0 0 1 0 $gear 1  1 1 $pets 0 0"
+        Assert-Frame 'clist_end'
+        if (!$session.IsAuthenticated -or
+            $session.Account.AccountId -ne $id -or $session.HasSelectedCharacter -or
+            ![object]::ReferenceEquals($state.CharacterScreenSessions[$id],$session) -or
+            !$rpc.IsAccountSessionRegistered($id,12) -or $rpc.IsLoginPermitted($id,12)) {
+            throw 'World account admission or replay protection failed'
         }
-        Start-Sleep -Milliseconds 100
+        if ($slot -eq 1) {
+            Send-Frame '3 select 1'
+            try {
+                if ($stream.ReadByte() -ne -1) { throw 'Inactive selection received a response' }
+            } catch {
+                $cause = $_.Exception.GetBaseException()
+                if ($cause -isnot [Net.Sockets.SocketException] -or
+                    $cause.SocketErrorCode -ne [Net.Sockets.SocketError]::ConnectionReset) { throw }
+            }
+            if ($session.HasSelectedCharacter -or $session.GetType().GetField('_lastPacketId',$flags).GetValue($session) -ne 3) {
+                throw 'Inactive selection was not processed and rejected'
+            }
+        } else {
+            Send-Frame '3 select 0'
+            Assert-Frame 'OK'
+            $online = $rpc.RetrieveOnlineCharacters($active.CharacterId)
+            if (!$session.HasSelectedCharacter -or $session.Character.CharacterId -ne $active.CharacterId -or
+                $online.Length -ne 1 -or $online[0][0] -ne $active.CharacterId -or
+                $session.Character.MapInstanceId -ne $baseMap.MapInstanceId -or
+                $session.Character.PositionX -ne 8 -or $session.Character.PositionY -ne 9 -or
+                $state.CharacterScreenSessions.Count -ne 0) { throw 'Active World selection or spawn location mismatch' }
+        }
+        $socket.Dispose()
+        $timer.Restart()
+        while ($timer.Elapsed.TotalSeconds -lt 15) {
+            if ($sessions.IsEmpty -and $state.CharacterScreenSessions.Count -eq 0 -and
+                $null -eq $state.GetSessionByCharacterId($active.CharacterId) -and !$rpc.IsAccountSessionRegistered($id,12)) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($timer.Elapsed.TotalSeconds -ge 15) { throw "World or Master retained slot $slot" }
     }
-    throw 'World or Master retained a disconnected account'
+    'WORLD_MASTER_ADMISSION_OK'
 } finally {
-    $socket.Dispose()
+    if ($null -ne $socket) { $socket.Dispose() }
     if ($null -ne $manager) { $manager.StopServer() }
     $server.Stop()
 }
