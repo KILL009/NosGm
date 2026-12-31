@@ -332,8 +332,74 @@ try {
         }
         if ($scenario -eq 'OnMap') {
             Wait-Reply ($observer.GetStream()) "mv 1 $($active.CharacterId) 9 9 $($player.Speed)"
+            # The test process has no global monster worker. Run one original
+            # life tick after the TCP handler enqueues the attack.
+            $definition = [NosGm.GameObject.NpcMonster]::new()
+            $definition.NpcMonsterVNum = 29002
+            $definition.Name = 'AdmissionMob'
+            $definition.Level = 1
+            $definition.MaxHP = 1
+            $definition.MaxMP = 10
+            $definition.XP = 2
+            $definition.JobXP = 1
+            foreach ($field in 'BCards','Skills','Drops','Teleporters') {
+                $definition.$field = [Activator]::CreateInstance($definition.GetType().GetProperty($field).PropertyType)
+            }
+            $loot = [NosGm.Data.DropDTO]::new()
+            $loot.MonsterVNum = $definition.NpcMonsterVNum
+            $loot.ItemVNum = 29003
+            $loot.Amount = 2
+            $loot.DropChance = 100000
+            $definition.Drops.Add($loot)
+            $serverType::Npcs.Add($definition)
+            $state.MapBossVNums = [Activator]::CreateInstance($serverType.GetProperty('MapBossVNums').PropertyType)
+            $mob = [NosGm.GameObject.MapMonster]::new()
+            $mob.MonsterVNum = $definition.NpcMonsterVNum
+            $mob.MapMonsterId = $baseMap.GetNextMonsterId()
+            $mob.MapId = $zone.MapId
+            $mob.MapX = 9
+            $mob.MapY = 10
+            $mob.ShouldRespawn = $false
+            $mob.Initialize($baseMap)
+            $baseMap.AddMonster($mob)
+            $baseMap.Broadcast($mob.GenerateIn())
+            $spawn = "in 3 $($mob.MonsterVNum) $($mob.MapMonsterId) 9 10 "
+            Wait-Reply $stream $spawn
+            Wait-Reply ($observer.GetStream()) $spawn
+            $xpBefore = $player.LevelXp
+            $peerXp = $peerSession.Character.LevelXp
+            $kills = $baseMap.InstanceBag.MonstersKilled
+            $strike = "u_s 0 3 $($mob.MapMonsterId) 9 10"
+            Send-Command 8 $strike
+            if ($mob.HitQueue.Count -ne 1) { throw "Expected one queued monster hit, got $($mob.HitQueue.Count)" }
+            $mob.StartLife()
+            if ($mob.IsAlive -or $mob.CurrentHp -ne 0 -or $baseMap.InstanceBag.MonstersKilled -ne ($kills+1)) {
+                throw "Monster death mismatch HP=$($mob.CurrentHp) kills=$($baseMap.InstanceBag.MonstersKilled)"
+            }
+            $earned = $player.LevelXp
+            if ($earned -le $xpBefore -or $peerSession.Character.LevelXp -ne $peerXp) {
+                throw "XP attribution mismatch before=$xpBefore after=$earned"
+            }
+            $hit = "su 1 $($player.CharacterId) 3 $($mob.MapMonsterId) $($spell.SkillVNum) "
+            Wait-Reply $stream $hit
+            Wait-Reply ($observer.GetStream()) $hit
+            $waitLoot = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                Start-Sleep -Milliseconds 50
+                $drops = @($baseMap.DroppedList.GetAllItems() | Where-Object { $_.ItemVNum -eq $loot.ItemVNum })
+            } while (!$drops.Count -and $waitLoot.Elapsed.TotalSeconds -lt 5)
+            if ($drops.Count -ne 1 -or $drops[0].Amount -ne $loot.Amount -or $drops[0].OwnerId -ne $player.CharacterId) {
+                throw "Expected one owned monster drop, found $($drops.Count)"
+            }
+            $drop = $drops[0]
+            $notice = "drop $($loot.ItemVNum) $($drop.TransportId) $($drop.PositionX) $($drop.PositionY) $($loot.Amount) 0 $($player.CharacterId)"
+            Wait-Reply $stream $notice
+            Wait-Reply ($observer.GetStream()) $notice
         }
         if ($scenario -eq 'Reconnect') {
+            if ($active.LevelXp -ne $earned -or $session.Character.LevelXp -ne $earned) {
+                throw 'Monster XP was not preserved in SQL and on reconnect'
+            }
             $caster = $session.Character
             $target = $peerSession.Character
             $skill = $caster.GetSkill($spell.SkillVNum)

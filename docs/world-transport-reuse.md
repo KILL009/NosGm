@@ -77,3 +77,10 @@ against the other player. The probe checks the non-PvP refusal, then enables
 PvP on the disposable map only. It requires nonlethal HP loss, a blocked
 cooldown retry, unchanged caster coordinates and su replies on both sockets.
 No production skill data or damage formulas are replaced.
+
+Before reconnect, the same TCP client targets a disposable one-HP monster.
+The probe advances one original MapMonster.StartLife tick because this host
+does not run the global monster worker. It checks kill credit, attacker-only
+XP, the hit and owned ground drop on both sockets, and saved XP on reconnect.
+Auto-loot is disabled in the child process only. A guaranteed drop tests
+delivery and ownership, not probability, pickup or inventory persistence.
