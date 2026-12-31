@@ -61,7 +61,8 @@ both before and after ServerManager.ChangeMap. There must be exactly one
 SelectPacket handler. The former SelectPacketHandler.cs retains the life
 scheduler only. Channel 51 spawn rules and fishing logs use the shared selector.
 
-This test calls ChangeMap directly after selection. It does not exercise the
-Login executable, production migrations, all game_start services or a retail
-client. Keep the private gameplay scenarios until their assertions have
+The client sends game_start via TCP and checks the original map registry and
+c_map response. It sends walk for a wall, an out-of-bounds tile and a valid
+neighbor. This does not cover Login.exe, production migrations, movement
+persistence after reconnect, multi-player broadcasts or a retail client. Keep the private gameplay scenarios until their assertions have
 equivalent coverage through the original handlers.

@@ -64,7 +64,7 @@ public class WorldAdmissionHost {
     $child = [Diagnostics.Process]::Start($start)
     if (!$child.WaitForExit(180000)) { throw 'World SQL admission timed out' }
     if ($child.ExitCode -ne 0) { throw "World SQL admission failed ($($child.ExitCode))" }
-    Write-Host '[PASS] Original SQL account, character list, inactive selection, teardown, active Master registration, ChangeMap and map teardown.'
+    Write-Host '[PASS] Original SQL account, character list, inactive selection, teardown, active Master registration, TCP game_start, map reply, blocked and valid walk, teardown.'
 } finally {
     if ($child -and !$child.HasExited) { $child.Kill(); $child.WaitForExit() }
     Remove-Item -LiteralPath $exe,"$exe.config" -Force -ErrorAction SilentlyContinue

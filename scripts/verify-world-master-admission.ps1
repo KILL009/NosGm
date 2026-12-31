@@ -67,6 +67,7 @@ try {
         $row.MapY = 9
         $row.Slot = $slot
         $row.State = $slot + 1
+        $row.MinilandMessage = 'Admission'
         $row.Hp = 100
         $row.Mp = 100
         $row.Level = 1
@@ -135,7 +136,9 @@ try {
     $sessions = $type.BaseType.GetField('_sessions',$flags).GetValue($manager)
     $serverType = $state.GetType()
     $state.Configuration = [Activator]::CreateInstance($serverType.GetProperty('Configuration').PropertyType)
+    $state.RefreshRanking()
     $serverType::Maps.Add($zone)
+    $serverType::Maps.Add([NosGm.GameObject.Map]::new(20001,20001,$saved.Data))
     $baseMap = $serverType::GenerateMapInstance($zone.MapId,[NosGm.Domain.MapInstanceType]::BaseMapInstance,
         [NosGm.GameObject.InstanceBag]::new(),$false,$false)
     if ($null -eq $baseMap) { throw 'Base map creation failed' }
@@ -194,14 +197,46 @@ try {
                 $state.CharacterScreenSessions.Count -ne 0) { throw 'Active World selection or spawn location mismatch' }
         }
         if ($scenario -eq 'OnMap') {
-            # Exercise the original ChangeMap path used by GameStartPacketHandler.
-            # The full game_start sequence also needs external mail/log services.
-            $session.CurrentMapInstance = $session.Character.MapInstance
-            $state.ChangeMap($active.CharacterId,$null,$null,$null)
+            $last = $session.GetType().GetField('_lastPacketId',$flags)
+            $drain = $session.GetType().GetField('_receiveDrainScheduled',$flags)
+            function Send-Command([int]$sequence,[string]$command) {
+                Send-Frame "$sequence $command"
+                $wait = [Diagnostics.Stopwatch]::StartNew()
+                while ($wait.Elapsed.TotalSeconds -lt 20 -and $session.IsConnected) {
+                    if ($last.GetValue($session) -eq $sequence -and $drain.GetValue($session) -eq 0) { return }
+                    Start-Sleep -Milliseconds 15
+                }
+                throw "World did not finish command $sequence (connected=$($session.IsConnected))"
+            }
+            Send-Command 4 'game_start'
             if (![object]::ReferenceEquals($baseMap.GetSessionByCharacterId($active.CharacterId),$session) -or
                 ![object]::ReferenceEquals($session.CurrentMapInstance,$baseMap) -or
                 $session.Character.GenerateCMap() -ne 'c_map 0 1 0') {
                 throw 'Original ChangeMap did not register the SQL character on the selected map'
+            }
+            # Verify the actual outbound map frame among the startup packets.
+            $expectedMap = $codec.Encrypt('c_map 0 1 0')
+            $index = 0
+            $stream.ReadTimeout = 3000
+            for ($n=0; $n -lt 131072 -and $index -lt $expectedMap.Length; $n++) {
+                $value = $stream.ReadByte()
+                if ($value -lt 0) { break }
+                if ($value -eq $expectedMap[$index]) { $index++ }
+                elseif ($value -eq $expectedMap[0]) { $index = 1 }
+                else { $index = 0 }
+            }
+            if ($index -ne $expectedMap.Length) { throw 'Missing World c_map reply' }
+            $player = $session.Character
+            $before = $player.LastMove
+            Send-Command 5 'walk 7 9 0 10'
+            Send-Command 6 'walk 16 9 0 10'
+            if ($player.PositionX -ne 8 -or $player.PositionY -ne 9 -or $player.LastMove -ne $before) {
+                throw 'World accepted a blocked or out-of-bounds destination'
+            }
+            Send-Command 7 'walk 9 9 0 10'
+            if ($player.PositionX -ne 9 -or $player.PositionY -ne 9 -or
+                $player.MapX -ne 9 -or $player.MapY -ne 9 -or $player.LastMove -le $before) {
+                throw 'Original walk did not advance the character and base map coordinates'
             }
         }
         $socket.Dispose()
