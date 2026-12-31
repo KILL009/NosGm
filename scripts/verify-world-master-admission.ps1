@@ -93,8 +93,26 @@ try {
             $row.Slot = 0
             $row.State = 1
         }
+        if ($slot -eq 0) { $hero = $row }
         $null = $context.Character.Add($row)
     }
+    $null = $context.SaveChanges()
+    # One isolated, single-target magic skill. Damage comes from World.
+    $spell = [NosGm.DAL.EF.Skill]::new()
+    $spell.SkillVNum = 29001
+    $spell.Name = 'AdmissionSpell'
+    $spell.CastId = 0
+    $spell.Type = 2
+    $spell.SkillType = 1
+    $spell.Range = 3
+    $spell.MpCost = 2
+    $spell.Cooldown = 100
+    $null = $context.Skill.Add($spell)
+    $learned = [NosGm.DAL.EF.CharacterSkill]::new()
+    $learned.Id = [Guid]::NewGuid()
+    $learned.SkillVNum = $spell.SkillVNum
+    $learned.CharacterId = $hero.CharacterId
+    $null = $context.CharacterSkill.Add($learned)
     $null = $context.SaveChanges()
 } finally { $context.Dispose() }
 $dao = [NosGm.DAL.DAOFactory]::CharacterDAO
@@ -162,12 +180,19 @@ try {
     # World normally allocates this registry during plugin startup.
     $state.ThreadSafeGroupList = [Activator]::CreateInstance($serverType.GetField("ThreadSafeGroupList").FieldType)
     $state.CharacterRelations = [Activator]::CreateInstance($serverType.GetProperty("CharacterRelations").PropertyType)
+    $skillDto = [NosGm.DAL.DAOFactory]::SkillDAO.LoadById($spell.SkillVNum)
+    $serverType::Skills.Add([NosGm.GameObject.Skill]::new($skillDto))
     $state.RefreshRanking()
     $serverType::Maps.Add($zone)
     $serverType::Maps.Add([NosGm.GameObject.Map]::new(20001,20001,$saved.Data))
     $baseMap = $serverType::GenerateMapInstance($zone.MapId,[NosGm.Domain.MapInstanceType]::BaseMapInstance,
         [NosGm.GameObject.InstanceBag]::new(),$false,$false)
     if ($null -eq $baseMap) { throw 'Base map creation failed' }
+    # The original battle rules consult both arena registries even on base maps.
+    $state.ArenaInstance = $serverType::GenerateMapInstance(20001,[NosGm.Domain.MapInstanceType]::ArenaInstance,
+        [NosGm.GameObject.InstanceBag]::new(),$false,$true)
+    $state.FamilyArenaInstance = $serverType::GenerateMapInstance(20001,[NosGm.Domain.MapInstanceType]::ArenaInstance,
+        [NosGm.GameObject.InstanceBag]::new(),$false,$true)
     # Compare encrypted frame prefixes, ignoring the variable chunk length.
     # Read whole frames so a partial or unrelated startup packet cannot match.
     function Wait-Reply($inputStream,[string]$prefix) {
@@ -305,6 +330,41 @@ try {
         }
         if ($scenario -eq 'OnMap') {
             Wait-Reply ($observer.GetStream()) "mv 1 $($active.CharacterId) 9 9 $($player.Speed)"
+        }
+        if ($scenario -eq 'Reconnect') {
+            $caster = $session.Character
+            $target = $peerSession.Character
+            $skill = $caster.GetSkill($spell.SkillVNum)
+            if (!$skill -or !$skill.CanBeUsed() -or $target.GetSkill($spell.SkillVNum)) {
+                throw 'Unexpected SQL skill ownership or cooldown'
+            }
+            # Wait for the real post-login protection period to expire.
+            $ready = $caster.LastPVPRevive.AddSeconds(10.2)
+            if ($ready -gt [DateTime]::Now) { Start-Sleep -Milliseconds ([int]($ready-[DateTime]::Now).TotalMilliseconds) }
+            $hp = $target.Hp
+            $used = $skill.LastUse
+            $attack = "u_s 0 1 $peerId 2 3"
+            $baseMap.IsPVP = $false
+            Send-Command 5 $attack
+            if ($target.Hp -ne $hp -or $skill.LastUse -ne $used) { throw 'Non-PvP attack accepted' }
+            $baseMap.IsPVP = $true
+            try {
+                if (!$caster.BattleEntity.CanAttackEntity($target.BattleEntity,$false,$null)) { throw 'PvP target unavailable' }
+                Send-Command 6 $attack
+                $after = $target.Hp
+                if ($after -le 0 -or $after -ge $hp -or $skill.LastUse -le $used -or $skill.CanBeUsed()) {
+                    throw "Expected nonlethal skill damage and cooldown. HP $hp to $after, MP $($caster.Mp), cast=$($skill.LastUse -gt $used)"
+                }
+                $cast = $skill.LastUse
+                Send-Command 7 $attack
+                if ($target.Hp -ne $after -or $skill.LastUse -ne $cast) { throw 'Cooldown allowed a repeated hit' }
+                if ($caster.PositionX -ne 9 -or $caster.PositionY -ne 9 -or $caster.MapX -ne 9 -or $caster.MapY -ne 9) {
+                    throw 'Targeting coordinates moved the caster'
+                }
+                $reply = "su 1 $($caster.CharacterId) 1 $peerId $($spell.SkillVNum) "
+                Wait-Reply $stream $reply
+                Wait-Reply ($observer.GetStream()) $reply
+            } finally { $baseMap.IsPVP = $false }
         }
         $socket.Dispose()
         if ($count -eq 2) {
