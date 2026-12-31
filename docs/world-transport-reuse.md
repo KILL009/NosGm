@@ -87,5 +87,10 @@ stackable item definition in LocalDB. During the reservation window an
 ungrouped observer attempts pickup, then the owner collects it. Both sockets
 must receive the get reply. Each retries with a fresh sequence number.
 The test compares item ID, slot and quantity across the original save handler,
-SQL readback and reconnect. It does not test drop probability, simultaneous
-pickup races, party sharing or automatic pickup.
+SQL readback and reconnect. The fixture also creates an original Group
+and two assigned drops. ByOrder protects the first until Everyone permits
+the peer to collect it. For the second, both TCP sessions must advance their
+sequence numbers while the fixture holds the handler's dropped-list lock.
+Either player can win. Both sockets must report the same winner and SQL must
+preserve the resulting quantities after logout. Party invitations, assignment
+rotation, drop probability and automatic pickup remain outside this test.

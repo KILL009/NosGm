@@ -103,6 +103,12 @@ try {
     $material.Type = [byte][NosGm.Domain.InventoryType]::Etc
     $material.ItemType = [byte][NosGm.Domain.ItemType]::Production
     $null = $context.Item.Add($material)
+    $shared = [NosGm.DAL.EF.Item]::new()
+    $shared.VNum = 29004
+    $shared.Name = 'PartyMaterial'
+    $shared.Type = $material.Type
+    $shared.ItemType = $material.ItemType
+    $null = $context.Item.Add($shared)
     # One isolated, single-target magic skill. Damage comes from World.
     $spell = [NosGm.DAL.EF.Skill]::new()
     $spell.SkillVNum = 29001
@@ -186,6 +192,8 @@ try {
     # World normally allocates this registry during plugin startup.
     $state.ThreadSafeGroupList = [Activator]::CreateInstance($serverType.GetField("ThreadSafeGroupList").FieldType)
     $state.CharacterRelations = [Activator]::CreateInstance($serverType.GetProperty("CharacterRelations").PropertyType)
+    $sharedDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($shared.VNum)
+    $serverType::Items.Add([NosGm.GameObject.NoFunctionItem]::new($sharedDto))
     $materialDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($material.VNum)
     $serverType::Items.Add([NosGm.GameObject.NoFunctionItem]::new($materialDto))
     $skillDto = [NosGm.DAL.DAOFactory]::SkillDAO.LoadById($spell.SkillVNum)
@@ -304,6 +312,9 @@ try {
             $drain = $session.GetType().GetField('_receiveDrainScheduled',$flags)
             function Send-Command([int]$sequence,[string]$command,$sender=$session,$wire=$stream) {
                 Send-Frame "$sequence $command" $wire $sender.SessionId
+                Wait-Command $sequence $sender
+            }
+            function Wait-Command([int]$sequence,$sender) {
                 $wait = [Diagnostics.Stopwatch]::StartNew()
                 while ($wait.Elapsed.TotalSeconds -lt 20 -and $sender.IsConnected) {
                     if ($last.GetValue($sender) -eq $sequence -and $drain.GetValue($sender) -eq 0) { return }
@@ -452,6 +463,67 @@ try {
             Send-Command 6 "get 1 $peerId $transport" $peerSession ($observer.GetStream())
             if ($player.Inventory.CountItem($material.VNum) -ne $loot.Amount -or
                 $peerInventory.CountItem($material.VNum) -ne 0) { throw 'Repeated pickup changed inventory' }
+
+            # Use the original group and drop types. Only the fixture creates the
+            # party and places drops. Both clients collect via TCP get packets.
+            $party = [NosGm.GameObject.Group]::new()
+            $party.GroupType = [NosGm.Domain.GroupType]::Group
+            $state.AddGroup($party)
+            try {
+                if (!$party.JoinGroup($session) -or !$party.JoinGroup($peerSession)) { throw 'Party join failed' }
+                $party.SharingMode = [byte][NosGm.Domain.GroupSharingType]::ByOrder
+                $reserved = [NosGm.GameObject.MonsterMapItem]::new(9,9,$shared.VNum,3,$player.CharacterId)
+                $key = $reserved.TransportId
+                $baseMap.DroppedList[$key] = $reserved
+                $claim = "get 1 $peerId $key"
+                Send-Command 7 $claim $peerSession ($observer.GetStream())
+                if (![object]::ReferenceEquals($baseMap.DroppedList[$key],$reserved) -or
+                    $peerInventory.CountItem($shared.VNum) -or $player.Inventory.CountItem($shared.VNum)) {
+                    throw 'ByOrder lost the assigned drop'
+                }
+                $party.SharingMode = [byte][NosGm.Domain.GroupSharingType]::Everyone
+                Send-Command 8 $claim $peerSession ($observer.GetStream())
+                if ($reserved.CreatedDate.AddSeconds(30) -le [DateTime]::Now -or
+                    $baseMap.DroppedList.ContainsKey($key) -or $peerInventory.CountItem($shared.VNum) -ne 3 -or
+                    $player.Inventory.CountItem($shared.VNum)) { throw 'Everyone pickup failed during reservation' }
+                Wait-Reply $stream "$claim 0"
+                Wait-Reply ($observer.GetStream()) "$claim 0"
+
+                $race = [NosGm.GameObject.MonsterMapItem]::new(9,9,$shared.VNum,5,$player.CharacterId)
+                $key = $race.TransportId
+                $floor = $baseMap.DroppedList
+                $floor[$key] = $race
+                # GetPacketHandler locks this collection after sequence validation.
+                # Hold it until both receive loops have accepted their commands.
+                [Threading.Monitor]::Enter($floor)
+                try {
+                    Send-Frame "11 get 1 $($player.CharacterId) $key"
+                    Send-Frame "9 get 1 $peerId $key" ($observer.GetStream()) $peerSession.SessionId
+                    $barrier = [Diagnostics.Stopwatch]::StartNew()
+                    while ($last.GetValue($session) -ne 11 -or $last.GetValue($peerSession) -ne 9) {
+                        if ($barrier.Elapsed.TotalSeconds -gt 10) { throw 'Pickup requests did not overlap' }
+                        Start-Sleep -Milliseconds 10
+                    }
+                    if (!$drain.GetValue($session) -or !$drain.GetValue($peerSession)) {
+                        throw 'A pickup completed before contention'
+                    }
+                } finally { [Threading.Monitor]::Exit($floor) }
+                Wait-Command 11 $session
+                Wait-Command 9 $peerSession
+                $heroAmount = $player.Inventory.CountItem($shared.VNum)
+                $peerAmount = $peerInventory.CountItem($shared.VNum)
+                if ($floor.ContainsKey($key) -or $heroAmount -notin 0,5 -or $heroAmount + $peerAmount -ne 8) {
+                    throw "Concurrent pickup mismatch hero=$heroAmount peer=$peerAmount"
+                }
+                $winner = if ($heroAmount) { $player.CharacterId } else { $peerId }
+                Wait-Reply $stream "get 1 $winner $key 0"
+                Wait-Reply ($observer.GetStream()) "get 1 $winner $key 0"
+            } finally {
+                if ($party.IsMemberOfGroup($peerSession)) { $party.LeaveGroup($peerSession) }
+                if ($party.IsMemberOfGroup($session)) { $party.LeaveGroup($session) }
+                $null = $state.ThreadSafeGroupList.Remove($party.GroupId)
+                $party.Dispose()
+            }
         }
         if ($scenario -eq 'Reconnect') {
             if ($active.LevelXp -ne $earned -or $session.Character.LevelXp -ne $earned) {
@@ -462,6 +534,9 @@ try {
             if (!$restored -or $restored.Slot -ne $pickupSlot -or $restored.Amount -ne $loot.Amount -or
                 $session.Character.Inventory.CountItem($material.VNum) -ne $loot.Amount) {
                 throw 'Reconnected inventory lost or duplicated the drop'
+            }
+            if ($session.Character.Inventory.CountItem($shared.VNum) -ne $heroAmount) {
+                throw 'Party loot changed on reconnect'
             }
             $caster = $session.Character
             $target = $peerSession.Character
@@ -521,7 +596,14 @@ try {
     }
     if ($dao.LoadBySlot($peer.AccountId,0).MapX -ne 10) { throw 'Observer SQL position changed' }
     Assert-SavedPickup
-    'WORLD_MASTER_ADMISSION_OK'
+    foreach ($characterId in $hero.CharacterId,$peerId) {
+        $expectedAmount = if ($characterId -eq $peerId) { $peerAmount } else { $heroAmount }
+        $savedStacks = @([NosGm.DAL.DAOFactory]::ItemInstanceDAO.LoadByCharacterId($characterId) |
+            Where-Object { $_.ItemVNum -eq $shared.VNum })
+        if ($savedStacks.Count -ne [int]($expectedAmount -gt 0) -or
+            ($expectedAmount -and $savedStacks[0].Amount -ne $expectedAmount)) { throw 'Party loot SQL mismatch' }
+    }
+    'WORLD_MASTER_ADMISSION_OK' 
 } finally {
     if ($null -ne $observer) { $observer.Dispose() }
     if ($null -ne $socket) { $socket.Dispose() }
