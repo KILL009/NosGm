@@ -23,6 +23,15 @@ $null = Import-WorldAssembly NosGm.DAL.EF
 $null = Import-WorldAssembly NosGm.DAL
 $null = Import-WorldAssembly EntityFramework
 $null = Import-WorldAssembly EntityFramework.SqlServer
+# Install the same async save subscription as the original World plugin.
+$null = Import-WorldAssembly ChickenAPI.Events
+$plugin = Get-ChildItem $world -Recurse -Filter NosGm.Plugin.BasicImplementations.dll | Select-Object -First 1
+if (!$plugin) { $plugin = Get-Item 'Data/NosGm.Plugin/NosGm.Plugin.BasicImplementations/bin/Release/NosGm.Plugin.BasicImplementations.dll' }
+$null = [Reflection.Assembly]::LoadFrom($plugin.FullName)
+$pipeline = [ChickenAPI.Events.BasicEventPipelineAsync]::new()
+$save = [Plugins.BasicImplementations.Event.Characters.CharacterSaveEventHandler]::new()
+$pipeline.RegisterPostProcessorAsync($save,[NosGm.GameObject.Characters.Events.CharacterSaveEvent]).GetAwaiter().GetResult()
+[NosGm.GameObject._Event.EventEntity]::InitializeEventPipeline($pipeline)
 $secret = [Guid]::NewGuid().ToString('N')
 [string]$hash = ''
 if (-not [NosGm.Core.PasswordHashService]::TryHashPassword($secret,[ref]$hash)) { throw 'Test password setup failed' }
@@ -55,12 +64,17 @@ try {
     $grid[4+9*16+7] = 1
     $map.Data = $grid
     $null = $context.Map.Add($map)
+    $peer = [NosGm.DAL.EF.Account]::new()
+    $peer.Name = 'ObserverTest'
+    $peer.Password = $hash
+    $peer.RegistrationIP = '127.0.0.1'
+    $peer.Language = 'en'
+    $null = $context.Account.Add($peer)
     $null = $context.Account.Add($account)
     $null = $context.SaveChanges()
-    $id = $account.AccountId
-    foreach ($slot in 0,1) {
+    foreach ($slot in 0,1,2) {
         $row = [NosGm.DAL.EF.Character]::new()
-        $row.AccountId = $id
+        $row.AccountId = $account.AccountId
         $row.Name = "SqlHero$slot"
         $row.MapId = 1
         $row.MapX = 8
@@ -72,15 +86,23 @@ try {
         $row.Mp = 100
         $row.Level = 1
         $row.JobLevel = 1
+        if ($slot -eq 2) {
+            $row.AccountId = $peer.AccountId
+            $row.Name = 'SqlPeer'
+            $row.MapX = 10
+            $row.Slot = 0
+            $row.State = 1
+        }
         $null = $context.Character.Add($row)
     }
     $null = $context.SaveChanges()
 } finally { $context.Dispose() }
 $dao = [NosGm.DAL.DAOFactory]::CharacterDAO
+$id = $account.AccountId
 $active = $dao.LoadBySlot($id,0)
 if ($null -eq $active -or $active.Name -ne 'SqlHero0' -or $active.MapId -ne 1 -or
     $active.MapX -ne 8 -or $active.MapY -ne 9 -or $null -ne $dao.LoadBySlot($id,1) -or
-    $null -ne $dao.LoadBySlot(($id+1),0)) { throw 'SQL slot, owner or saved location mismatch' }
+    $null -ne $dao.LoadBySlot(($id+100),0)) { throw 'SQL slot, owner or saved location mismatch' }
 
 $saved = [NosGm.DAL.DAOFactory]::MapDAO.LoadById($active.MapId)
 $zone = [NosGm.GameObject.Map]::new($saved.MapId,$saved.GridMapId,$saved.Data)
@@ -88,12 +110,12 @@ if ($zone.IsBlockedZone($active.MapX,$active.MapY) -or !$zone.IsBlockedZone(7,9)
     throw 'Original World map rejected the saved tile or missed its blocked neighbor'
 }
 
-# Session 12 uses the first client framing mode. Reuse the original World
+# Sessions 12 through 14 use the first client framing mode. Reuse the original World
 # codec for the packet body and apply that session's byte offset.
 $codec = [NosGm.Core.WorldCryptography]::new()
 function Send-Frame([string]$value) {
     [byte[]]$bytes = $codec.Encrypt($value)
-    for ($i=0; $i -lt $bytes.Length; $i++) { $bytes[$i] = ($bytes[$i]+76) -band 255 }
+    for ($i=0; $i -lt $bytes.Length; $i++) { $bytes[$i] = ($bytes[$i]+64+$sid) -band 255 }
     $stream.Write($bytes,0,$bytes.Length)
 }
 function Assert-Frame([string]$value) {
@@ -116,6 +138,7 @@ $add = $scs.GetType('NosGm.SCS.Communication.ScsServices.Service.IScsServiceAppl
 $add.MakeGenericMethod($contract,$implementation).Invoke($server,@([Activator]::CreateInstance($implementation,$true)))
 $server.Start()
 $manager = $null
+$observer = $null
 $socket = $null
 try {
     $rpc = [NosGm.Master.Library.Client.CommunicationServiceClient]::Instance
@@ -124,7 +147,7 @@ try {
     $state.WorldId = [Guid]::NewGuid()
     $state.CharacterScreenSessions = [Activator]::CreateInstance($state.GetType().GetProperty('CharacterScreenSessions').PropertyType)
     $port = Get-FreePort
-    $registration = [NosGm.Master.Library.Data.SerializableWorldServer]::new($state.WorldId,'127.0.0.1',$port,1,'AdmissionTest')
+    $registration = [NosGm.Master.Library.Data.SerializableWorldServer]::new($state.WorldId,'127.0.0.1',$port,2,'AdmissionTest')
     if (-not $rpc.RegisterWorldServer($registration)) { throw 'Master refused World registration' }
 
     $packet = $packets.GetType('NosGm.Packets.Packets.ClientPackets.NosGmEntryPointPacket',$true)
@@ -145,36 +168,64 @@ try {
     $baseMap = $serverType::GenerateMapInstance($zone.MapId,[NosGm.Domain.MapInstanceType]::BaseMapInstance,
         [NosGm.GameObject.InstanceBag]::new(),$false,$false)
     if ($null -eq $baseMap) { throw 'Base map creation failed' }
-    foreach ($scenario in 'Inactive','BeforeMap','OnMap') {
+    # Compare encrypted frame prefixes, ignoring the variable chunk length.
+    # Read whole frames so a partial or unrelated startup packet cannot match.
+    function Wait-Reply($inputStream,[string]$prefix) {
+        $expected = $codec.Encrypt($prefix)
+        $inputStream.ReadTimeout = 5000
+        for ($n = 0; $n -lt 1024; $n++) {
+            $first = $inputStream.ReadByte()
+            if ($first -lt 0) { break }
+            $match = $first -ge ($expected.Length - 2)
+            for ($j = 1; $j -le 65536; $j++) {
+                $value = $inputStream.ReadByte()
+                if ($value -lt 0) { throw 'Truncated World reply' }
+                if ($value -eq 255) { break }
+                if ($j -lt $expected.Length - 1 -and $expected[$j] -ne $value) { $match = $false }
+            }
+            if ($j -gt 65536) { throw 'Oversized World reply' }
+            if ($match -and $j -ge $expected.Length - 1) { return }
+        }
+        throw "Missing peer reply: $prefix"
+    }
+    foreach ($scenario in 'Inactive','BeforeMap','Observer','OnMap','Reconnect') {
         $slot = if ($scenario -eq 'Inactive') { 1 } else { 0 }
+        $watching = $scenario -eq 'Observer'
+        $owner = if ($watching) { $peer } else { $account }
+        $id = $owner.AccountId
+        $sid = if ($watching) { 13 } elseif ($scenario -eq 'Reconnect') { 14 } else { 12 }
+        $spawnX = if ($watching) { 10 } elseif ($scenario -eq 'Reconnect') { 9 } else { 8 }
+        $active = $dao.LoadBySlot($id,0)
+        if ($active.MapX -ne $spawnX -or $active.MapY -ne 9) { throw "Unexpected SQL spawn for $scenario" }
+        $count = if ($null -ne $observer) { 2 } else { 1 }
         $socket = [Net.Sockets.TcpClient]::new()
         $socket.Connect([Net.IPAddress]::Loopback,$port)
-        $socket.GetStream().Write([byte[]](1,0x50,0x65,14),0,4)
+        $socket.GetStream().Write([byte[]](1,0x50,(0x59+$sid),14),0,4)
         $timer = [Diagnostics.Stopwatch]::StartNew()
         while ($timer.Elapsed.TotalSeconds -lt 6) {
-            if ($sessions.Count -eq 1) {
-                $session = @($sessions.Values)[0]
-                if ($session.SessionId -eq 12 -and $session.GetType().GetField('_waitForPacketsAmount',$flags).GetValue($session) -eq 3) { break }
+            if ($sessions.Count -eq $count) {
+                $session = $sessions.Values | Where-Object { $_.SessionId -eq $sid } | Select-Object -First 1
+                if ($null -ne $session -and $session.SessionId -eq $sid -and $session.GetType().GetField('_waitForPacketsAmount',$flags).GetValue($session) -eq 3) { break }
             }
             Start-Sleep -Milliseconds 20
         }
         if ($timer.Elapsed.TotalSeconds -ge 6 -or $session.IsAuthenticated) { throw 'World handshake failed' }
 
-        $rpc.RegisterAccountLogin($id,12,'127.0.0.1')
-        if ($rpc.IsLoginPermitted($id,13) -or !$rpc.IsLoginPermitted($id,12)) { throw 'Wrong Master session binding' }
+        $rpc.RegisterAccountLogin($id,$sid,'127.0.0.1')
+        if ($rpc.IsLoginPermitted($id,99) -or !$rpc.IsLoginPermitted($id,$sid)) { throw 'Wrong Master session binding' }
         $socket.ReceiveTimeout = 30000
         $stream = $socket.GetStream()
-        Send-Frame '1 AdmissionTest'
+        Send-Frame "1 $($owner.Name)"
         Send-Frame "2 0 0 $secret"
         Assert-Frame 'clist_start 0'
         $gear = (@('-1') * 8) -join '.'
         $pets = (@('-1') * 26) -join '.'
-        Assert-Frame "clist 0 SqlHero0 0 0 0 0 0 0 1 0 $gear 1  1 1 $pets 0 0"
+        Assert-Frame "clist 0 $($active.Name) 0 0 0 0 0 0 1 0 $gear 1  1 1 $pets 0 0"
         Assert-Frame 'clist_end'
         if (!$session.IsAuthenticated -or
             $session.Account.AccountId -ne $id -or $session.HasSelectedCharacter -or
             ![object]::ReferenceEquals($state.CharacterScreenSessions[$id],$session) -or
-            !$rpc.IsAccountSessionRegistered($id,12) -or $rpc.IsLoginPermitted($id,12)) {
+            !$rpc.IsAccountSessionRegistered($id,$sid) -or $rpc.IsLoginPermitted($id,$sid)) {
             throw 'World account admission or replay protection failed'
         }
         if ($slot -eq 1) {
@@ -194,12 +245,12 @@ try {
             Assert-Frame 'OK'
             $online = $rpc.RetrieveOnlineCharacters($active.CharacterId)
             if (!$session.HasSelectedCharacter -or $session.Character.CharacterId -ne $active.CharacterId -or
-                $online.Length -ne 1 -or $online[0][0] -ne $active.CharacterId -or
+                $online.Length -ne $count -or $active.CharacterId -notin @($online | ForEach-Object { $_[0] }) -or
                 $session.Character.MapInstanceId -ne $baseMap.MapInstanceId -or
-                $session.Character.PositionX -ne 8 -or $session.Character.PositionY -ne 9 -or
+                $session.Character.PositionX -ne $spawnX -or $session.Character.PositionY -ne 9 -or
                 $state.CharacterScreenSessions.Count -ne 0) { throw 'Active World selection or spawn location mismatch' }
         }
-        if ($scenario -eq 'OnMap') {
+        if ($scenario -in 'OnMap','Observer','Reconnect') {
             $last = $session.GetType().GetField('_lastPacketId',$flags)
             $drain = $session.GetType().GetField('_receiveDrainScheduled',$flags)
             function Send-Command([int]$sequence,[string]$command) {
@@ -229,6 +280,16 @@ try {
                 else { $index = 0 }
             }
             if ($index -ne $expectedMap.Length) { throw 'Missing World c_map reply' }
+            if ($watching) {
+                $observer = $socket
+                $peerSession = $session
+                $peerId = $active.CharacterId
+                continue
+            }
+            Wait-Reply $stream "in 1 SqlPeer - $peerId 10 9 "
+            Wait-Reply ($observer.GetStream()) "in 1 SqlHero0 - $($active.CharacterId) $spawnX 9 "
+        }
+        if ($scenario -eq 'OnMap') {
             $player = $session.Character
             $before = $player.LastMove
             Send-Command 5 'walk 7 9 0 10'
@@ -242,22 +303,38 @@ try {
                 throw 'Original walk did not advance the character and base map coordinates'
             }
         }
+        if ($scenario -eq 'OnMap') {
+            Wait-Reply ($observer.GetStream()) "mv 1 $($active.CharacterId) 9 9 $($player.Speed)"
+        }
         $socket.Dispose()
+        if ($count -eq 2) {
+            Wait-Reply ($observer.GetStream()) "out 1 $($active.CharacterId)"
+            if (!$peerSession.IsConnected -or $peerSession.Character.PositionX -ne 10) { throw 'Observer state changed' }
+        }
         $timer.Restart()
         while ($timer.Elapsed.TotalSeconds -lt 15) {
-            if ($sessions.IsEmpty -and $state.CharacterScreenSessions.Count -eq 0 -and
+            if ($sessions.Count -eq ($count-1) -and $state.CharacterScreenSessions.Count -eq 0 -and
                 $null -eq $baseMap.GetSessionByCharacterId($active.CharacterId) -and
-                $null -eq $state.GetSessionByCharacterId($active.CharacterId) -and !$rpc.IsAccountSessionRegistered($id,12)) { break }
+                $null -eq $state.GetSessionByCharacterId($active.CharacterId) -and !$rpc.IsAccountSessionRegistered($id,$sid)) { break }
             Start-Sleep -Milliseconds 100
         }
         if ($timer.Elapsed.TotalSeconds -ge 15) {
             $inWorld = $null -ne $state.GetSessionByCharacterId($active.CharacterId)
-            $inMaster = $rpc.IsAccountSessionRegistered($id,12)
+            $inMaster = $rpc.IsAccountSessionRegistered($id,$sid)
             throw "Retained $scenario TCP=$($sessions.Count) screens=$($state.CharacterScreenSessions.Count) world=$inWorld master=$inMaster"
         }
     }
+    $observer.Dispose()
+    $timer.Restart()
+    while (!$sessions.IsEmpty -or $null -ne $baseMap.GetSessionByCharacterId($peerId) -or
+        $null -ne $state.GetSessionByCharacterId($peerId) -or $rpc.IsAccountSessionRegistered($peer.AccountId,13)) {
+        if ($timer.Elapsed.TotalSeconds -gt 15) { throw 'Observer teardown failed' }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($dao.LoadBySlot($peer.AccountId,0).MapX -ne 10) { throw 'Observer SQL position changed' }
     'WORLD_MASTER_ADMISSION_OK'
 } finally {
+    if ($null -ne $observer) { $observer.Dispose() }
     if ($null -ne $socket) { $socket.Dispose() }
     if ($null -ne $manager) { $manager.StopServer() }
     $server.Stop()

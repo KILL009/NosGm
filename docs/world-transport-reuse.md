@@ -63,6 +63,10 @@ scheduler only. Channel 51 spawn rules and fishing logs use the shared selector.
 
 The client sends game_start via TCP and checks the original map registry and
 c_map response. It sends walk for a wall, an out-of-bounds tile and a valid
-neighbor. This does not cover Login.exe, production migrations, movement
-persistence after reconnect, multi-player broadcasts or a retail client. Keep the private gameplay scenarios until their assertions have
-equivalent coverage through the original handlers.
+neighbor. Two independent accounts check mutual visibility, movement and
+departure over TCP. The original CharacterSaveEventHandler runs through
+BasicEventPipelineAsync. After teardown the probe reads the saved position
+through CharacterDAO and checks it on a new session while the observer
+stays connected. This does not cover Login.exe, production migrations,
+crash recovery or a retail client. Keep private gameplay scenarios until
+their remaining assertions have equivalent coverage through original handlers.
