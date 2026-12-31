@@ -316,6 +316,12 @@ try {
             Wait-Reply $stream "in 1 SqlPeer - $peerId 10 9 "
             Wait-Reply ($observer.GetStream()) "in 1 SqlHero0 - $($active.CharacterId) $spawnX 9 "
         }
+        # DamageHelper applies the login protection window to PvE and PvP.
+        if ($scenario -in 'OnMap','Reconnect') {
+            $ready = $session.Character.LastPVPRevive.AddSeconds(10.2)
+            $delay = ($ready - [DateTime]::Now).TotalMilliseconds
+            if ($delay -gt 0) { Start-Sleep -Milliseconds ([int]$delay) }
+        }
         if ($scenario -eq 'OnMap') {
             $player = $session.Character
             $before = $player.LastMove
@@ -406,9 +412,6 @@ try {
             if (!$skill -or !$skill.CanBeUsed() -or $target.GetSkill($spell.SkillVNum)) {
                 throw 'Unexpected SQL skill ownership or cooldown'
             }
-            # Wait for the real post-login protection period to expire.
-            $ready = $caster.LastPVPRevive.AddSeconds(10.2)
-            if ($ready -gt [DateTime]::Now) { Start-Sleep -Milliseconds ([int]($ready-[DateTime]::Now).TotalMilliseconds) }
             $hp = $target.Hp
             $used = $skill.LastUse
             $attack = "u_s 0 1 $peerId 2 3"
