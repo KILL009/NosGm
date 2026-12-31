@@ -185,6 +185,11 @@ try {
     $state.PenaltyLogs = [Activator]::CreateInstance($serverType.GetProperty("PenaltyLogs").PropertyType)
     foreach ($penalty in [NosGm.DAL.DAOFactory]::PenaltyLogDAO.LoadAll()) { $state.PenaltyLogs.Add($penalty) }
     $state.RefreshRanking()
+    # Gold and XP share the death path. Supply the normal act metadata for this base map.
+    $act = [NosGm.Data.MapTypeDTO]::new()
+    $act.MapTypeId = [short][NosGm.Domain.MapTypeEnum]::Act1
+    $act.MapTypeName = "Act1"
+    $zone.MapTypes.Add($act)
     $serverType::Maps.Add($zone)
     $serverType::Maps.Add([NosGm.GameObject.Map]::new(20001,20001,$saved.Data))
     $baseMap = $serverType::GenerateMapInstance($zone.MapId,[NosGm.Domain.MapInstanceType]::BaseMapInstance,
