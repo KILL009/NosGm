@@ -136,6 +136,9 @@ try {
     $sessions = $type.BaseType.GetField('_sessions',$flags).GetValue($manager)
     $serverType = $state.GetType()
     $state.Configuration = [Activator]::CreateInstance($serverType.GetProperty('Configuration').PropertyType)
+    # World normally allocates this registry during plugin startup.
+    $state.ThreadSafeGroupList = [Activator]::CreateInstance($serverType.GetField("ThreadSafeGroupList").FieldType)
+    $state.CharacterRelations = [Activator]::CreateInstance($serverType.GetProperty("CharacterRelations").PropertyType)
     $state.RefreshRanking()
     $serverType::Maps.Add($zone)
     $serverType::Maps.Add([NosGm.GameObject.Map]::new(20001,20001,$saved.Data))
