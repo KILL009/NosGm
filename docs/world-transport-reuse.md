@@ -144,7 +144,9 @@ measures the calculated range, not randomized damage against a target.
 After all restart checks, TradeSqlIntegration races two independent
 TradeCommitDAO operations for the same 40-unit stack with different
 recipients. Only one can acquire ownership. Both requests are replayed
-and the test checks the ledger, serial, all items and wallets. This is an
+and the test checks the ledger, serial, all items and wallets. The fixture
+then restores the stack and ledger in one transaction and rechecks the
+shared baseline before live World starts. This is an
 ownership conflict. TradeCommitDAO does not compare the previous amount
 for two edits by the same owners. Keep the LocalStackVersion test isolated
 until that separate case has equivalent coverage.

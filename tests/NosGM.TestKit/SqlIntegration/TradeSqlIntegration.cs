@@ -548,7 +548,7 @@ internal static partial class TradeSqlIntegration
         FinalState();
         Pass("Foundation 26 prepared character manifest recovery after LocalDB stop/start with trade conservation intact");
 #endif
-        // Last mutation of this disposable catalog, after all recovery checks.
+        // The live-world phase reuses this catalog after recovery.
         RaceStackOwnership();
     }
 
@@ -578,6 +578,21 @@ internal static partial class TradeSqlIntegration
         Wallet(0,790,1890); Wallet(1,1210,2110); Wallet(2,900,1950); Wallet(3,1100,2050);
         Items(Row(1,0,0,55),Row(2,1,0,65),Row(3,1,1,5),Row(8,0,2,10),
               Row(5,winner,3,40),Row(6,3,0,60));
+        // Restore only this verified fixture transfer, including its operation row.
+        // A mismatch must abort the batch rather than alter any other state.
+        Scalar(@"SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+UPDATE dbo.ItemInstance SET CharacterId=@source, Slot=0
+WHERE Id=@item AND CharacterId=@winner AND Slot=3 AND Amount=40 AND EquipmentSerialId=@serial;
+IF @@ROWCOUNT <> 1 THROW 51002, 'Unexpected fixture stack', 1;
+DELETE FROM dbo.TradeOperation
+WHERE OperationId=@operation AND FirstCharacterId=@source AND SecondCharacterId=@winner;
+IF @@ROWCOUNT <> 1 THROW 51003, 'Unexpected fixture ledger', 1;
+COMMIT TRANSACTION;",
+            new SqlParameter("@source", ids[2]), new SqlParameter("@winner", ids[winner]),
+            new SqlParameter("@item", Id(5)), new SqlParameter("@serial", serial),
+            new SqlParameter("@operation", Op(80 + winner)));
+        FinalState();
         Pass("independent trade contexts, one stack, two recipients, one durable owner");
     }
 }
