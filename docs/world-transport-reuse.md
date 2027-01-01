@@ -146,7 +146,20 @@ TradeCommitDAO operations for the same 40-unit stack with different
 recipients. Only one can acquire ownership. Both requests are replayed
 and the test checks the ledger, serial, all items and wallets. The fixture
 then restores the stack and ledger in one transaction and rechecks the
-shared baseline before live World starts. This is an
-ownership conflict. TradeCommitDAO does not compare the previous amount
-for two edits by the same owners. Keep the LocalStackVersion test isolated
-until that separate case has equivalent coverage.
+shared baseline before live World starts.
+
+## Concurrent changes to persisted quantities
+
+A second race uses distinct operations to move either 4 or 9 units from
+the same 40-unit stack to the same 60-unit stack. TradeCommitDAO checks
+the persisted owner and amount against BeforeItems inside the serializable
+transaction, after checking for a completed operation. One request wins,
+its retry is idempotent, and the stale request must return Conflict without
+writing a ledger entry. The test checks both serials, quantities, wallets
+and the restored baseline.
+
+This is a snapshot comparison, not a revision counter. A stack changed in
+memory since its last save may require a save and a fresh trade. Missing
+rows retain the legacy path for unsaved items. A change followed by a
+return to the same amount and owner cannot be detected by this comparison.
+Keep LocalStackVersion for revision-specific checks and lab_move/lab_delete.

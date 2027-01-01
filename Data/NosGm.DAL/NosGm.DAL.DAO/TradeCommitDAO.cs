@@ -94,7 +94,11 @@ namespace NosGm.DAL.DAO
                                     continue;
                                 }
 
+                                // A different operation can commit against the same stack.
+                                // Compare the saved snapshot before applying any item or wallet changes.
                                 if (entity.ItemVNum != before.ItemVNum ||
+                                    entity.CharacterId != before.CharacterId ||
+                                    entity.Amount != before.Amount ||
                                     (entity.CharacterId != request.FirstCharacterId &&
                                      entity.CharacterId != request.SecondCharacterId))
                                 {

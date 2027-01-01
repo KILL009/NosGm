@@ -550,6 +550,67 @@ internal static partial class TradeSqlIntegration
 #endif
         // The live-world phase reuses this catalog after recovery.
         RaceStackOwnership();
+        RaceStackAmounts();
+    }
+
+    private static TradeCommitDTO MoveQuantity(int operation, short amount)
+    {
+        return Request(operation, 2, 3, 900, 1100, 1950, 2050, 0, 0,
+            new[] { Row(5,2,0,40), Row(6,3,0,60) },
+            new[] { Row(5,2,0,(short)(40 - amount)), Row(6,3,0,(short)(60 + amount)) });
+    }
+
+    private static void RaceStackAmounts()
+    {
+        // Both plans have unchanged owners, slots, item identities and wallets.
+        // Only the before amounts distinguish a stale plan from a fresh one.
+        var staleTarget = MoveQuantity(84,4);
+        staleTarget.BeforeItems.Single(i => i.Id == Id(6)).Amount = 59;
+        Equal(TradeCommitResult.Conflict, Commit(staleTarget), "only destination amount stale");
+        var staleOwner = MoveQuantity(85,4);
+        staleOwner.BeforeItems.Single(i => i.Id == Id(5)).CharacterId = ids[3];
+        Equal(TradeCommitResult.Conflict, Commit(staleOwner), "wrong owner within participant pair");
+        FinalState();
+
+        var originalSource = Serial(5);
+        var originalTarget = Serial(6);
+        var results = Race(() => Retry(() => MoveQuantity(82,4)),
+                           () => Retry(() => MoveQuantity(83,9)));
+        Equal(1, results.Count(r => r == TradeCommitResult.Success), "one quantity update");
+        Equal(1, results.Count(r => r == TradeCommitResult.Conflict), "stale amount rejected");
+        bool first = results[0] == TradeCommitResult.Success;
+        int winner = first ? 82 : 83;
+        int loser = first ? 83 : 82;
+        short moved = (short)(first ? 4 : 9);
+        Equal(TradeCommitResult.AlreadyCommitted, Commit(MoveQuantity(winner,moved)), "quantity replay");
+        Equal(TradeCommitResult.Conflict, Commit(MoveQuantity(loser,(short)(first ? 9 : 4))), "stale retry");
+        Equal(1, CountLedger(winner), "one quantity ledger");
+        Equal(0, CountLedger(loser), "no stale quantity ledger");
+        Equal(originalSource, Serial(5), "source serial preserved");
+        Equal(originalTarget, Serial(6), "destination serial preserved");
+        Wallet(2,900,1950); Wallet(3,1100,2050);
+        Items(Row(1,0,0,55),Row(2,1,0,65),Row(3,1,1,5),Row(8,0,2,10),
+              Row(5,2,0,(short)(40-moved)),Row(6,3,0,(short)(60+moved)));
+
+        // Restore the verified fixture before the next process opens this catalog.
+        Scalar(@"SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+UPDATE dbo.ItemInstance SET Amount=40
+WHERE Id=@source AND CharacterId=@a AND Amount=40-@moved AND EquipmentSerialId=@s1;
+IF @@ROWCOUNT <> 1 THROW 51004, 'Unexpected source amount', 1;
+UPDATE dbo.ItemInstance SET Amount=60
+WHERE Id=@target AND CharacterId=@b AND Amount=60+@moved AND EquipmentSerialId=@s2;
+IF @@ROWCOUNT <> 1 THROW 51005, 'Unexpected destination amount', 1;
+DELETE FROM dbo.TradeOperation
+WHERE OperationId=@operation AND FirstCharacterId=@a AND SecondCharacterId=@b;
+IF @@ROWCOUNT <> 1 THROW 51006, 'Unexpected quantity ledger', 1;
+COMMIT TRANSACTION;",
+            new SqlParameter("@source", Id(5)), new SqlParameter("@target", Id(6)),
+            new SqlParameter("@a", ids[2]), new SqlParameter("@b", ids[3]),
+            new SqlParameter("@s1", originalSource), new SqlParameter("@s2", originalTarget),
+            new SqlParameter("@moved", moved), new SqlParameter("@operation", Op(winner)));
+        FinalState();
+        Pass("same owners and stacks, one quantity commit, stale amount rejected");
     }
 
     private static TradeCommitDTO TransferStack(int recipient)
