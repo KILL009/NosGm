@@ -558,13 +558,13 @@ internal static partial class TradeSqlIntegration
     {
         // World can offer a newly acquired instance before the next character save.
         // The before image exists only in memory. Use fresh DTOs for every retry.
-        TradeCommitDTO Offer(int operation) => Request(operation, 2, 3, 900, 1100, 1950, 2050, 0, 0,
+        Func<int, TradeCommitDTO> offer = operation => Request(operation, 2, 3, 900, 1100, 1950, 2050, 0, 0,
             new[] { Row(9,2,1,2) }, new[] { Row(9,3,1,2) });
         Equal(0, Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.ItemInstance WHERE Id=@id",
             new SqlParameter("@id", Id(9)))), "new pickup not yet saved");
-        Equal(TradeCommitResult.Success, Commit(Offer(86)), "trade before first save");
-        Equal(TradeCommitResult.AlreadyCommitted, Commit(Offer(86)), "first save replay");
-        Equal(TradeCommitResult.Conflict, Commit(Offer(87)), "previous owner cannot trade again");
+        Equal(TradeCommitResult.Success, Commit(offer(86)), "trade before first save");
+        Equal(TradeCommitResult.AlreadyCommitted, Commit(offer(86)), "first save replay");
+        Equal(TradeCommitResult.Conflict, Commit(offer(87)), "previous owner cannot trade again");
         Equal(1, CountLedger(86), "one new pickup ledger");
         Equal(0, CountLedger(87), "no stale pickup ledger");
         Wallet(2,900,1950); Wallet(3,1100,2050);
