@@ -37,7 +37,7 @@ internal sealed record LocalEntityCatalog(string Guide, int MonsterId, long Mate
 }
 
 internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView> roster,
-    LocalCombat combat, LocalEntityCatalog catalog, LocalTrade trade, LocalShop shop, LocalChat chat)
+    LocalCombat combat, LocalEntityCatalog catalog, LocalTrade trade, LocalChat chat)
 {
     private readonly WorldCryptography codec = new();
     private readonly HashSet<long> visible = new();
@@ -77,12 +77,6 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
     public async ValueTask<bool> InventoryAsync(ModernTcpConnection connection, string frame, CancellationToken token)
     {
         var fields = frame.Split(' ');
-        if (fields is [_, "lab_shop", ..])
-        {
-            var packets = await shop.HandleAsync(player, fields, token) ?? new[] { "cancel 2 0" };
-            var sender = new WorldCryptography();
-            return await connection.SendCriticalAsync(packets.SelectMany(p => sender.Encrypt(p)).ToArray());
-        }
         if (fields is [_, "lab_trade", ..])
             return await trade.HandleAsync(player, connection, fields, token);
         if (fields is [_, "lab_move" or "lab_delete", ..])

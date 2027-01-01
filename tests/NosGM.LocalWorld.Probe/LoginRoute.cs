@@ -410,29 +410,16 @@ internal static class LoginRoute
                 await ReadPacket(observer) == $"out 1 {selectedId}", "duplicate start removes pet and owner");
             returning.Close();
             await released(0, next.Session);
-            await Command(observer, b.Session, "18 lab_shop open 602", "cancel 2 0");
             for (int x = 1; x <= 6; x++)
-                await Command(observer, b.Session, $"{18 + x} walk {x} 1 0 10",
+                await Command(observer, b.Session, $"{17 + x} walk {x} 1 0 10",
                     $"mv 1 {observerId} {x} 1 10", $"cond 1 {observerId} 0 0 10");
-            await Command(observer, b.Session, "25 walk 6 2 0 10", $"mv 1 {observerId} 6 2 10",
+            await Command(observer, b.Session, "24 walk 6 2 0 10", $"mv 1 {observerId} 6 2 10",
                 $"cond 1 {observerId} 0 0 10");
-            await Command(observer, b.Session, "26 lab_shop open 601", "cancel 2 0");
-            await Command(observer, b.Session, "27 lab_shop open 602", "shop 602 707 10 4 0 70");
-            await Command(observer, b.Session, "28 lab_shop buy 602 707 3 0 1", "cancel 2 0");
-            await Command(observer, b.Session, "29 lab_shop buy 602 707 8 0", "cancel 2 0");
-            await Command(observer, b.Session, "30 lab_shop buy 602 707 0 0", "cancel 2 0");
-            await Command(observer, b.Session, "31 lab_shop buy 602 707 3 0", "shop_done 1 40", "ivn 1 7.707.3.0");
-            await Command(observer, b.Session, "32 lab_shop buy 602 707 3 0", "cancel 2 0");
-            await Command(observer, b.Session, "33 lab_shop sell 602 706 1 1", "cancel 2 0");
-            await Command(observer, b.Session, "34 lab_shop sell 602 707 4 1", "cancel 2 0");
-            await Command(observer, b.Session, "35 lab_shop sell 602 707 2 1", "shop_done 2 48", "ivn 1 7.707.1.0");
-            await Command(observer, b.Session, "36 lab_shop sell 602 707 2 1", "cancel 2 0");
-            await Command(observer, b.Session, "37 lab_shop open 602", "shop 602 707 10 4 2 48");
-            await Command(observer, b.Session, $"38 lab_chat pm {selectedId} gone", "chat_error offline");
-            await Command(observer, b.Session, "39 lab_chat fake forged", "chat_error format");
-            await Command(observer, b.Session, "40 lab_chat channel " + new string('a', 81), "chat_error format");
-            await Command(observer, b.Session, "41 lab_chat map solo", $"chat map {observerId} solo");
-            await Command(observer, b.Session, "42 lab_chat channel burst", "chat_error rate");
+            await Command(observer, b.Session, $"25 lab_chat pm {selectedId} gone", "chat_error offline");
+            await Command(observer, b.Session, "26 lab_chat fake forged", "chat_error format");
+            await Command(observer, b.Session, "27 lab_chat channel " + new string('a', 81), "chat_error format");
+            await Command(observer, b.Session, "28 lab_chat map solo", $"chat map {observerId} solo");
+            await Command(observer, b.Session, "29 lab_chat channel burst", "chat_error rate");
             Check(link.Connections > 0, "private Login used authenticated RPC");
             await link.DisconnectAsync();
             Check(await Exchange(await Request(0)) == null, "Login authority outage fails closed");
@@ -450,7 +437,6 @@ internal static class LoginRoute
                 positions.Contains($"SLOT {rows[0].Id} 0 0 0") && positions.Contains($"SLOT {rows[1].Id} 0 6 2"),
                 "both positions saved independently and unused slot unchanged");
             Console.WriteLine("[PASS] 41.13 map, channel, private delivery, reconnect, invalid messages and rate limit.");
-            Console.WriteLine("[PASS] 41.12 NPC shop range, SQL prices, replay refusal, two receipts, one item and 48 gold.");
             Console.WriteLine("[PASS] 41.11 trade disconnect, bilateral confirmation, replay, one SQL trade and 130+70 gold.");
             Console.WriteLine("[PASS] 41.10 concurrent writers, merge, move, split, delete, replay and SQL balance 25-2=23.");
             Console.WriteLine("[PASS] 41.9 inventory snapshots and material ownership.");

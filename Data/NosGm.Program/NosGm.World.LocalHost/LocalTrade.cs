@@ -45,7 +45,7 @@ internal sealed class LocalTrade(Func<NosGmContext> open, WorldMapEntityRuntime 
         var buyer = db.Character.Single(c => c.Name == "LabHero001");
         var item = db.ItemInstance.Single(i => i.ItemVNum == Number);
         if (item.CharacterId != buyer.CharacterId || item.Type != InventoryType.Main || item.Slot != Slot ||
-            item.Amount != 1 || db.Character.Single(c => c.CharacterId == seller).Gold != 130 ||
+            item.Amount != 1 || buyer.Gold != 70 || db.Character.Single(c => c.CharacterId == seller).Gold != 130 ||
             db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.TradeOperation").Single() != 1 ||
             db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.TradeOperation WHERE FirstCharacterId=@p0
                 AND SecondCharacterId=@p1 AND FirstGoldBefore=100 AND FirstGoldAfter=70

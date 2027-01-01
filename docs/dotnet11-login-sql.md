@@ -167,21 +167,12 @@ Fresh SQL readback requires one ledger entry, one transferred item, balances
 two-player route supports one pending offer, no negotiation or automatic
 expiry, and uses lab_trade commands rather than a retail client protocol.
 
-## Foundation 41.12 — Private NPC shop
+## Foundation 41.12 — NPC shop coverage
 
-The SQL Login fixture links guide 602 to one Shop and ShopItem listing
-for supply 707. The server reads the current Item prices and checks live
-membership within two cells on both axes. Only main slot 7 is used, with
-a limit of 20 plain units. The lab_shop open response includes the latest
-per-character receipt revision. A buy or sell specifies NPC, listing,
-positive quantity and expected revision. The server accepts no price field.
-A serializable transaction locks the receipt range, validates the balance
-and stock, then commits inventory, gold and the next receipt together.
-
-After the player trade the buyer walks to (6,2), spends 30 of 70 gold and
-receives 8 back. Fresh SQL readback checks both receipts, one unit and 48
-gold. The earlier trade balances are verified against TradeOperation.
-This isolated catalog has unlimited vendor stock and no retail client UI.
+The lab keeps guide 602 for map visibility. It has no shop, price list
+or receipt table. The player trade leaves the buyer with 70 gold and the
+seller with 130. Both balances are checked in SQL. The original World
+[shop tests](world-transport-reuse.md#npc-shop) cover buy and sell packets.
 
 ## Foundation 41.13 — Private chat
 

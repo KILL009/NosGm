@@ -37,7 +37,7 @@ Transport negotiation by itself grants no access.
 | Movement, AI, skills, combat | WalkPacketHandler, UseSkillPacketHandler, original GameObject runtime | WorldMapEntityRuntime, WorldMapPresence and LocalCombat exercise a disposable map. Retire scenarios once original handlers pass movement, death and reconnect checks. |
 | XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | LocalStacks retains private bag snapshots and revision tests. XP and loot use the original handlers. |
 | Trade | ExchangeRequestPacketHandler and existing trade commit service | LocalTrade duplicates negotiation only. Keep SQL conservation tests and migrate their driver. |
-| NPC shops | BuyPacketHandler and SellPacketHandler | Keep LocalShop for its private receipt and revision tests until their scope is resolved. |
+| NPC shops | BuyPacketHandler and SellPacketHandler | The private shop and receipt simulation have been removed. Test the original handlers on both transports. |
 | Chat and groups | SayPacketHandler, WhisperPacketHandler, GroupSayPacketHandler, Group, PinvPacketHandler, PJoinPacketHandler, PLeavePacketHandler | LocalChat is isolated. No second party implementation. Preserve privacy and rate checks when switching tests. |
 
 ## Evidence required for cutover
@@ -204,6 +204,7 @@ Both successful transactions must send the gold frame. SQL and reconnect
 checks cover the remaining stack ID, slot, quantity and the two wallets.
 
 This is a stock check, not general replay protection. The original item
-sale handler does not look up an NPC or validate distance. The lab-only
-revision and receipt assertions remain separate. The listing is created in
-memory, so this does not test production NPC loading or crash recovery.
+sale handler does not look up an NPC or validate distance. The retired lab used
+receipt revisions that the original protocol does not provide. The listing
+is created in memory, so this does not test production NPC loading or
+crash recovery.
