@@ -472,7 +472,7 @@ internal static class LoginRoute
             Console.WriteLine("[PASS] 41.12 NPC shop range, SQL prices, replay refusal, two receipts, one item and 48 gold.");
             Console.WriteLine("[PASS] 41.11 trade disconnect, bilateral confirmation, replay, one SQL trade and 130+70 gold.");
             Console.WriteLine("[PASS] 41.10 concurrent writers, merge, move, split, delete, replay and SQL balance 25-2=23.");
-            Console.WriteLine("[PASS] 41.9 ring, reconnect, attack, mana potion, duplicate rejection and SQL readback.");
+            Console.WriteLine("[PASS] 41.9 inventory snapshots, mana potion, duplicate rejection and SQL readback.");
             Console.WriteLine("[PASS] 41.8 XP, level, owned drop, denied duplicate and foreign claims, SQL inventory.");
             await released(1, b.Session);
             Console.WriteLine("[PASS] 41.6 SQL NPC, monster pursuit, pet follow, despawn and reentry.");
