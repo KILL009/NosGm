@@ -208,3 +208,13 @@ sale handler does not look up an NPC or validate distance. The retired lab used
 receipt revisions that the original protocol does not provide. The listing
 is created in memory, so this does not test production NPC loading or
 crash recovery.
+
+## Map chat
+
+After reconnect, the original World probe sends two multi-word say packets
+in opposite directions. Each peer must receive the full frame with the
+other character's ID and normal chat color. The probe rejects sender
+echoes before the reply and departure frames respectively. This covers
+same-map delivery on both transports. Keep the private isolation and
+rate tests until the original route covers those cases. Whispers and
+cross-map delivery are outside this check.

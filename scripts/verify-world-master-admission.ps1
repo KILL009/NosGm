@@ -291,21 +291,25 @@ try {
         [NosGm.GameObject.InstanceBag]::new(),$false,$true)
     # Compare encrypted frame prefixes, ignoring the variable chunk length.
     # Read whole frames so a partial or unrelated startup packet cannot match.
-    function Wait-Reply($inputStream,[string]$prefix) {
+    function Wait-Reply($inputStream,[string]$prefix,[string]$forbidden = '',[switch]$exact) {
+        $excluded = if ($forbidden) { $codec.Encrypt($forbidden) }
         $expected = $codec.Encrypt($prefix)
         $inputStream.ReadTimeout = 5000
         for ($n = 0; $n -lt 1024; $n++) {
             $first = $inputStream.ReadByte()
             if ($first -lt 0) { break }
+            $echo = [bool]$forbidden
             $match = $first -ge ($expected.Length - 2)
             for ($j = 1; $j -le 65536; $j++) {
                 $value = $inputStream.ReadByte()
                 if ($value -lt 0) { throw 'Truncated World reply' }
                 if ($value -eq 255) { break }
+                if ($echo -and ($j -ge $excluded.Length - 1 -or $excluded[$j] -ne $value)) { $echo = $false }
                 if ($j -lt $expected.Length - 1 -and $expected[$j] -ne $value) { $match = $false }
             }
             if ($j -gt 65536) { throw 'Oversized World reply' }
-            if ($match -and $j -ge $expected.Length - 1) { return }
+            if ($echo -and $j -eq $excluded.Length - 1) { throw "Unexpected map chat echo: $forbidden" }
+            if ($match -and $j -ge $expected.Length - 1 -and (!$exact -or $j -eq $expected.Length - 1)) { return }
         }
         throw "Missing peer reply: $prefix"
     }
@@ -927,10 +931,19 @@ try {
             if ($caster.MinHit -ne $minBefore -or $caster.MaxHit -ne $maxBefore) {
                 throw 'Attack range did not return to baseline'
             }
+
+            # Use the other client's reply and then departure as ordered read boundaries.
+            $heroLine = "say 1 $($active.CharacterId) 0 back on map"
+            $peerLine = "say 1 $peerId 0 welcome back"
+            Send-Command 14 'say back on map'
+            Wait-Reply ($observer.GetStream()) $heroLine -Exact
+            Send-Command ($peerSequence + 1) 'say welcome back' $peerSession ($observer.GetStream())
+            Wait-Reply $stream $peerLine -Forbidden $heroLine -Exact
         }
         $socket.Dispose()
         if ($count -eq 2) {
-            Wait-Reply ($observer.GetStream()) "out 1 $($active.CharacterId)"
+            $excludedLine = if ($scenario -eq 'Reconnect') { $peerLine } else { '' }
+            Wait-Reply ($observer.GetStream()) "out 1 $($active.CharacterId)" -Forbidden $excludedLine
             if (!$peerSession.IsConnected -or $peerSession.Character.PositionX -ne 10) { throw 'Observer state changed' }
         }
         $timer.Restart()
