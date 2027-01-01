@@ -44,7 +44,7 @@ internal sealed class LocalShop(Func<NosGmContext> open, WorldMapEntityRuntime a
             .SingleOrDefaultAsync(token);
         if (listing == null || listing.Price <= 0 || listing.Price > long.MaxValue / Limit ||
             listing.SellToNpcPrice <= 0 || listing.SellToNpcPrice > listing.Price ||
-            !actors.InPickupRange(player, listing.MapX, listing.MapY)) return null;
+            !actors.InShopRange(player, listing.MapX, listing.MapY)) return null;
         var character = await db.Character.SingleOrDefaultAsync(c => c.CharacterId == owner &&
             c.MapId == actors.MapId && c.State == (byte)CharacterState.Active, token);
         if (character == null || character.Gold < 0) return null;
@@ -74,7 +74,7 @@ internal sealed class LocalShop(Func<NosGmContext> open, WorldMapEntityRuntime a
             (OwnerId,Revision,NpcId,ItemNumber,Units,UnitPrice,GoldBefore,GoldAfter)
             VALUES (@p0,@p1,602,@p2,@p3,@p4,@p5,@p6)", token, owner, ++revision, Number, units, price, before, character.Gold);
         token.ThrowIfCancellationRequested();
-        if (!actors.InPickupRange(player, listing.MapX, listing.MapY)) return null;
+        if (!actors.InShopRange(player, listing.MapX, listing.MapY)) return null;
         tx.Commit();
         return new[] { $"shop_done {revision} {character.Gold}",
             remaining == 0 ? $"ivn 1 {Slot}.-1.0.0" : $"ivn 1 {Slot}.{Number}.{remaining}.0" };
