@@ -137,20 +137,14 @@ This scenario uses a fixed item, an empty 48-slot bag and single-encounter
 notifications. It does not restore pending drops after restart or implement
 party sharing, production XP curves, item stacking or a production migration.
 
-## Foundation 41.9 — Private inventory and mana
+## Foundation 41.9 — Private inventory snapshots
 
 On game_start the selected character gets an ordered SQL snapshot of bag,
 main and worn items. The lab keeps a fixed base attack for its PvE scenario.
 Equipment changes and stat checks now run in the original World probe
 described in [World transport and gameplay ownership](world-transport-reuse.md).
-The observer consumes potion 702 from main slot 1 at 85 MP. Its 20 MP
-effect caps at 100. The reward in slot 0 stays intact. Reuse is denied.
-
-These commands cover fixed slots and single items on the isolated SQL Login
-route only. Committed item changes survive reconnect within this run. Mana
-is transient. If a session ends after SQL commits but before the map applies
-the potion, the consumed item stays spent. The private packet subset has
-not been validated against a retail client.
+The original World probe also exercises mana potions. The lab still checks
+that the material commands cannot move or delete the private reward.
 
 ## Foundation 41.10 — Private material stacks
 

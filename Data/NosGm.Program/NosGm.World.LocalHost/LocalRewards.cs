@@ -94,8 +94,6 @@ internal sealed class LocalRewards(Func<NosGmContext> open, WorldMapEntityRuntim
         return new[] { $"ivn 1 {update}", $"lab_rev {revision + 1}" };
     }
 
-    public const short Potion = 702;
-
     public async Task<string[]> SnapshotAsync(long owner, CancellationToken token)
     {
         using var db = open();
@@ -109,24 +107,6 @@ internal sealed class LocalRewards(Func<NosGmContext> open, WorldMapEntityRuntim
         tx.Commit();
         return rows.GroupBy(i => i.Type).Select(g => $"ivn {(byte)g.Key} " +
             string.Join(" ", g.Select(i => $"{i.Slot}.{i.ItemVNum}.{i.Amount}.0"))).Append($"lab_rev {revision}").ToArray();
-    }
-
-    public async Task<string[]> DrinkAsync(WorldCombatHandle player, CancellationToken token)
-    {
-        long owner = player.Key.Id;
-        using var db = open();
-        using var tx = db.Database.BeginTransaction(IsolationLevel.Serializable);
-        var item = await db.ItemInstance.SingleOrDefaultAsync(i => i.CharacterId == owner &&
-            i.Type == InventoryType.Main && i.Slot == 1 && i.ItemVNum == Potion && i.Amount == 1, token);
-        if (item == null || actors.ReadCombatant(player) is not { Health: > 0 } view ||
-            view.Mana >= view.MaxMana) return null;
-        db.ItemInstance.Remove(item);
-        await db.SaveChangesAsync(token);
-        token.ThrowIfCancellationRequested();
-        tx.Commit();
-        // MP is session-local. Never credit a replacement session or an uncommitted item.
-        if (!actors.TryRestorePlayerMana(player, 20)) throw new InvalidOperationException("Expired potion session");
-        return new[] { $"ivn {(byte)InventoryType.Main} 1.-1.0.0" };
     }
 
     public const short ItemNumber = 701;

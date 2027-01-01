@@ -103,6 +103,21 @@ try {
         $null = $context.Character.Add($row)
     }
     $null = $context.SaveChanges()
+    $potion = [NosGm.DAL.EF.Item]::new()
+    $potion.VNum = 29008
+    $potion.Name = 'AdmissionMana'
+    $potion.Type = [byte][NosGm.Domain.InventoryType]::Main
+    $potion.ItemType = [byte][NosGm.Domain.ItemType]::Potion
+    $potion.Mp = 20
+    $null = $context.Item.Add($potion)
+    $dose = [NosGm.DAL.EF.ItemInstance]::new()
+    $dose.Id = [Guid]::NewGuid()
+    $dose.CharacterId = $hero.CharacterId
+    $dose.Type = [NosGm.Domain.InventoryType]::Main
+    $dose.Slot = 1
+    $dose.ItemVNum = $potion.VNum
+    $dose.Amount = 1
+    $null = $context.ItemInstance.Add($dose)
     $material = [NosGm.DAL.EF.Item]::new()
     $material.VNum = 29003
     $material.Name = 'AdmissionMaterial'
@@ -231,6 +246,8 @@ try {
     # World normally allocates this registry during plugin startup.
     $state.ThreadSafeGroupList = [Activator]::CreateInstance($serverType.GetField("ThreadSafeGroupList").FieldType)
     $state.CharacterRelations = [Activator]::CreateInstance($serverType.GetProperty("CharacterRelations").PropertyType)
+    $potionDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($potion.VNum)
+    $serverType::Items.Add([NosGm.GameObject.PotionItem]::new($potionDto))
     $weaponDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($weapon.VNum)
     $serverType::Items.Add([NosGm.GameObject.WearableItem]::new($weaponDto))
     $alternateDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($alternate.VNum)
@@ -657,6 +674,37 @@ try {
             Send-Command ($wearSequence+2) "wear $alternateSlot 0"
             Assert-Pair ($player.Inventory.GetAllItems()) $worn $finger
             Assert-Resistance $player 7
+
+            # Consume a persisted dose through the normal World use-item handler.
+            $main = [NosGm.Domain.InventoryType]::Main
+            $drink = "u_i 1 $($player.CharacterId) $([byte]$main) $($dose.Slot)"
+            $cap = [int][Math]::Floor($player.MPLoad())
+            if ($cap -le 15 -or $player.HPLoad() -le 1) { throw 'Invalid potion fixture stats' }
+            $player.Mp = $cap - 15
+            $player.Hp = [int][Math]::Floor($player.HPLoad()) - 1
+            $hpBefore = $player.Hp
+            $peerMp = $peerSession.Character.Mp
+            $peerSequence = if ($automatic) { 5 } else { 10 }
+            Send-Command $peerSequence $drink $peerSession ($observer.GetStream())
+            $held = $player.Inventory.LoadBySlotAndType($dose.Slot,$main)
+            if (!$held -or $held.Id -ne $dose.Id -or $held.Amount -ne 1 -or
+                $peerSession.Character.Mp -ne $peerMp -or $player.Mp -ne ($cap - 15)) {
+                throw 'Other session changed the reserved potion or mana'
+            }
+            Send-Command ($wearSequence+3) $drink
+            if ($player.Mp -ne $cap -or $player.Hp -ne $hpBefore -or
+                $player.Inventory.CountItem($potion.VNum) -ne 0) { throw 'Mana cap, HP or potion consumption mismatch' }
+            Wait-Reply $stream ($player.GenerateStat())
+            $ready = $player.LastDelayRecovery.AddMilliseconds(100)
+            $delay = ($ready - [DateTime]::Now).TotalMilliseconds
+            if ($delay -gt 0) { Start-Sleep -Milliseconds ([int]$delay) }
+            $player.Mp = $cap - 5
+            $usedAt = $player.LastPotion
+            Send-Command ($wearSequence+4) $drink
+            if ($player.Mp -ne ($cap - 5) -or $player.Hp -ne $hpBefore -or
+                $player.LastPotion -ne $usedAt -or $player.Inventory.CountItem($potion.VNum) -ne 0) {
+                throw 'Spent potion reused after recovery delay'
+            }
         }
         if ($scenario -eq 'Reconnect') {
             if ($active.LevelXp -ne $earned -or $session.Character.LevelXp -ne $earned) {
@@ -664,6 +712,9 @@ try {
             }
             Assert-SavedPickup
             $itemDao = [NosGm.DAL.DAOFactory]::ItemInstanceDAO
+            if ($session.Character.Inventory.CountItem($potion.VNum) -or $itemDao.LoadById($dose.Id)) {
+                throw 'Consumed potion returned after reconnect'
+            }
             Assert-Pair ($itemDao.LoadByCharacterId($hero.CharacterId)) $worn $finger
             Assert-Pair ($session.Character.Inventory.GetAllItems()) $worn $finger
             Assert-Resistance $session.Character 7
@@ -806,6 +857,9 @@ try {
         throw 'Observer received a copy of equipment'
     }
     foreach ($characterId in $hero.CharacterId,$peerId) {
+        if (@($itemDao.LoadByCharacterId($characterId) | Where-Object { $_.ItemVNum -eq $potion.VNum }).Count) {
+            throw 'Consumed potion persisted after logout'
+        }
         $expectedAmount = if ($characterId -eq $peerId) { $peerAmount } else { $heroAmount }
         $savedStacks = @([NosGm.DAL.DAOFactory]::ItemInstanceDAO.LoadByCharacterId($characterId) |
             Where-Object { $_.ItemVNum -eq $shared.VNum })

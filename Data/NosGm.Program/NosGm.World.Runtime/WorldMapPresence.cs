@@ -323,20 +323,6 @@ public sealed partial class WorldMapPresence
         return true;
     }
 
-    internal bool RestorePlayerMana(Guid world, short map, Guid runtimeId, WorldCombatant state, int amount)
-    {
-        lock (_gate)
-        {
-            var key = (world, map);
-            if (!_entities.TryGetValue(key, out var projection) || projection.RuntimeId != runtimeId ||
-                !IsCurrentCombatant(key, projection, state, out _) || state.Mana >= state.Profile.MaxMana)
-                return false;
-            state.Mana += Math.Min(amount, state.Profile.MaxMana - state.Mana);
-            NotifyCombat(key, projection, WorldCombatChange.Upsert, new[] { state.View }, Array.Empty<WorldCombatHit>());
-            return true;
-        }
-    }
-
     internal bool RegisterCombatant(Guid world, short map, Guid runtimeId, WorldCombatant state)
     {
         lock (_gate)

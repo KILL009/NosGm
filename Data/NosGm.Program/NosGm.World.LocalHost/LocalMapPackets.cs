@@ -91,12 +91,6 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
             var sender = new WorldCryptography();
             return await connection.SendCriticalAsync(packets.SelectMany(p => sender.Encrypt(p)).ToArray());
         }
-        if (fields is [_, "use", "1", "1"])
-        {
-            var packets = await combat.Rewards.DrinkAsync(player, token) ?? new[] { "cancel 2 0" };
-            var sender = new WorldCryptography();
-            return await connection.SendCriticalAsync(packets.SelectMany(p => sender.Encrypt(p)).ToArray());
-        }
         if (fields is not [_, "get", "1", var picker, var transport] ||
             picker != self.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
             !long.TryParse(transport, System.Globalization.NumberStyles.None,

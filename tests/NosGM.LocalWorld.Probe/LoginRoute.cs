@@ -140,7 +140,7 @@ internal static class LoginRoute
             var monsterHits = new HashSet<TcpClient>();
             var hpChanges = new HashSet<TcpClient>();
             var movement = new Dictionary<TcpClient, List<string>>();
-            async Task<string> ReadPacket(TcpClient peer, bool expectManaRestore = false)
+            async Task<string> ReadPacket(TcpClient peer)
             {
                 // Navigation runs on its own clock. Validate and retain interleaved
                 // actor deltas instead of assuming a particular scheduler phase.
@@ -152,7 +152,7 @@ internal static class LoginRoute
                         Check(monsterHits.Add(peer), "one monster strike per client");
                         continue;
                     }
-                    if (!expectManaRestore && packet == "stat 99 100 100 100 0 0")
+                    if (packet == "stat 99 100 100 100 0 0")
                     {
                         Check(monsterHits.Contains(peer) && hpChanges.Add(peer), "HP follows monster strike");
                         continue;
@@ -227,7 +227,6 @@ internal static class LoginRoute
                     Check(await ReadPacket(client) == "ivn 8 0.302.1.0 2.301.1.0 15.303.1.0",
                         "SQL worn inventory");
                 }
-                else Check(await ReadPacket(client) == "ivn 1 1.702.1.0", "private potion");
                 Check(await ReadPacket(client) == (index == 1 ? "lab_rev 0" : expectedX == 0 ? "lab_rev 1" : "lab_rev 6"),
                     "private material revision");
                 if (index == 1)
@@ -353,12 +352,8 @@ internal static class LoginRoute
                 foreach (var packet in expected) Check(await ReadPacket(client) == packet, command);
             }
             await Command(observer, b.Session, "9 lab_move 0 2 3 1", "cancel 2 0");
-            await Command(observer, b.Session, "10 use 1 1");
-            var updates = new HashSet<string> { await ReadPacket(observer, expectManaRestore: true),
-                await ReadPacket(observer, expectManaRestore: true) };
-            Check(updates.SetEquals(new[] { "stat 99 100 100 100 0 0", "ivn 1 1.-1.0.0" }),
-                "mana capped, HP unchanged, potion removed");
-            await Command(observer, b.Session, "11 use 1 1", "cancel 2 0");
+            await Command(observer, b.Session, "10 lab_move 0 0 1 1", "cancel 2 0");
+            await Command(observer, b.Session, "11 lab_delete 0 1 1", "cancel 2 0");
             await Command(first, a.Session, "41 lab_move 1 2 2 1", "cancel 2 0");
             await Command(first, a.Session, "42 lab_move 1 6 4 1", "cancel 2 0");
             await Command(observer, b.Session, "12 lab_delete 0 0 1", "cancel 2 0");
@@ -472,7 +467,7 @@ internal static class LoginRoute
             Console.WriteLine("[PASS] 41.12 NPC shop range, SQL prices, replay refusal, two receipts, one item and 48 gold.");
             Console.WriteLine("[PASS] 41.11 trade disconnect, bilateral confirmation, replay, one SQL trade and 130+70 gold.");
             Console.WriteLine("[PASS] 41.10 concurrent writers, merge, move, split, delete, replay and SQL balance 25-2=23.");
-            Console.WriteLine("[PASS] 41.9 inventory snapshots, mana potion, duplicate rejection and SQL readback.");
+            Console.WriteLine("[PASS] 41.9 inventory snapshots and reward isolation.");
             Console.WriteLine("[PASS] 41.8 XP, level, owned drop, denied duplicate and foreign claims, SQL inventory.");
             await released(1, b.Session);
             Console.WriteLine("[PASS] 41.6 SQL NPC, monster pursuit, pet follow, despawn and reentry.");

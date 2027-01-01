@@ -179,10 +179,6 @@ try
                     var observer = db.Character.Single(c => c.Name == "LabHero001");
                     LocalTrade.Seed(db, hero, observer);
                     LocalRewards.SeedStacks(db, hero);
-                    var potion = new NosGm.DAL.EF.Item { VNum = LocalRewards.Potion, Name = "Lab702" };
-                    db.Item.Add(potion);
-                    db.ItemInstance.Add(new NosGm.DAL.EF.ItemInstance { Id = Guid.NewGuid(), Character = observer,
-                        Item = potion, ItemVNum = potion.VNum, Type = InventoryType.Main, Slot = 1, Amount = 1 });
                     Equip(301, EquipmentType.Hat);
                     Equip(302, EquipmentType.MainWeapon);
                     Equip(303, EquipmentType.WeaponSkin);
@@ -535,8 +531,6 @@ try
                             stacks[0].Slot != 3 || stacks[0].Amount != 20 || stacks[1].Slot != 4 || stacks[1].Amount != 3 ||
                             db.Database.SqlQuery<int>("SELECT Revision FROM dbo.LocalStackVersion").Single() != 6)
                             throw new InvalidOperationException("Private stack conservation");
-                        if (db.ItemInstance.Any(i => i.ItemVNum == LocalRewards.Potion))
-                            throw new InvalidOperationException("Private potion readback");
                         var winner = db.Character.Single(c => c.Name == "LabHero001");
                         var item = db.ItemInstance.Single(i => i.ItemVNum == LocalRewards.ItemNumber);
                         if (item.CharacterId != winner.CharacterId || item.Type != InventoryType.Main ||

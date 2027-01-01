@@ -115,7 +115,7 @@ LegacyScsListener in Framework Core owns SCS subscriptions, protocol setup
 and shutdown. NetworkManager uses INetworkClient callbacks for both paths.
 The .NET 11 Core compile list excludes the legacy adapter. Master RPC and
 the default listener still use SCS. LocalRewards remains coupled to combat,
-potion use, stack contention and private SQL state. Removing it now would
+stack contention and private SQL state. Removing it now would
 also remove checks that the original World probe does not yet exercise.
 
 ## Equipment identity
@@ -170,3 +170,14 @@ image and no persisted row. The first trade inserts the original identity
 for the recipient. A replay must not duplicate it, and a different operation
 from the previous owner must fail. This DAO test does not cover a delayed
 character save or an existing stack with unsaved quantity changes.
+
+## Mana potion
+
+In all three runs the EF fixture gives the hero one persisted 20 MP potion.
+A second session sends the same u_i command before the hero. The hero's
+original item must remain. The owner then consumes it with a 15 MP deficit.
+World must cap MP, leave HP unchanged and send the expected stat frame.
+After the recovery delay the test introduces a fresh deficit and repeats
+the request. The consumed item must stay absent after reconnect and SQL
+readback. This covers normal logout, not a crash before character save.
+The lab potion and its separate mana restoration path have been retired.
