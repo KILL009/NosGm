@@ -43,8 +43,10 @@ public class WorldAdmissionHost {
 }
 '@
     # WorldPolicyConfiguration reads the environment once per process.
-    foreach ($mode in 'false','true') {
-        $catalog = if ($mode -eq 'true') { 'WorldAdmissionAuto' } else { 'WorldAdmission' }
+    foreach ($scenario in 'manual','automatic','legacy') {
+        $legacy = $scenario -eq 'legacy'
+        $mode = if ($scenario -eq 'automatic') { 'true' } else { 'false' }
+        $catalog = if ($legacy) { 'WorldAdmissionLegacy' } elseif ($mode -eq 'true') { 'WorldAdmissionAuto' } else { 'WorldAdmission' }
     @"
 <configuration>
   <configSections>
@@ -65,10 +67,11 @@ public class WorldAdmissionHost {
         $start.WorkingDirectory = (Get-Location).Path
         $start.UseShellExecute = $false
         $start.EnvironmentVariables['NOSGM_AUTO_LOOT_ENABLED'] = $mode
+        $start.EnvironmentVariables['NOSGM_TEST_WORLD_LISTENER'] = $scenario
         $child = [Diagnostics.Process]::Start($start)
         if (!$child.WaitForExit(180000)) { throw 'World SQL admission timed out' }
         if ($child.ExitCode -ne 0) { throw "World SQL admission failed ($($child.ExitCode))" }
-        Write-Host "[PASS] World admission NOSGM_AUTO_LOOT_ENABLED=$mode"
+        Write-Host "[PASS] World admission $scenario NOSGM_AUTO_LOOT_ENABLED=$mode"
     }
     Write-Host '[PASS] Original SQL account, character list, inactive selection, teardown, active Master registration, TCP game_start, map reply, blocked and valid walk, two-client visibility, monster kill, reserved pickup, replay rejection, ByOrder and Everyone, concurrent TCP pickup and party SQL totals, automatic rotation, quest ownership, SQL inventory and XP reconnect, PvP damage, cooldown, both skill replies and teardown.'
 } finally {

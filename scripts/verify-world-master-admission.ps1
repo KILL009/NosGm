@@ -42,7 +42,8 @@ try {
     if ([NosGm.Configuration.WorldPolicyConfiguration]::EnableAutoLoot -ne $automatic) {
         throw 'Unexpected auto-loot policy'
     }
-    $catalog = if ($automatic) { 'WorldAdmissionAuto' } else { 'WorldAdmission' }
+    $legacy = $env:NOSGM_TEST_WORLD_LISTENER -eq 'legacy'
+    $catalog = if ($legacy) { 'WorldAdmissionLegacy' } elseif ($automatic) { 'WorldAdmissionAuto' } else { 'WorldAdmission' }
     if ($connection.DataSource -ne "(localdb)\$Instance" -or $connection.Database -ne $catalog) {
         throw 'Refusing non-fixture EF database'
     }
@@ -189,7 +190,11 @@ try {
     $core.GetType('NosGm.Core.PacketFactory',$true).GetMethod('Initialize').MakeGenericMethod($packet).Invoke($null,$null)
     $type = $game.GetType('NosGm.GameObject.NetworkManager`1',$true).MakeGenericType($core.GetType('NosGm.Core.WorldCryptography',$true))
     $handler = $handlers.GetType('NosGm.Handler.PacketHandler.Command.Act4Handler',$true)
-    $manager = $type.GetMethod('StartLoopbackWorld').Invoke($null,@([int]$port,$handler))
+    if ($legacy) {
+        $manager = [Activator]::CreateInstance($type,[object[]]@('127.0.0.1',[int]$port,$handler,$null,$true))
+    } else {
+        $manager = $type.GetMethod('StartLoopbackWorld').Invoke($null,@([int]$port,$handler))
+    }
     $flags = [Reflection.BindingFlags]'NonPublic,Instance'
     $sessions = $type.BaseType.GetField('_sessions',$flags).GetValue($manager)
     $serverType = $state.GetType()
@@ -272,6 +277,10 @@ try {
             Start-Sleep -Milliseconds 20
         }
         if ($timer.Elapsed.TotalSeconds -ge 6 -or $session.IsAuthenticated) { throw 'World handshake failed' }
+
+        $client = $session.GetType().GetField('_client',$flags).GetValue($session)
+        $expectedClient = if ($legacy) { 'NosGm.Core.NetworkClient' } else { 'NosGm.Core.Networking.Modern.WorldNetworkClient' }
+        if ($client.GetType().FullName -ne $expectedClient) { throw 'Unexpected World transport' }
 
         $rpc.RegisterAccountLogin($id,$sid,'127.0.0.1')
         if ($rpc.IsLoginPermitted($id,99) -or !$rpc.IsLoginPermitted($id,$sid)) { throw 'Wrong Master session binding' }

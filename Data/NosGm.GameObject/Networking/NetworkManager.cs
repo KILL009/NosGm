@@ -1,6 +1,4 @@
 ﻿using NosGm.Core;
-using NosGm.Core.Networking.Communication.Scs.Communication.EndPoints.Tcp;
-using NosGm.Core.Networking.Communication.Scs.Server;
 using NosGm.Core.Networking.Modern;
 using System.Net;
 using NosGm.Domain;
@@ -46,15 +44,7 @@ namespace NosGm.GameObject
                 return;
             }
 
-            _server = ScsServerFactory.CreateServer(new ScsTcpEndPoint(ipAddress, port));
-
-            // Register events of the server to be informed about clients
-            _server.ClientConnected += OnServerClientConnected;
-            _server.ClientDisconnected += OnServerClientDisconnected;
-            _server.WireProtocolFactory = new WireProtocolFactory<EncryptorT>();
-
-            // Start the server
-            _server.Start();
+            _stopLegacy = LegacyScsListener.Start<EncryptorT>(ipAddress, port, AddSession, RemoveSession);
 
             if (!isWorldServer)
             {
@@ -72,17 +62,9 @@ namespace NosGm.GameObject
                 Console.ForegroundColor = ConsoleColor.Green;
             }
 
-            if (port == 5100)
+            if (port == 5100 || isWorldServer)
             {
-                Console.Title += " | Glacernon";
-                Console.ForegroundColor = ConsoleColor.Blue;
-                PlayerCountThread.PlayerCount = 0;
-                Console.Title = $"NosGm - World Server [Channel {ServerManager.Instance.ChannelId} | Players online: {PlayerCountThread.PlayerCount}]";
-                Console.WriteLine($"[{DateTime.Now}][INFO] World Server started successfully");
-            }
-
-            if (isWorldServer && port != 5100)
-            {
+                if (port == 5100) Console.Title += " | Glacernon";
                 Console.ForegroundColor = ConsoleColor.Blue;
                 PlayerCountThread.PlayerCount = 0;
                 Console.Title = $"NosGm - World Server [Channel {ServerManager.Instance.ChannelId} | Players online: {PlayerCountThread.PlayerCount}]";
@@ -108,7 +90,7 @@ namespace NosGm.GameObject
         private readonly int _listeningPort;
 
         private readonly ModernTcpServer _modern;
-        private readonly IScsServer _server;
+        private readonly Action _stopLegacy;
 
         private IDictionary<string, DateTime> _connectionLog;
 
@@ -123,9 +105,7 @@ namespace NosGm.GameObject
                 _modern.StopAsync().GetAwaiter().GetResult();
                 return;
             }
-            _server.Stop();
-            _server.ClientConnected -= OnServerClientConnected;
-            _server.ClientDisconnected -= OnServerClientDisconnected;
+            _stopLegacy();
         }
 
         protected override ClientSession IntializeNewSession(INetworkClient client)
@@ -168,13 +148,6 @@ namespace NosGm.GameObject
 
             return true;
         }
-
-        private void OnServerClientConnected(object sender, ServerClientEventArgs e)
-        {
-            AddSession(e.Client as NetworkClient);
-        }
-
-        private void OnServerClientDisconnected(object sender, ServerClientEventArgs e) => RemoveSession(e.Client as NetworkClient);
 
         #endregion
     }

@@ -102,3 +102,18 @@ advancing ByOrder. Three ordinary drops go to the peer, hero and peer.
 Everyone preserves the specified owner. Each delivery checks both inventories
 and the ground list. The hero reconnects and both final SQL totals must match
 (4 and 11). This does not exercise party invitations or random drop rates.
+
+## Legacy listener comparison
+
+The third child starts the existing Framework constructor on 127.0.0.1 with
+a fresh catalog and repeats the manual scenario. Each session checks its
+concrete client type before admission. The two listeners share the same
+assertions, including concurrent pickup and SQL readback. This compares
+behavior on loopback, not retail traffic or throughput.
+
+LegacyScsListener in Framework Core owns SCS subscriptions, protocol setup
+and shutdown. NetworkManager uses INetworkClient callbacks for both paths.
+The .NET 11 Core compile list excludes the legacy adapter. Master RPC and
+the default listener still use SCS. LocalRewards remains coupled to combat,
+equipment, stack contention and private SQL state. Removing it now would
+also remove checks that the original World probe does not yet exercise.
