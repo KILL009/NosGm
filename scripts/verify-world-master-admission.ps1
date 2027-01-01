@@ -103,6 +103,15 @@ try {
         $null = $context.Character.Add($row)
     }
     $null = $context.SaveChanges()
+    $supply = [NosGm.DAL.EF.Item]::new()
+    $supply.VNum = 29009
+    $supply.Name = 'AdmissionSupply'
+    $supply.Type = [byte][NosGm.Domain.InventoryType]::Main
+    $supply.ItemType = [byte][NosGm.Domain.ItemType]::Main
+    $supply.IsSoldable = $true
+    $supply.Price = 10
+    $supply.SellToNpcPrice = 4
+    $null = $context.Item.Add($supply)
     $potion = [NosGm.DAL.EF.Item]::new()
     $potion.VNum = 29008
     $potion.Name = 'AdmissionMana'
@@ -246,6 +255,8 @@ try {
     # World normally allocates this registry during plugin startup.
     $state.ThreadSafeGroupList = [Activator]::CreateInstance($serverType.GetField("ThreadSafeGroupList").FieldType)
     $state.CharacterRelations = [Activator]::CreateInstance($serverType.GetProperty("CharacterRelations").PropertyType)
+    $supplyDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($supply.VNum)
+    $serverType::Items.Add([NosGm.GameObject.NoFunctionItem]::new($supplyDto))
     $potionDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($potion.VNum)
     $serverType::Items.Add([NosGm.GameObject.PotionItem]::new($potionDto))
     $weaponDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($weapon.VNum)
@@ -315,6 +326,20 @@ try {
     function Assert-Pair($rows,$firstType,$firstSlot) {
         Assert-Equipment $rows $firstType $firstSlot
         Assert-Equipment $rows $bag $alternateSlot $alternate.VNum $alternateId
+    }
+    function Assert-ShopStack($rows) {
+        $stock = @($rows | Where-Object { $_.ItemVNum -eq $supply.VNum })
+        if ($stock.Count -ne 1 -or $stock[0].Amount -ne 1 -or $stock[0].Id -ne $purchaseId -or
+            $stock[0].CharacterId -ne $hero.CharacterId -or $stock[0].Slot -ne $purchaseSlot -or
+            $stock[0].Type -ne $main) { throw 'Unexpected NPC purchase identity or quantity' }
+    }
+    function Assert-ShopSave {
+        Assert-ShopStack ($itemDao.LoadByCharacterId($hero.CharacterId))
+        if ($dao.LoadBySlot($account.AccountId,0).Gold -ne 48 -or
+            $dao.LoadBySlot($peer.AccountId,0).Gold -ne $peerGold -or
+            @($itemDao.LoadByCharacterId($peerId) | Where-Object { $_.ItemVNum -eq $supply.VNum }).Count) {
+            throw 'NPC trade changed the wrong wallet or inventory'
+        }
     }
     function Assert-SavedPickup {
         $items = [NosGm.DAL.DAOFactory]::ItemInstanceDAO
@@ -719,6 +744,67 @@ try {
                 $player.LastPotion -ne $usedAt -or $player.Inventory.CountItem($potion.VNum) -ne 0) {
                 throw 'Spent potion reused after recovery delay'
             }
+
+            # Only the listing and starting funds are fixtures. World handles
+            # pricing, distance, ownership and stock changes through TCP.
+            $vendor = [NosGm.GameObject.MapNpc]::new()
+            $vendor.MapNpcId = 602
+            $vendor.MapId = $zone.MapId
+            $vendor.MapX = 15
+            $vendor.MapY = 9
+            $shop = [NosGm.GameObject.Shop]::new()
+            $shop.MapNpcId = $vendor.MapNpcId
+            $shop.ShopId = 1
+            $shop.ShopSkills = [Collections.Generic.List[NosGm.Data.ShopSkillDTO]]::new()
+            $shop.ShopItems = [Collections.Generic.List[NosGm.Data.ShopItemDTO]]::new()
+            $listing = [NosGm.Data.ShopItemDTO]::new()
+            $listing.ShopId = $shop.ShopId
+            $listing.ItemVNum = $supply.VNum
+            $listing.Slot = 0
+            $shop.ShopItems.Add($listing)
+            $vendor.Shop = $shop
+            $player.Gold = 70
+            $peerGold = $peerSession.Character.Gold
+            $seq = $wearSequence + 5
+            $baseMap.AddNPC($vendor)
+            try {
+                # The hero is at (9,9). Reject six cells, then allow five.
+                Send-Command $seq 'buy 2 602 0 3'
+                if ($player.Gold -ne 70 -or $player.Inventory.CountItem($supply.VNum)) {
+                    throw 'Out-of-range NPC purchase accepted'
+                }
+                $vendor.MapX = 14
+                foreach ($invalid in 'buy 2 603 0 3','buy 2 602 1 3','buy 2 602 0 0','buy 2 602 0 8') {
+                    $seq++
+                    Send-Command $seq $invalid
+                    if ($player.Gold -ne 70 -or $player.Inventory.CountItem($supply.VNum)) {
+                        throw "Rejected purchase changed state: $invalid"
+                    }
+                }
+                $seq++
+                Send-Command $seq 'buy 2 602 0 3'
+                $bought = @($player.Inventory.GetAllItems() | Where-Object { $_.ItemVNum -eq $supply.VNum })
+                if ($player.Gold -ne 40 -or $bought.Count -ne 1 -or $bought[0].Amount -ne 3 -or
+                    $bought[0].Id -eq [Guid]::Empty -or $bought[0].Type -ne $main) {
+                    throw "NPC purchase failed gold=$($player.Gold) stacks=$($bought.Count)"
+                }
+                Wait-Reply $stream ($player.GenerateGold())
+                $purchaseId = $bought[0].Id
+                $purchaseSlot = $bought[0].Slot
+                $sell = "sell 1 $($player.CharacterId) $([byte]$main) $purchaseSlot"
+                $seq++
+                Send-Command $seq "$sell 4"
+                if ($player.Gold -ne 40 -or $player.Inventory.CountItem($supply.VNum) -ne 3) {
+                    throw 'NPC sale exceeded available quantity'
+                }
+                foreach ($attempt in 1,2) {
+                    $seq++
+                    Send-Command $seq "$sell 2"
+                    if ($player.Gold -ne 48) { throw "Unexpected sale balance $($player.Gold)" }
+                    Assert-ShopStack ($player.Inventory.GetAllItems())
+                    if ($attempt -eq 1) { Wait-Reply $stream ($player.GenerateGold()) }
+                }
+            } finally { $baseMap.RemoveNpc($vendor) }
         }
         if ($scenario -eq 'Reconnect') {
             if ($active.Level -ne $earnedLevel -or $session.Character.Level -ne $earnedLevel -or
@@ -727,6 +813,9 @@ try {
             }
             Assert-SavedPickup
             $itemDao = [NosGm.DAL.DAOFactory]::ItemInstanceDAO
+            Assert-ShopSave
+            Assert-ShopStack ($session.Character.Inventory.GetAllItems())
+            if ($session.Character.Gold -ne 48) { throw 'NPC balance changed on reconnect' }
             if ($session.Character.Inventory.CountItem($potion.VNum) -or $itemDao.LoadById($dose.Id)) {
                 throw 'Consumed potion returned after reconnect'
             }
@@ -866,6 +955,7 @@ try {
     }
     if ($dao.LoadBySlot($peer.AccountId,0).MapX -ne 10) { throw 'Observer SQL position changed' }
     Assert-SavedPickup
+    Assert-ShopSave
     Assert-Pair ($itemDao.LoadByCharacterId($hero.CharacterId)) $bag $bagSlot
     Assert-Equipment ($itemDao.LoadByCharacterId($hero.CharacterId)) $bag $weaponSlot $weapon.VNum $weaponId
     if (@($itemDao.LoadByCharacterId($peerId) | Where-Object { $_.ItemVNum -in $ring.VNum,$alternate.VNum,$weapon.VNum }).Count) {

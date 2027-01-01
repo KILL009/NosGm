@@ -37,7 +37,7 @@ Transport negotiation by itself grants no access.
 | Movement, AI, skills, combat | WalkPacketHandler, UseSkillPacketHandler, original GameObject runtime | WorldMapEntityRuntime, WorldMapPresence and LocalCombat exercise a disposable map. Retire scenarios once original handlers pass movement, death and reconnect checks. |
 | XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | LocalStacks retains private bag snapshots and revision tests. XP and loot use the original handlers. |
 | Trade | ExchangeRequestPacketHandler and existing trade commit service | LocalTrade duplicates negotiation only. Keep SQL conservation tests and migrate their driver. |
-| NPC shops | BuyPacketHandler and SellPacketHandler | LocalShop is a fixed-slot simulation. Require the same receipt and balance checks through original handlers before retirement. |
+| NPC shops | BuyPacketHandler and SellPacketHandler | Keep LocalShop for its private receipt and revision tests until their scope is resolved. |
 | Chat and groups | SayPacketHandler, WhisperPacketHandler, GroupSayPacketHandler, Group, PinvPacketHandler, PJoinPacketHandler, PLeavePacketHandler | LocalChat is isolated. No second party implementation. Preserve privacy and rate checks when switching tests. |
 
 ## Evidence required for cutover
@@ -191,3 +191,19 @@ dead monster must not repeat the kill or XP. Existing checks verify one
 drop or direct delivery and the resulting inventory. This does not test
 a restart between death and pickup. The private reward ledger, fixed XP
 curve and pickup commands are retired.
+
+## NPC shop
+
+The fixture attaches a listing to a temporary MapNpc and loads the item
+prices through the original SQL item DAO. All three World runs dispatch
+buy and sell over TCP. Buying from six cells away must fail. At five cells
+the probe rejects a missing NPC, unknown slot, zero quantity and insufficient
+gold. Three units at 10 reduce 70 gold to 40. Selling four fails. Selling
+two at 4 leaves one unit and 48 gold. Repeating that sale now exceeds stock.
+Both successful transactions must send the gold frame. SQL and reconnect
+checks cover the remaining stack ID, slot, quantity and the two wallets.
+
+This is a stock check, not general replay protection. The original item
+sale handler does not look up an NPC or validate distance. The lab-only
+revision and receipt assertions remain separate. The listing is created in
+memory, so this does not test production NPC loading or crash recovery.
