@@ -597,7 +597,7 @@ try {
             # Seed only the bag. World must move the same instance through wear and remove.
             $bag = [NosGm.Domain.InventoryType]::Equipment
             $worn = [NosGm.Domain.InventoryType]::Wear
-            $finger = [short]$ring.EquipmentSlot
+            $finger = [int16]$ring.EquipmentSlot
             $added = @($player.Inventory.AddNewToInventory($ring.VNum,1,$bag))
             if ($added.Count -ne 1 -or $added[0].Id -eq [Guid]::Empty) { throw 'Ring seed failed' }
             $ringId = $added[0].Id
