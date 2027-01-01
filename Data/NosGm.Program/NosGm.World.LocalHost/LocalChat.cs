@@ -1,21 +1,21 @@
 using NosGm.World.Runtime;
 
-// One hub per channel. Map IDs and character handles come from server admission.
+// One hub per channel. Character handles come from server admission.
 // Only live endpoints and a short, per-character timestamp history are retained.
 internal sealed class LocalChat(TimeProvider clock)
 {
-    private sealed record Peer(WorldCombatHandle Handle, short Map, Func<bool> Live,
+    private sealed record Peer(WorldCombatHandle Handle, Func<bool> Live,
         Func<string, ValueTask<bool>> Send);
     private readonly object gate = new();
     private readonly Dictionary<long, Peer> online = new();
     private readonly Dictionary<long, Queue<long>> attempts = new();
     private static readonly TimeSpan Window = TimeSpan.FromSeconds(10);
 
-    public void Join(WorldCombatHandle handle, short map, Func<bool> live, Func<string, ValueTask<bool>> send)
+    public void Join(WorldCombatHandle handle, Func<bool> live, Func<string, ValueTask<bool>> send)
     {
         lock (gate)
         {
-            online[handle.Key.Id] = new(handle, map, live, send);
+            online[handle.Key.Id] = new(handle, live, send);
             attempts.TryAdd(handle.Key.Id, new());
         }
     }
@@ -67,18 +67,13 @@ internal sealed class LocalChat(TimeProvider clock)
                 return await sender.Send("chat_error format");
             body = body[(space + 1)..];
         }
-        else if (kind is not ("map" or "channel")) return await sender.Send("chat_error format");
+        else if (kind != "channel") return await sender.Send("chat_error format");
         if (body.Length is < 1 or > 80 || body.Trim() != body || body.Any(c => c < ' ' || c > '~'))
             return await sender.Send("chat_error format");
 
         Peer[] recipients;
         lock (gate)
-            recipients = online.Values.Where(p => kind switch
-            {
-                "map" => p.Map == sender.Map,
-                "pm" => p.Handle.Key.Id == target,
-                _ => true
-            }).ToArray();
+            recipients = online.Values.Where(p => kind == "channel" || p.Handle.Key.Id == target).ToArray();
 
         // Never hold the roster lock while waiting for a socket. Do not redirect
         // a queued whisper to a replacement connection on the same character.
@@ -102,7 +97,7 @@ internal sealed class LocalChat(TimeProvider clock)
         public override long GetTimestamp() => Ticks;
     }
 
-    // The live SQL fixture has one map. Exercise multi-map and third-party
+    // Exercise channel and third-party
     // isolation against the same router before opening the listener.
     public static async Task VerifyAsync()
     {
@@ -110,29 +105,29 @@ internal sealed class LocalChat(TimeProvider clock)
         var hub = new LocalChat(time);
         var other = new LocalChat(time);
         var received = new List<int>();
-        WorldCombatHandle Add(LocalChat channel, int id, short map)
+        WorldCombatHandle Add(LocalChat channel, int id)
         {
             var player = new WorldCombatHandle(new(WorldCombatKind.Player, id), Guid.NewGuid());
-            channel.Join(player, map, () => true, _ => { received.Add(id); return ValueTask.FromResult(true); });
+            channel.Join(player, () => true, _ => { received.Add(id); return ValueTask.FromResult(true); });
             return player;
         }
-        var sender = Add(hub, 1, 10);
-        var old = Add(hub, 2, 10);
-        Add(hub, 3, 11);
-        Add(other, 4, 10);
+        var sender = Add(hub, 1);
+        var old = Add(hub, 2);
+        Add(hub, 3);
+        Add(other, 4);
         async Task Check(string command, params int[] expected)
         {
             received.Clear();
             if (!await hub.PublishAsync(sender, "1 lab_chat " + command, CancellationToken.None) ||
                 !received.OrderBy(n => n).SequenceEqual(expected)) throw new InvalidOperationException("Chat isolation");
         }
-        await Check("map hello", 1, 2);
+        await Check("map hello", 1);
         await Check("channel hello", 1, 2, 3);
         await Check("pm 3 hello", 1, 3);
-        Add(hub, 2, 10);
+        Add(hub, 2);
         hub.Leave(old);
         await Check("pm 2 hello", 1, 2);
-        sender = Add(hub, 1, 10);
+        sender = Add(hub, 1);
         await Check("channel limited", 1);
         time.Ticks = Window.Ticks;
         await Check("channel ready", 1, 2, 3);

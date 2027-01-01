@@ -57,9 +57,9 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
         return bag;
     }
 
-    public void JoinChat(ModernTcpConnection connection, short map)
+    public void JoinChat(ModernTcpConnection connection)
     {
-        chat.Join(player, map, () => connection.IsConnected,
+        chat.Join(player, () => connection.IsConnected,
             async packet => await connection.SendCriticalAsync(new WorldCryptography().Encrypt(packet)));
     }
 

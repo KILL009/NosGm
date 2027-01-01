@@ -38,7 +38,7 @@ Transport negotiation by itself grants no access.
 | XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | LocalStacks retains private bag snapshots and revision tests. XP and loot use the original handlers. |
 | Trade | ExchangeRequestPacketHandler and existing trade commit service | LocalTrade duplicates negotiation only. Keep SQL conservation tests and migrate their driver. |
 | NPC shops | BuyPacketHandler and SellPacketHandler | The private shop and receipt simulation have been removed. Test the original handlers on both transports. |
-| Chat and groups | SayPacketHandler, WhisperPacketHandler, GroupSayPacketHandler, Group, PinvPacketHandler, PJoinPacketHandler, PLeavePacketHandler | LocalChat is isolated. No second party implementation. Preserve privacy and rate checks when switching tests. |
+| Chat and groups | SayPacketHandler, WhisperPacketHandler, GroupSayPacketHandler, Group, PinvPacketHandler, PJoinPacketHandler, PLeavePacketHandler | LocalChat retains only private and channel delivery. No second party implementation. Preserve privacy and rate checks when switching tests. |
 
 ## Evidence required for cutover
 
@@ -214,7 +214,10 @@ crash recovery.
 After reconnect, the original World probe sends two multi-word say packets
 in opposite directions. Each peer must receive the full frame with the
 other character's ID and normal chat color. The probe rejects sender
-echoes before the reply and departure frames respectively. This covers
-same-map delivery on both transports. Keep the private isolation and
-rate tests until the original route covers those cases. Whispers and
-cross-map delivery are outside this check.
+echoes before the reply and departure frames respectively. Before the exchange, the test moves the sender between the existing
+map registries and checks that a message from a separate instance does
+not reach the observer before the same-map reply. This tests routing,
+not portal transitions. Both transports exercise independent SayRequests
+counts and their timed reset without triggering a penalty. The private
+map route is retired. Private whispers and channel tests retain their
+own four-attempt budget, which is not a World moderation policy.

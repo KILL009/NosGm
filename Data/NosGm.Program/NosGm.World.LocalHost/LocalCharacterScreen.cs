@@ -124,7 +124,7 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
         if (!await connection.SendCriticalAsync(packets.Concat(inventory).SelectMany(p => codec.Encrypt(p)).ToArray()))
             connection.Disconnect();
         else if (!token.IsCancellationRequested)
-            MapPackets.JoinChat(connection, character.MapId);
+            MapPackets.JoinChat(connection);
     }
 
     public async ValueTask ConfirmAsync(ModernTcpConnection connection, WorldCharacterBootstrap character,

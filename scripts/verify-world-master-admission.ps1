@@ -308,7 +308,7 @@ try {
                 if ($j -lt $expected.Length - 1 -and $expected[$j] -ne $value) { $match = $false }
             }
             if ($j -gt 65536) { throw 'Oversized World reply' }
-            if ($echo -and $j -eq $excluded.Length - 1) { throw "Unexpected map chat echo: $forbidden" }
+            if ($echo -and $j -eq $excluded.Length - 1) { throw "Unexpected map chat delivery: $forbidden" }
             if ($match -and $j -ge $expected.Length - 1 -and (!$exact -or $j -eq $expected.Length - 1)) { return }
         }
         throw "Missing peer reply: $prefix"
@@ -935,10 +935,35 @@ try {
             # Use the other client's reply and then departure as ordered read boundaries.
             $heroLine = "say 1 $($active.CharacterId) 0 back on map"
             $peerLine = "say 1 $peerId 0 welcome back"
-            Send-Command 14 'say back on map'
-            Wait-Reply ($observer.GetStream()) $heroLine -Exact
+            # Separate the sender using existing instance registries, not a portal.
+            $away = $state.ArenaInstance
+            $heroId = $active.CharacterId
+            $hiddenLine = "say 1 $heroId 0 other instance"
+            $baseMap.UnregisterSession([long]$heroId)
+            try {
+                $session.CurrentMapInstance = $away
+                $away.RegisterSession($session)
+                if ($null -ne $baseMap.GetSessionByCharacterId($heroId) -or
+                    $away.GetSessionByCharacterId($heroId) -ne $session -or
+                    $baseMap.GetSessionByCharacterId($peerId) -ne $peerSession -or
+                    $null -ne $away.GetSessionByCharacterId($peerId)) { throw 'Chat isolation setup failed' }
+                Send-Command 14 'say other instance'
+                if ($caster.SayRequests -ne 1 -or $target.SayRequests -ne 0) { throw 'Unexpected isolated say counters' }
+            } finally {
+                $away.UnregisterSession([long]$heroId)
+                $session.CurrentMapInstance = $baseMap
+                $baseMap.RegisterSession($session)
+            }
+            Send-Command 15 'say back on map'
+            Wait-Reply ($observer.GetStream()) $heroLine -Forbidden $hiddenLine -Exact
             Send-Command ($peerSequence + 1) 'say welcome back' $peerSession ($observer.GetStream())
             Wait-Reply $stream $peerLine -Forbidden $heroLine -Exact
+            if ($caster.SayRequests -ne 2 -or $target.SayRequests -ne 1) { throw 'Unexpected per-player say counters' }
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            while (($caster.SayRequests -or $target.SayRequests) -and $clock.Elapsed.TotalSeconds -lt 10) {
+                Start-Sleep -Milliseconds 100
+            }
+            if ($caster.SayRequests -or $target.SayRequests) { throw 'World say counters did not reset' }
         }
         $socket.Dispose()
         if ($count -eq 2) {

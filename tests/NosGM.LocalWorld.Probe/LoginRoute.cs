@@ -370,9 +370,7 @@ internal static class LoginRoute
             Check(await ReadPacket(first) == $"trade_accepted {oldDeal}", "buyer accepted");
             await Command(first, a.Session, $"55 lab_trade confirm {oldDeal}", $"trade_wait {oldDeal}");
             await Command(first, a.Session, $"56 lab_trade confirm {oldDeal}", "cancel 2 0");
-            await Command(first, a.Session, "57 lab_chat map hello map", $"chat map {selectedId} hello map");
-            Check(await ReadPacket(observer) == $"chat map {selectedId} hello map", "map chat identity");
-            await Command(first, a.Session, $"58 lab_chat pm {observerId} private hello", $"chat_sent {observerId}");
+            await Command(first, a.Session, $"57 lab_chat pm {observerId} private hello", $"chat_sent {observerId}");
             Check(await ReadPacket(observer) == $"chat pm {selectedId} private hello", "private delivery");
             first.Close();
             var exits = new[] { await ReadPacket(observer), await ReadPacket(observer), await ReadPacket(observer) };
@@ -401,10 +399,8 @@ internal static class LoginRoute
             await Command(returning, next.Session, "9 lab_chat channel hello channel",
                 $"chat channel {selectedId} hello channel");
             Check(await ReadPacket(observer) == $"chat channel {selectedId} hello channel", "channel chat after reentry");
-            await Command(returning, next.Session, "10 lab_chat map hi again", $"chat map {selectedId} hi again");
-            Check(await ReadPacket(observer) == $"chat map {selectedId} hi again", "map after reentry");
             await returning.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(next.Session,
-                "11 game_start"), ct);
+                "10 game_start"), ct);
             await ExpectClosed(returning, "duplicate game_start");
             Check(await ReadPacket(observer) == "out 2 2000001" &&
                 await ReadPacket(observer) == $"out 1 {selectedId}", "duplicate start removes pet and owner");
@@ -418,7 +414,7 @@ internal static class LoginRoute
             await Command(observer, b.Session, $"25 lab_chat pm {selectedId} gone", "chat_error offline");
             await Command(observer, b.Session, "26 lab_chat fake forged", "chat_error format");
             await Command(observer, b.Session, "27 lab_chat channel " + new string('a', 81), "chat_error format");
-            await Command(observer, b.Session, "28 lab_chat map solo", $"chat map {observerId} solo");
+            await Command(observer, b.Session, "28 lab_chat channel solo", $"chat channel {observerId} solo");
             await Command(observer, b.Session, "29 lab_chat channel burst", "chat_error rate");
             Check(link.Connections > 0, "private Login used authenticated RPC");
             await link.DisconnectAsync();
@@ -436,7 +432,7 @@ internal static class LoginRoute
             Check(world.ExitCode == 0 && positions.Contains($"SLOT {rows[0].Id} 1 1 0") &&
                 positions.Contains($"SLOT {rows[0].Id} 0 0 0") && positions.Contains($"SLOT {rows[1].Id} 0 6 2"),
                 "both positions saved independently and unused slot unchanged");
-            Console.WriteLine("[PASS] 41.13 map, channel, private delivery, reconnect, invalid messages and rate limit.");
+            Console.WriteLine("[PASS] 41.13 channel, private delivery, reconnect, invalid messages and rate limit.");
             Console.WriteLine("[PASS] 41.11 trade disconnect, bilateral confirmation, replay, one SQL trade and 130+70 gold.");
             Console.WriteLine("[PASS] 41.10 concurrent writers, merge, move, split, delete, replay and SQL balance 25-2=23.");
             Console.WriteLine("[PASS] 41.9 inventory snapshots and material ownership.");
