@@ -117,3 +117,13 @@ The .NET 11 Core compile list excludes the legacy adapter. Master RPC and
 the default listener still use SCS. LocalRewards remains coupled to combat,
 equipment, stack contention and private SQL state. Removing it now would
 also remove checks that the original World probe does not yet exercise.
+
+## Equipment identity
+
+All three runs seed one level-one ring through the original inventory API.
+The client sends wear before disconnecting. The test checks the same ID,
+owner, quantity and ring slot in memory, SQL and the reconnected inventory.
+Two remove commands with distinct sequence numbers must leave one ring in
+the original bag slot. Final SQL readback checks both characters. This
+covers the basic equipment lifecycle. It does not establish stat bonuses,
+equipment swaps or bag contention.

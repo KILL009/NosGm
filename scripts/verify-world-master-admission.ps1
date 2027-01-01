@@ -115,6 +115,14 @@ try {
     $shared.Type = $material.Type
     $shared.ItemType = $material.ItemType
     $null = $context.Item.Add($shared)
+    $ring = [NosGm.DAL.EF.Item]::new()
+    $ring.VNum = 29005
+    $ring.Name = 'AdmissionRing'
+    $ring.Type = [byte][NosGm.Domain.InventoryType]::Equipment
+    $ring.ItemType = [byte][NosGm.Domain.ItemType]::Jewelery
+    $ring.EquipmentSlot = [NosGm.Domain.EquipmentType]::Ring
+    $ring.LevelMinimum = 1
+    $null = $context.Item.Add($ring)
     # One isolated, single-target magic skill. Damage comes from World.
     $spell = [NosGm.DAL.EF.Skill]::new()
     $spell.SkillVNum = 29001
@@ -202,6 +210,8 @@ try {
     # World normally allocates this registry during plugin startup.
     $state.ThreadSafeGroupList = [Activator]::CreateInstance($serverType.GetField("ThreadSafeGroupList").FieldType)
     $state.CharacterRelations = [Activator]::CreateInstance($serverType.GetProperty("CharacterRelations").PropertyType)
+    $ringDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($ring.VNum)
+    $serverType::Items.Add([NosGm.GameObject.WearableItem]::new($ringDto))
     $sharedDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($shared.VNum)
     $serverType::Items.Add([NosGm.GameObject.NoFunctionItem]::new($sharedDto))
     $materialDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($material.VNum)
@@ -245,6 +255,14 @@ try {
             if ($match -and $j -ge $expected.Length - 1) { return }
         }
         throw "Missing peer reply: $prefix"
+    }
+    function Assert-Ring($rows,$expectedType,$expectedSlot) {
+        $matchesRing = @($rows | Where-Object { $_.ItemVNum -eq $ring.VNum })
+        if ($matchesRing.Count -ne 1 -or $matchesRing[0].Id -ne $ringId -or
+            $matchesRing[0].Amount -ne 1 -or $matchesRing[0].CharacterId -ne $hero.CharacterId -or
+            $matchesRing[0].Type -ne $expectedType -or $matchesRing[0].Slot -ne $expectedSlot) {
+            throw "Expected one ring $ringId in $expectedType slot $expectedSlot, found $($matchesRing.Count)"
+        }
     }
     function Assert-SavedPickup {
         $items = [NosGm.DAL.DAOFactory]::ItemInstanceDAO
@@ -575,12 +593,28 @@ try {
                 $null = $state.ThreadSafeGroupList.Remove($party.GroupId)
                 $party.Dispose()
             }
+
+            # Seed only the bag. World must move the same instance through wear and remove.
+            $bag = [NosGm.Domain.InventoryType]::Equipment
+            $worn = [NosGm.Domain.InventoryType]::Wear
+            $finger = [short]$ring.EquipmentSlot
+            $added = @($player.Inventory.AddNewToInventory($ring.VNum,1,$bag))
+            if ($added.Count -ne 1 -or $added[0].Id -eq [Guid]::Empty) { throw 'Ring seed failed' }
+            $ringId = $added[0].Id
+            $bagSlot = $added[0].Slot
+            Assert-Ring ($player.Inventory.GetAllItems()) $bag $bagSlot
+            $wearSequence = if ($automatic) { 9 } else { 12 }
+            Send-Command $wearSequence "wear $bagSlot 0"
+            Assert-Ring ($player.Inventory.GetAllItems()) $worn $finger
         }
         if ($scenario -eq 'Reconnect') {
             if ($active.LevelXp -ne $earned -or $session.Character.LevelXp -ne $earned) {
                 throw 'Monster XP was not preserved in SQL and on reconnect'
             }
             Assert-SavedPickup
+            $itemDao = [NosGm.DAL.DAOFactory]::ItemInstanceDAO
+            Assert-Ring ($itemDao.LoadByCharacterId($hero.CharacterId)) $worn $finger
+            Assert-Ring ($session.Character.Inventory.GetAllItems()) $worn $finger
             $restored = $session.Character.Inventory.GetItemInstanceById($pickupId)
             if (!$restored -or $restored.Slot -ne $pickupSlot -or $restored.Amount -ne $loot.Amount -or
                 $session.Character.Inventory.CountItem($material.VNum) -ne $loot.Amount) {
@@ -619,6 +653,10 @@ try {
                 Wait-Reply $stream $reply
                 Wait-Reply ($observer.GetStream()) $reply
             } finally { $baseMap.IsPVP = $false }
+            foreach ($seq in 8,9) {
+                Send-Command $seq "remove $finger 0"
+                Assert-Ring ($caster.Inventory.GetAllItems()) $bag $bagSlot
+            }
         }
         $socket.Dispose()
         if ($count -eq 2) {
@@ -647,6 +685,10 @@ try {
     }
     if ($dao.LoadBySlot($peer.AccountId,0).MapX -ne 10) { throw 'Observer SQL position changed' }
     Assert-SavedPickup
+    Assert-Ring ($itemDao.LoadByCharacterId($hero.CharacterId)) $bag $bagSlot
+    if (@($itemDao.LoadByCharacterId($peerId) | Where-Object { $_.ItemVNum -eq $ring.VNum }).Count) {
+        throw 'Observer received a copy of the ring'
+    }
     foreach ($characterId in $hero.CharacterId,$peerId) {
         $expectedAmount = if ($characterId -eq $peerId) { $peerAmount } else { $heroAmount }
         $savedStacks = @([NosGm.DAL.DAOFactory]::ItemInstanceDAO.LoadByCharacterId($characterId) |
