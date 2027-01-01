@@ -272,7 +272,7 @@ try {
         $matchesRing = @($rows | Where-Object { $_.ItemVNum -eq $vnum })
         if ($matchesRing.Count -ne 1 -or $matchesRing[0].Id -ne $instanceId -or
             $matchesRing[0].Amount -ne 1 -or $matchesRing[0].CharacterId -ne $hero.CharacterId -or
-            $matchesRing[0].Type -ne $expectedType -or $matchesRing[0].Slot -ne $expectedSlot,$vnum=$ring.VNum,$instanceId=$ringId) {
+            $matchesRing[0].Type -ne $expectedType -or $matchesRing[0].Slot -ne $expectedSlot) {
             throw "Expected one ring $instanceId in $expectedType slot $expectedSlot, found $($matchesRing.Count)"
         }
     }
