@@ -122,7 +122,17 @@ try {
     $ring.ItemType = [byte][NosGm.Domain.ItemType]::Jewelery
     $ring.EquipmentSlot = [NosGm.Domain.EquipmentType]::Ring
     $ring.LevelMinimum = 1
+    $ring.FireResistance = 7
     $null = $context.Item.Add($ring)
+    $alternate = [NosGm.DAL.EF.Item]::new()
+    $alternate.VNum = 29006
+    $alternate.Name = 'AlternateRing'
+    $alternate.Type = $ring.Type
+    $alternate.ItemType = $ring.ItemType
+    $alternate.EquipmentSlot = $ring.EquipmentSlot
+    $alternate.LevelMinimum = 1
+    $alternate.FireResistance = 13
+    $null = $context.Item.Add($alternate)
     # One isolated, single-target magic skill. Damage comes from World.
     $spell = [NosGm.DAL.EF.Skill]::new()
     $spell.SkillVNum = 29001
@@ -210,6 +220,8 @@ try {
     # World normally allocates this registry during plugin startup.
     $state.ThreadSafeGroupList = [Activator]::CreateInstance($serverType.GetField("ThreadSafeGroupList").FieldType)
     $state.CharacterRelations = [Activator]::CreateInstance($serverType.GetProperty("CharacterRelations").PropertyType)
+    $alternateDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($alternate.VNum)
+    $serverType::Items.Add([NosGm.GameObject.WearableItem]::new($alternateDto))
     $ringDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($ring.VNum)
     $serverType::Items.Add([NosGm.GameObject.WearableItem]::new($ringDto))
     $sharedDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($shared.VNum)
@@ -256,13 +268,23 @@ try {
         }
         throw "Missing peer reply: $prefix"
     }
-    function Assert-Ring($rows,$expectedType,$expectedSlot) {
-        $matchesRing = @($rows | Where-Object { $_.ItemVNum -eq $ring.VNum })
-        if ($matchesRing.Count -ne 1 -or $matchesRing[0].Id -ne $ringId -or
+    function Assert-Ring($rows,$expectedType,$expectedSlot,$vnum=$ring.VNum,$instanceId=$ringId) {
+        $matchesRing = @($rows | Where-Object { $_.ItemVNum -eq $vnum })
+        if ($matchesRing.Count -ne 1 -or $matchesRing[0].Id -ne $instanceId -or
             $matchesRing[0].Amount -ne 1 -or $matchesRing[0].CharacterId -ne $hero.CharacterId -or
-            $matchesRing[0].Type -ne $expectedType -or $matchesRing[0].Slot -ne $expectedSlot) {
-            throw "Expected one ring $ringId in $expectedType slot $expectedSlot, found $($matchesRing.Count)"
+            $matchesRing[0].Type -ne $expectedType -or $matchesRing[0].Slot -ne $expectedSlot,$vnum=$ring.VNum,$instanceId=$ringId) {
+            throw "Expected one ring $instanceId in $expectedType slot $expectedSlot, found $($matchesRing.Count)"
         }
+    }
+    function Assert-Resistance($character,[int]$bonus) {
+        $null = $character.GenerateStatChar()
+        if ($character.FireResistance -ne ($baseFire + $bonus)) {
+            throw "Fire resistance $($character.FireResistance), expected base $baseFire plus $bonus"
+        }
+    }
+    function Assert-Pair($rows,$firstType,$firstSlot) {
+        Assert-Ring $rows $firstType $firstSlot
+        Assert-Ring $rows $bag $alternateSlot $alternate.VNum $alternateId
     }
     function Assert-SavedPickup {
         $items = [NosGm.DAL.DAOFactory]::ItemInstanceDAO
@@ -602,10 +624,26 @@ try {
             if ($added.Count -ne 1 -or $added[0].Id -eq [Guid]::Empty) { throw 'Ring seed failed' }
             $ringId = $added[0].Id
             $bagSlot = $added[0].Slot
-            Assert-Ring ($player.Inventory.GetAllItems()) $bag $bagSlot
+            $second = @($player.Inventory.AddNewToInventory($alternate.VNum,1,$bag))
+            if ($second.Count -ne 1 -or $second[0].Id -eq [Guid]::Empty -or $second[0].Id -eq $ringId) {
+                throw 'Second ring seed failed'
+            }
+            $alternateId = $second[0].Id
+            $alternateSlot = $second[0].Slot
+            Assert-Pair ($player.Inventory.GetAllItems()) $bag $bagSlot
+            $null = $player.GenerateStatChar()
+            $baseFire = $player.FireResistance
             $wearSequence = if ($automatic) { 9 } else { 12 }
             Send-Command $wearSequence "wear $bagSlot 0"
-            Assert-Ring ($player.Inventory.GetAllItems()) $worn $finger
+            Assert-Pair ($player.Inventory.GetAllItems()) $worn $finger
+            Assert-Resistance $player 7
+            Send-Command ($wearSequence+1) "wear $alternateSlot 0"
+            Assert-Ring ($player.Inventory.GetAllItems()) $bag $alternateSlot
+            Assert-Ring ($player.Inventory.GetAllItems()) $worn $finger $alternate.VNum $alternateId
+            Assert-Resistance $player 13
+            Send-Command ($wearSequence+2) "wear $alternateSlot 0"
+            Assert-Pair ($player.Inventory.GetAllItems()) $worn $finger
+            Assert-Resistance $player 7
         }
         if ($scenario -eq 'Reconnect') {
             if ($active.LevelXp -ne $earned -or $session.Character.LevelXp -ne $earned) {
@@ -613,8 +651,9 @@ try {
             }
             Assert-SavedPickup
             $itemDao = [NosGm.DAL.DAOFactory]::ItemInstanceDAO
-            Assert-Ring ($itemDao.LoadByCharacterId($hero.CharacterId)) $worn $finger
-            Assert-Ring ($session.Character.Inventory.GetAllItems()) $worn $finger
+            Assert-Pair ($itemDao.LoadByCharacterId($hero.CharacterId)) $worn $finger
+            Assert-Pair ($session.Character.Inventory.GetAllItems()) $worn $finger
+            Assert-Resistance $session.Character 7
             $restored = $session.Character.Inventory.GetItemInstanceById($pickupId)
             if (!$restored -or $restored.Slot -ne $pickupSlot -or $restored.Amount -ne $loot.Amount -or
                 $session.Character.Inventory.CountItem($material.VNum) -ne $loot.Amount) {
@@ -655,7 +694,48 @@ try {
             } finally { $baseMap.IsPVP = $false }
             foreach ($seq in 8,9) {
                 Send-Command $seq "remove $finger 0"
-                Assert-Ring ($caster.Inventory.GetAllItems()) $bag $bagSlot
+                Assert-Pair ($caster.Inventory.GetAllItems()) $bag $bagSlot
+                Assert-Resistance $caster 0
+            }
+
+            # The original mvi handler locks this inventory. Hold it while a TCP
+            # request to move both units enters dispatch, then split one unit
+            # reentrantly through the same handler. The queued request is stale.
+            $inventory = $caster.Inventory
+            $etc = [NosGm.Domain.InventoryType]::Etc
+            $tab = [byte]$etc
+            if ($inventory.LoadBySlotAndType(40,$etc) -or $inventory.LoadBySlotAndType(41,$etc)) {
+                throw 'Expected empty move destinations'
+            }
+            $split = [NosGm.Packets.Packets.ClientPackets.MviPacket]::new()
+            $split.InventoryType = $etc
+            $split.Slot = $pickupSlot
+            $split.Amount = 1
+            $split.DestinationSlot = 40
+            $moveHandler = [NosGm.Handler.PacketHandler.Inventory.MviPacketHandler]::new($session)
+            [Threading.Monitor]::Enter($inventory)
+            try {
+                Send-Frame "10 mvi $tab $pickupSlot 2 41"
+                $barrier = [Diagnostics.Stopwatch]::StartNew()
+                while ($last.GetValue($session) -ne 10) {
+                    if ($barrier.Elapsed.TotalSeconds -gt 10) { throw 'TCP move never arrived' }
+                    Start-Sleep -Milliseconds 10
+                }
+                $moveHandler.MoveItem($split)
+                if (!$drain.GetValue($session)) { throw 'TCP move did not overlap split' }
+            } finally { [Threading.Monitor]::Exit($inventory) }
+            Wait-Command 10 $session
+            $original = $inventory.LoadBySlotAndType($pickupSlot,$etc)
+            $fragment = $inventory.LoadBySlotAndType(40,$etc)
+            if (!$original -or !$fragment -or $original.Id -ne $pickupId -or $fragment.Id -eq $pickupId -or
+                $fragment.Id -eq [Guid]::Empty -or $original.Amount -ne 1 -or $fragment.Amount -ne 1 -or
+                $fragment.ItemVNum -ne $material.VNum -or $inventory.LoadBySlotAndType(41,$etc) -or
+                $inventory.CountItem($material.VNum) -ne 2) { throw 'Competing moves changed the split' }
+            Send-Command 11 "mvi $tab 40 1 $pickupSlot"
+            $merged = $inventory.LoadBySlotAndType($pickupSlot,$etc)
+            if (!$merged -or $merged.Id -ne $pickupId -or $merged.Amount -ne 2 -or
+                $inventory.LoadBySlotAndType(40,$etc) -or $inventory.CountItem($material.VNum) -ne 2) {
+                throw 'TCP stack merge did not restore original inventory'
             }
         }
         $socket.Dispose()
@@ -685,8 +765,8 @@ try {
     }
     if ($dao.LoadBySlot($peer.AccountId,0).MapX -ne 10) { throw 'Observer SQL position changed' }
     Assert-SavedPickup
-    Assert-Ring ($itemDao.LoadByCharacterId($hero.CharacterId)) $bag $bagSlot
-    if (@($itemDao.LoadByCharacterId($peerId) | Where-Object { $_.ItemVNum -eq $ring.VNum }).Count) {
+    Assert-Pair ($itemDao.LoadByCharacterId($hero.CharacterId)) $bag $bagSlot
+    if (@($itemDao.LoadByCharacterId($peerId) | Where-Object { $_.ItemVNum -in $ring.VNum,$alternate.VNum }).Count) {
         throw 'Observer received a copy of the ring'
     }
     foreach ($characterId in $hero.CharacterId,$peerId) {

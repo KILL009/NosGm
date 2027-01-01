@@ -120,10 +120,16 @@ also remove checks that the original World probe does not yet exercise.
 
 ## Equipment identity
 
-All three runs seed one level-one ring through the original inventory API.
-The client sends wear before disconnecting. The test checks the same ID,
-owner, quantity and ring slot in memory, SQL and the reconnected inventory.
-Two remove commands with distinct sequence numbers must leave one ring in
-the original bag slot. Final SQL readback checks both characters. This
-covers the basic equipment lifecycle. It does not establish stat bonuses,
-equipment swaps or bag contention.
+All three runs seed two level-one rings through the original inventory API.
+The TCP client equips the first, swaps to the second and swaps back.
+GenerateStatChar must report fire resistance bonuses of 7, 13 and 7.
+After reconnect both IDs and slots must match SQL. Two remove commands
+must restore baseline resistance and leave both rings in their bag slots.
+
+The test holds the inventory monitor while a TCP mvi request for two units
+enters dispatch. A direct call to the original MviPacketHandler splits one
+unit before the monitor is released. The pending request must leave both
+halves intact. A fresh TCP move merges them under the original ID, checked
+again after logout. This exercises one session and the inventory lock.
+LocalRewards still tests independent SQL contexts racing on a revision
+and synthetic combat power. Neither is equivalent to this scenario.
