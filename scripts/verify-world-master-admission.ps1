@@ -133,6 +133,17 @@ try {
     $alternate.LevelMinimum = 1
     $alternate.FireResistance = 13
     $null = $context.Item.Add($alternate)
+    $weapon = [NosGm.DAL.EF.Item]::new()
+    $weapon.VNum = 29007
+    $weapon.Name = 'AdmissionWeapon'
+    $weapon.Type = [byte][NosGm.Domain.InventoryType]::Equipment
+    $weapon.ItemType = [byte][NosGm.Domain.ItemType]::Weapon
+    $weapon.EquipmentSlot = [NosGm.Domain.EquipmentType]::MainWeapon
+    $weapon.Class = 1
+    $weapon.LevelMinimum = 1
+    $weapon.DamageMinimum = 11
+    $weapon.DamageMaximum = 17
+    $null = $context.Item.Add($weapon)
     # One isolated, single-target magic skill. Damage comes from World.
     $spell = [NosGm.DAL.EF.Skill]::new()
     $spell.SkillVNum = 29001
@@ -220,6 +231,8 @@ try {
     # World normally allocates this registry during plugin startup.
     $state.ThreadSafeGroupList = [Activator]::CreateInstance($serverType.GetField("ThreadSafeGroupList").FieldType)
     $state.CharacterRelations = [Activator]::CreateInstance($serverType.GetProperty("CharacterRelations").PropertyType)
+    $weaponDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($weapon.VNum)
+    $serverType::Items.Add([NosGm.GameObject.WearableItem]::new($weaponDto))
     $alternateDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($alternate.VNum)
     $serverType::Items.Add([NosGm.GameObject.WearableItem]::new($alternateDto))
     $ringDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($ring.VNum)
@@ -268,12 +281,12 @@ try {
         }
         throw "Missing peer reply: $prefix"
     }
-    function Assert-Ring($rows,$expectedType,$expectedSlot,$vnum=$ring.VNum,$instanceId=$ringId) {
+    function Assert-Equipment($rows,$expectedType,$expectedSlot,$vnum=$ring.VNum,$instanceId=$ringId) {
         $matchesRing = @($rows | Where-Object { $_.ItemVNum -eq $vnum })
         if ($matchesRing.Count -ne 1 -or $matchesRing[0].Id -ne $instanceId -or
             $matchesRing[0].Amount -ne 1 -or $matchesRing[0].CharacterId -ne $hero.CharacterId -or
             $matchesRing[0].Type -ne $expectedType -or $matchesRing[0].Slot -ne $expectedSlot) {
-            throw "Expected one ring $instanceId in $expectedType slot $expectedSlot, found $($matchesRing.Count)"
+            throw "Expected equipment $instanceId in $expectedType slot $expectedSlot, found $($matchesRing.Count)"
         }
     }
     function Assert-Resistance($character,[int]$bonus) {
@@ -283,8 +296,8 @@ try {
         }
     }
     function Assert-Pair($rows,$firstType,$firstSlot) {
-        Assert-Ring $rows $firstType $firstSlot
-        Assert-Ring $rows $bag $alternateSlot $alternate.VNum $alternateId
+        Assert-Equipment $rows $firstType $firstSlot
+        Assert-Equipment $rows $bag $alternateSlot $alternate.VNum $alternateId
     }
     function Assert-SavedPickup {
         $items = [NosGm.DAL.DAOFactory]::ItemInstanceDAO
@@ -638,8 +651,8 @@ try {
             Assert-Pair ($player.Inventory.GetAllItems()) $worn $finger
             Assert-Resistance $player 7
             Send-Command ($wearSequence+1) "wear $alternateSlot 0"
-            Assert-Ring ($player.Inventory.GetAllItems()) $bag $alternateSlot
-            Assert-Ring ($player.Inventory.GetAllItems()) $worn $finger $alternate.VNum $alternateId
+            Assert-Equipment ($player.Inventory.GetAllItems()) $bag $alternateSlot
+            Assert-Equipment ($player.Inventory.GetAllItems()) $worn $finger $alternate.VNum $alternateId
             Assert-Resistance $player 13
             Send-Command ($wearSequence+2) "wear $alternateSlot 0"
             Assert-Pair ($player.Inventory.GetAllItems()) $worn $finger
@@ -737,6 +750,28 @@ try {
                 $inventory.LoadBySlotAndType(40,$etc) -or $inventory.CountItem($material.VNum) -ne 2) {
                 throw 'TCP stack merge did not restore original inventory'
             }
+
+            # Measure main-hand attack after PvP to keep its damage fixture unchanged.
+            $weapons = @($inventory.AddNewToInventory($weapon.VNum,1,$bag))
+            if ($weapons.Count -ne 1 -or $weapons[0].Id -eq [Guid]::Empty) { throw 'Weapon seed failed' }
+            $weaponId = $weapons[0].Id
+            $weaponSlot = $weapons[0].Slot
+            $hand = [int16]$weapon.EquipmentSlot
+            $null = $caster.GenerateStatChar()
+            $minBefore = $caster.MinHit
+            $maxBefore = $caster.MaxHit
+            Send-Command 12 "wear $weaponSlot 0"
+            Assert-Equipment ($inventory.GetAllItems()) $worn $hand $weapon.VNum $weaponId
+            $null = $caster.GenerateStatChar()
+            if ($caster.MinHit -ne ($minBefore + 11) -or $caster.MaxHit -ne ($maxBefore + 17)) {
+                throw "Unexpected main-hand attack range $($caster.MinHit) to $($caster.MaxHit)"
+            }
+            Send-Command 13 "remove $hand 0"
+            Assert-Equipment ($inventory.GetAllItems()) $bag $weaponSlot $weapon.VNum $weaponId
+            $null = $caster.GenerateStatChar()
+            if ($caster.MinHit -ne $minBefore -or $caster.MaxHit -ne $maxBefore) {
+                throw 'Attack range did not return to baseline'
+            }
         }
         $socket.Dispose()
         if ($count -eq 2) {
@@ -766,8 +801,9 @@ try {
     if ($dao.LoadBySlot($peer.AccountId,0).MapX -ne 10) { throw 'Observer SQL position changed' }
     Assert-SavedPickup
     Assert-Pair ($itemDao.LoadByCharacterId($hero.CharacterId)) $bag $bagSlot
-    if (@($itemDao.LoadByCharacterId($peerId) | Where-Object { $_.ItemVNum -in $ring.VNum,$alternate.VNum }).Count) {
-        throw 'Observer received a copy of the ring'
+    Assert-Equipment ($itemDao.LoadByCharacterId($hero.CharacterId)) $bag $weaponSlot $weapon.VNum $weaponId
+    if (@($itemDao.LoadByCharacterId($peerId) | Where-Object { $_.ItemVNum -in $ring.VNum,$alternate.VNum,$weapon.VNum }).Count) {
+        throw 'Observer received a copy of equipment'
     }
     foreach ($characterId in $hero.CharacterId,$peerId) {
         $expectedAmount = if ($characterId -eq $peerId) { $peerAmount } else { $heroAmount }

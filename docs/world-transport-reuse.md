@@ -133,3 +133,18 @@ halves intact. A fresh TCP move merges them under the original ID, checked
 again after logout. This exercises one session and the inventory lock.
 LocalRewards still tests independent SQL contexts racing on a revision
 and synthetic combat power. Neither is equivalent to this scenario.
+
+## Attack and SQL ownership
+
+After PvP, the original wear and remove handlers equip and return a main
+weapon. GenerateStatChar must add 11 to MinHit and 17 to MaxHit, then
+restore both values. SQL must retain the same weapon in the bag. This
+measures the calculated range, not randomized damage against a target.
+
+After all restart checks, TradeSqlIntegration races two independent
+TradeCommitDAO operations for the same 40-unit stack with different
+recipients. Only one can acquire ownership. Both requests are replayed
+and the test checks the ledger, serial, all items and wallets. This is an
+ownership conflict. TradeCommitDAO does not compare the previous amount
+for two edits by the same owners. Keep the LocalStackVersion test isolated
+until that separate case has equivalent coverage.

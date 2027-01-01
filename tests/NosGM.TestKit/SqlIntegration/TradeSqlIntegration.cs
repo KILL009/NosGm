@@ -548,5 +548,36 @@ internal static partial class TradeSqlIntegration
         FinalState();
         Pass("Foundation 26 prepared character manifest recovery after LocalDB stop/start with trade conservation intact");
 #endif
+        // Last mutation of this disposable catalog, after all recovery checks.
+        RaceStackOwnership();
+    }
+
+    private static TradeCommitDTO TransferStack(int recipient)
+    {
+        return Request(80 + recipient, 2, recipient, 900, recipient == 0 ? 790 : 1210,
+            1950, recipient == 0 ? 1890 : 2110, 0, 0,
+            new[] { Row(5,2,0,40) }, new[] { Row(5,recipient,3,40) });
+    }
+
+    private static void RaceStackOwnership()
+    {
+        var serial = Serial(5);
+        // Distinct operation IDs, distinct recipients, same source stack.
+        // Each Commit opens a new context. Use the existing bounded retry for DAO errors.
+        var results = Race(() => Retry(() => TransferStack(0)),
+                           () => Retry(() => TransferStack(1)));
+        Equal(1, results.Count(r => r == TradeCommitResult.Success), "one ownership transfer");
+        Equal(1, results.Count(r => r == TradeCommitResult.Conflict), "lost ownership rejected");
+        int winner = results[0] == TradeCommitResult.Success ? 0 : 1;
+        int loser = 1 - winner;
+        Equal(TradeCommitResult.AlreadyCommitted, Commit(TransferStack(winner)), "winner replay");
+        Equal(TradeCommitResult.Conflict, Commit(TransferStack(loser)), "stale owner replay");
+        Equal(1, CountLedger(80 + winner), "winner recorded once");
+        Equal(0, CountLedger(80 + loser), "loser rolled back");
+        Equal(serial, Serial(5), "stack serial unchanged");
+        Wallet(0,790,1890); Wallet(1,1210,2110); Wallet(2,900,1950); Wallet(3,1100,2050);
+        Items(Row(1,0,0,55),Row(2,1,0,65),Row(3,1,1,5),Row(8,0,2,10),
+              Row(5,winner,3,40),Row(6,3,0,60));
+        Pass("independent trade contexts, one stack, two recipients, one durable owner");
     }
 }
