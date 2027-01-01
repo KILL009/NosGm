@@ -222,19 +222,14 @@ internal static class LoginRoute
                 Check(await ReadPacket(client) == "c_map 0 20001 0", "base map");
                 if (index == 0)
                 {
-                    if (expectedX == 0)
-                        Check(await ReadPacket(client) == "ivn 0 0.704.1.0", "ring in bag");
                     Check(await ReadPacket(client) == (expectedX == 0
                         ? "ivn 1 2.705.11.0 3.705.14.0 6.706.1.0" : "ivn 1 3.705.20.0 4.705.3.0 6.706.1.0"), "material snapshot");
-                    string ring = expectedX == 0 ? "" : " 7.704.1.0";
-                    Check(await ReadPacket(client) == $"ivn 8 0.302.1.0 2.301.1.0{ring} 15.303.1.0",
+                    Check(await ReadPacket(client) == "ivn 8 0.302.1.0 2.301.1.0 15.303.1.0",
                         "SQL worn inventory");
                 }
                 else Check(await ReadPacket(client) == "ivn 1 1.702.1.0", "private potion");
                 Check(await ReadPacket(client) == (index == 1 ? "lab_rev 0" : expectedX == 0 ? "lab_rev 1" : "lab_rev 6"),
                     "private material revision");
-                Check(await ReadPacket(client) == (expectedX == 0 ? "lab_atk 10" : "lab_atk 15"),
-                    "attack rebuilt on admission");
                 if (index == 1)
                 {
                     observerId = id;
@@ -357,15 +352,15 @@ internal static class LoginRoute
                 await client.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(session, command), ct);
                 foreach (var packet in expected) Check(await ReadPacket(client) == packet, command);
             }
-            await Command(observer, b.Session, "9 wear 0", "cancel 2 0");
+            await Command(observer, b.Session, "9 lab_move 0 2 3 1", "cancel 2 0");
             await Command(observer, b.Session, "10 use 1 1");
             var updates = new HashSet<string> { await ReadPacket(observer, expectManaRestore: true),
                 await ReadPacket(observer, expectManaRestore: true) };
             Check(updates.SetEquals(new[] { "stat 99 100 100 100 0 0", "ivn 1 1.-1.0.0" }),
                 "mana capped, HP unchanged, potion removed");
             await Command(observer, b.Session, "11 use 1 1", "cancel 2 0");
-            await Command(first, a.Session, "41 wear 0", "ivn 0 0.-1.0.0", "ivn 8 7.704.1.0", "lab_atk 15");
-            await Command(first, a.Session, "42 wear 0", "cancel 2 0");
+            await Command(first, a.Session, "41 lab_move 1 2 2 1", "cancel 2 0");
+            await Command(first, a.Session, "42 lab_move 1 6 4 1", "cancel 2 0");
             await Command(observer, b.Session, "12 lab_delete 0 0 1", "cancel 2 0");
             await Command(first, a.Session, "43 lab_move 1 2 3 7", "cancel 2 0");
             await Command(first, a.Session, "44 lab_move 1 2 3 6", "ivn 1 2.705.5.0 3.705.20.0", "lab_rev 2");
@@ -409,7 +404,7 @@ internal static class LoginRoute
             await ConnectCharacter(returning, 0, next.Session, next.Port, 1, expectedX: 1);
             Check(await ReadPacket(observer) == Spawn(selectedId, 1, 0), "reentry at saved position");
             Check(await ReadPacket(observer) == Pet(1), "pet rejoins with owner");
-            await Command(returning, next.Session, "5 remove 7", "ivn 8 7.-1.0.0", "ivn 0 0.704.1.0", "lab_atk 10");
+            await Command(returning, next.Session, "5 lab_move 5 4 2 1", "cancel 2 0");
             await Command(returning, next.Session, "6 lab_delete 5 4 1", "cancel 2 0");
             string deal = await Invite(returning, next.Session, 7);
             Check(oldDeal != deal, "new offer after disconnect");

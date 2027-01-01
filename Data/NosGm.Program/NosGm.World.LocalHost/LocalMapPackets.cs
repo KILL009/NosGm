@@ -52,9 +52,9 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
     public async Task<string[]> ActivateAsync(NosGm.DAL.WorldCharacterBootstrap character, ModernTcpConnection connection, CancellationToken token)
     {
         var bag = await combat.Rewards.SnapshotAsync(self, token);
-        player = combat.Join(character, self != catalog.OwnerId, bag.Attack);
+        player = combat.Join(character, self != catalog.OwnerId);
         await trade.JoinAsync(player, connection, token);
-        return bag.Packets;
+        return bag;
     }
 
     public void JoinChat(ModernTcpConnection connection, short map)
@@ -91,9 +91,9 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
             var sender = new WorldCryptography();
             return await connection.SendCriticalAsync(packets.SelectMany(p => sender.Encrypt(p)).ToArray());
         }
-        if (fields is [_, "wear", "0"] or [_, "remove", "7"] or [_, "use", "1", "1"])
+        if (fields is [_, "use", "1", "1"])
         {
-            var packets = await combat.Rewards.UseAsync(player, fields[1], token) ?? new[] { "cancel 2 0" };
+            var packets = await combat.Rewards.DrinkAsync(player, token) ?? new[] { "cancel 2 0" };
             var sender = new WorldCryptography();
             return await connection.SendCriticalAsync(packets.SelectMany(p => sender.Encrypt(p)).ToArray());
         }

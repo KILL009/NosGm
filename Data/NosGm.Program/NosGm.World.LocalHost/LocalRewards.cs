@@ -94,11 +94,9 @@ internal sealed class LocalRewards(Func<NosGmContext> open, WorldMapEntityRuntim
         return new[] { $"ivn 1 {update}", $"lab_rev {revision + 1}" };
     }
 
-    public const short Ring = 704, Potion = 702;
-    private const short Finger = (short)EquipmentType.Ring;
-    private static int Power(bool worn) => worn ? 15 : 10;
+    public const short Potion = 702;
 
-    public async Task<(int Attack, string[] Packets)> SnapshotAsync(long owner, CancellationToken token)
+    public async Task<string[]> SnapshotAsync(long owner, CancellationToken token)
     {
         using var db = open();
         using var tx = db.Database.BeginTransaction(IsolationLevel.Serializable);
@@ -109,50 +107,26 @@ internal sealed class LocalRewards(Func<NosGmContext> open, WorldMapEntityRuntim
             .OrderBy(i => i.Type).ThenBy(i => i.Slot)
             .Select(i => new { i.Type, i.Slot, i.ItemVNum, i.Amount }).ToArrayAsync(token);
         tx.Commit();
-        int attack = Power(rows.Any(i => i.Type == InventoryType.Wear && i.Slot == Finger && i.ItemVNum == Ring));
-        return (attack, rows.GroupBy(i => i.Type).Select(g => $"ivn {(byte)g.Key} " +
-            string.Join(" ", g.Select(i => $"{i.Slot}.{i.ItemVNum}.{i.Amount}.0"))).Append($"lab_rev {revision}").Append($"lab_atk {attack}").ToArray());
+        return rows.GroupBy(i => i.Type).Select(g => $"ivn {(byte)g.Key} " +
+            string.Join(" ", g.Select(i => $"{i.Slot}.{i.ItemVNum}.{i.Amount}.0"))).Append($"lab_rev {revision}").ToArray();
     }
 
-    // Only the private fixtures can move. The connection's ordered input loop
-    // serializes use with pickup and the session lease excludes a second writer.
-    public async Task<string[]> UseAsync(WorldCombatHandle player, string action, CancellationToken token)
+    public async Task<string[]> DrinkAsync(WorldCombatHandle player, CancellationToken token)
     {
         long owner = player.Key.Id;
-        bool drink = action == "use", equip = action == "wear";
-        var source = drink ? InventoryType.Main : equip ? InventoryType.Equipment : InventoryType.Wear;
-        short slot = drink ? (short)1 : equip ? (short)0 : Finger;
-        short number = drink ? Potion : Ring;
         using var db = open();
         using var tx = db.Database.BeginTransaction(IsolationLevel.Serializable);
         var item = await db.ItemInstance.SingleOrDefaultAsync(i => i.CharacterId == owner &&
-            i.Type == source && i.Slot == slot && i.ItemVNum == number && i.Amount == 1, token);
-        if (item == null || actors.ReadCombatant(player) is not { Health: > 0 } view) return null;
-        string clear = $"ivn {(byte)source} {slot}.-1.0.0";
-        if (drink)
-        {
-            if (view.Mana >= view.MaxMana) return null;
-            db.ItemInstance.Remove(item);
-            await db.SaveChangesAsync(token);
-            token.ThrowIfCancellationRequested();
-            tx.Commit();
-            // MP is session-local. Never credit a replacement session or an uncommitted item.
-            if (!actors.TryRestorePlayerMana(player, 20)) throw new InvalidOperationException("Expired potion session");
-            return new[] { clear };
-        }
-        var target = equip ? InventoryType.Wear : InventoryType.Equipment;
-        short destination = equip ? Finger : (short)0;
-        if (await db.ItemInstance.AnyAsync(i => i.CharacterId == owner &&
-            i.Type == target && i.Slot == destination, token)) return null;
-        item.Type = target;
-        item.Slot = destination;
+            i.Type == InventoryType.Main && i.Slot == 1 && i.ItemVNum == Potion && i.Amount == 1, token);
+        if (item == null || actors.ReadCombatant(player) is not { Health: > 0 } view ||
+            view.Mana >= view.MaxMana) return null;
+        db.ItemInstance.Remove(item);
         await db.SaveChangesAsync(token);
         token.ThrowIfCancellationRequested();
         tx.Commit();
-        int power = Power(equip);
-        if (!actors.TryUpdateCombatStats(player, new(power, 0, 0, 0, WorldDamageKind.Physical, WorldCombatImmunity.None)) ||
-            actors.ReadCombatant(player)?.Stats.AttackPower != power) throw new InvalidOperationException("Ring stats");
-        return new[] { clear, $"ivn {(byte)target} {destination}.{Ring}.1.0", $"lab_atk {power}" };
+        // MP is session-local. Never credit a replacement session or an uncommitted item.
+        if (!actors.TryRestorePlayerMana(player, 20)) throw new InvalidOperationException("Expired potion session");
+        return new[] { $"ivn {(byte)InventoryType.Main} 1.-1.0.0" };
     }
 
     public const short ItemNumber = 701;

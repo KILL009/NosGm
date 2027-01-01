@@ -551,6 +551,39 @@ internal static partial class TradeSqlIntegration
         // The live-world phase reuses this catalog after recovery.
         RaceStackOwnership();
         RaceStackAmounts();
+        VerifyFirstTradeBeforeSave();
+    }
+
+    private static void VerifyFirstTradeBeforeSave()
+    {
+        // World can offer a newly acquired instance before the next character save.
+        // The before image exists only in memory. Use fresh DTOs for every retry.
+        TradeCommitDTO Offer(int operation) => Request(operation, 2, 3, 900, 1100, 1950, 2050, 0, 0,
+            new[] { Row(9,2,1,2) }, new[] { Row(9,3,1,2) });
+        Equal(0, Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.ItemInstance WHERE Id=@id",
+            new SqlParameter("@id", Id(9)))), "new pickup not yet saved");
+        Equal(TradeCommitResult.Success, Commit(Offer(86)), "trade before first save");
+        Equal(TradeCommitResult.AlreadyCommitted, Commit(Offer(86)), "first save replay");
+        Equal(TradeCommitResult.Conflict, Commit(Offer(87)), "previous owner cannot trade again");
+        Equal(1, CountLedger(86), "one new pickup ledger");
+        Equal(0, CountLedger(87), "no stale pickup ledger");
+        Wallet(2,900,1950); Wallet(3,1100,2050);
+        Equal(1, Convert.ToInt32(Scalar(@"SELECT COUNT(*) FROM dbo.ItemInstance
+WHERE Id=@id AND CharacterId=@owner AND ItemVNum=30000 AND Slot=1 AND Amount=2 AND EquipmentSerialId=@serial",
+            new SqlParameter("@id", Id(9)), new SqlParameter("@owner", ids[3]),
+            new SqlParameter("@serial", Id(109)))), "recipient owns original pickup");
+
+        Scalar(@"SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+DELETE FROM dbo.ItemInstance WHERE Id=@id AND CharacterId=@owner AND EquipmentSerialId=@serial;
+IF @@ROWCOUNT <> 1 THROW 51007, 'Unexpected pickup', 1;
+DELETE FROM dbo.TradeOperation WHERE OperationId=@operation AND SecondCharacterId=@owner;
+IF @@ROWCOUNT <> 1 THROW 51008, 'Unexpected pickup operation', 1;
+COMMIT TRANSACTION;",
+            new SqlParameter("@id", Id(9)), new SqlParameter("@owner", ids[3]),
+            new SqlParameter("@serial", Id(109)), new SqlParameter("@operation", Op(86)));
+        FinalState();
+        Pass("trade before first save, recipient identity and stale owner rejection");
     }
 
     private static TradeCommitDTO MoveQuantity(int operation, short amount)

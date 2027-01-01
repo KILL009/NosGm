@@ -27,11 +27,11 @@ internal sealed class LocalCombat : IAsyncDisposable
         actors.TryRegisterCombatant(new(WorldCombatKind.Monster, id), new(50, 50, 1, 1, 60000), out var handle)
             ? handle : throw new InvalidOperationException("Private monster registration failed");
 
-    public WorldCombatHandle Join(WorldCharacterBootstrap character, bool pursue, int attack)
+    public WorldCombatHandle Join(WorldCharacterBootstrap character, bool pursue)
     {
         lock (gate)
         {
-            var profile = new WorldCombatProfile(character.Hp, 100, attack, 8, 60000)
+            var profile = new WorldCombatProfile(character.Hp, 100, 10, 8, 60000)
                 { Mana = character.Mp, MaxMana = 100 };
             if (!actors.TryRegisterCombatant(new(WorldCombatKind.Player, character.CharacterId), profile, out var player) ||
                 !actors.TryAuthorizeSkill(player, new(1, WorldSkillKind.Damage, 40, 8, 150, 1000, 0, 15)) ||

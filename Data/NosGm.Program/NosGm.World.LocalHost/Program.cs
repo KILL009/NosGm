@@ -176,17 +176,13 @@ try
                             Item = definition, ItemVNum = vnum, Type = InventoryType.Wear, Slot = (short)slot,
                             Design = 7, Amount = 1 });
                     }
-                    void Give(Character owner, short number, InventoryType type, short slot, EquipmentType equipment)
-                    {
-                        var item = new NosGm.DAL.EF.Item { VNum = number, Name = $"Lab{number}", EquipmentSlot = equipment };
-                        db.Item.Add(item);
-                        db.ItemInstance.Add(new NosGm.DAL.EF.ItemInstance { Id = Guid.NewGuid(), Character = owner,
-                            Item = item, ItemVNum = number, Type = type, Slot = slot, Amount = 1 });
-                    }
-                    LocalTrade.Seed(db, hero, db.Character.Single(c => c.Name == "LabHero001"));
+                    var observer = db.Character.Single(c => c.Name == "LabHero001");
+                    LocalTrade.Seed(db, hero, observer);
                     LocalRewards.SeedStacks(db, hero);
-                    Give(hero, LocalRewards.Ring, InventoryType.Equipment, 0, EquipmentType.Ring);
-                    Give(db.Character.Single(c => c.Name == "LabHero001"), LocalRewards.Potion, InventoryType.Main, 1, default);
+                    var potion = new NosGm.DAL.EF.Item { VNum = LocalRewards.Potion, Name = "Lab702" };
+                    db.Item.Add(potion);
+                    db.ItemInstance.Add(new NosGm.DAL.EF.ItemInstance { Id = Guid.NewGuid(), Character = observer,
+                        Item = potion, ItemVNum = potion.VNum, Type = InventoryType.Main, Slot = 1, Amount = 1 });
                     Equip(301, EquipmentType.Hat);
                     Equip(302, EquipmentType.MainWeapon);
                     Equip(303, EquipmentType.WeaponSkin);
@@ -539,11 +535,8 @@ try
                             stacks[0].Slot != 3 || stacks[0].Amount != 20 || stacks[1].Slot != 4 || stacks[1].Amount != 3 ||
                             db.Database.SqlQuery<int>("SELECT Revision FROM dbo.LocalStackVersion").Single() != 6)
                             throw new InvalidOperationException("Private stack conservation");
-                        var ring = db.ItemInstance.Single(i => i.ItemVNum == LocalRewards.Ring);
-                        if (ring.CharacterId != db.Character.Single(c => c.Name == "LabSecond").CharacterId ||
-                            ring.Type != InventoryType.Equipment || ring.Slot != 0 || ring.Amount != 1 ||
-                            db.ItemInstance.Any(i => i.ItemVNum == LocalRewards.Potion))
-                            throw new InvalidOperationException("Private inventory readback");
+                        if (db.ItemInstance.Any(i => i.ItemVNum == LocalRewards.Potion))
+                            throw new InvalidOperationException("Private potion readback");
                         var winner = db.Character.Single(c => c.Name == "LabHero001");
                         var item = db.ItemInstance.Single(i => i.ItemVNum == LocalRewards.ItemNumber);
                         if (item.CharacterId != winner.CharacterId || item.Type != InventoryType.Main ||
