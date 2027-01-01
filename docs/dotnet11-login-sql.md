@@ -78,7 +78,7 @@ The two-player test checks mv in both directions, server speed even when
 the request claims 99, private cond, a private tp correction for an
 out-of-bounds destination, and independent SQL positions after reconnect
 and shutdown. PacketInspector expects 14 Login frames (5 replies, 9 denials)
-and 111 World frames including 43 walk requests, one before game_start.
+and 110 World frames including 43 walk requests, one before game_start.
 
 ## Foundation 41.6 — Private entity movement
 
@@ -178,18 +178,18 @@ seller with 130. Both balances are checked in SQL. The original World
 
 Only the SQL Login policy opts into lab_chat after game_start. Map chat is tested in
 original World. Channel delivery includes every
-connected character in the channel hub. A pm names a character ID and sends
-text to that online recipient only. The sender receives a delivery status.
+connected character in the channel hub. Whispers use original World and Master.
+The private router rejects the retired pm command.
 The server supplies the sender ID from the current combat handle.
 
 The private wire accepts 1–80 printable ASCII characters without surrounding
 spaces. One rolling budget per character allows four attempts in ten seconds,
-including malformed requests and offline whispers. Rejoining the same host
+including malformed requests and retired commands. Rejoining the same host
 retains that budget. The fixed lab roster bounds the timestamp queues.
 The router keeps no chat history. It does not provide offline delivery,
 cross-process routing, moderation tools or retail client support.
 
 A deterministic in-process check covers three recipients, retired map command rejection, an
 isolated channel, stale departure, reconnect and clock expiry. The two-player
-TCP probe checks sender identity, private acknowledgment and channel
+TCP probe checks sender identity, retired whisper rejection and channel
 delivery, invalid input, offline refusal and burst limiting.

@@ -227,6 +227,7 @@ $add = $scs.GetType('NosGm.SCS.Communication.ScsServices.Service.IScsServiceAppl
 $add.MakeGenericMethod($contract,$implementation).Invoke($server,@([Activator]::CreateInstance($implementation,$true)))
 $server.Start()
 $manager = $null
+$whisperHandler = $null
 $observer = $null
 $socket = $null
 try {
@@ -234,6 +235,9 @@ try {
     if (-not $rpc.Authenticate($key)) { throw 'Master RPC authentication failed' }
     $state = [NosGm.GameObject.Networking.ServerManager]::Instance
     $state.WorldId = [Guid]::NewGuid()
+    # Bind the same CLR callback as World without running PowerShell on the RPC thread.
+    $whisperHandler = [Delegate]::CreateDelegate([EventHandler],$state,'OnMessageSentToCharacter')
+    $rpc.add_MessageSentToCharacter($whisperHandler)
     $state.CharacterScreenSessions = [Activator]::CreateInstance($state.GetType().GetProperty('CharacterScreenSessions').PropertyType)
     $port = Get-FreePort
     $registration = [NosGm.Master.Library.Data.SerializableWorldServer]::new($state.WorldId,'127.0.0.1',$port,2,'AdmissionTest')
@@ -308,7 +312,7 @@ try {
                 if ($j -lt $expected.Length - 1 -and $expected[$j] -ne $value) { $match = $false }
             }
             if ($j -gt 65536) { throw 'Oversized World reply' }
-            if ($echo -and $j -eq $excluded.Length - 1) { throw "Unexpected map chat delivery: $forbidden" }
+            if ($echo -and $j -eq $excluded.Length - 1) { throw "Unexpected chat delivery: $forbidden" }
             if ($match -and $j -ge $expected.Length - 1 -and (!$exact -or $j -eq $expected.Length - 1)) { return }
         }
         throw "Missing peer reply: $prefix"
@@ -964,6 +968,22 @@ try {
                 Start-Sleep -Milliseconds 100
             }
             if ($caster.SayRequests -or $target.SayRequests) { throw 'World say counters did not reset' }
+
+            # A sender copy precedes recipient lookup. It cannot prove delivery.
+            $offlineInfo = [NosGm.GameObject.Helpers.UserInterfaceHelper]::GenerateInfo(
+                [NosGm.Core.Language]::Instance.GetMessageFromKey('USER_NOT_CONNECTED'))
+            Send-Command 16 '/AbsentHero not for peer'
+            $missingCopy = "spk 1 $heroId 5 SqlHero0 not for peer"
+            Wait-Reply $stream $missingCopy -Exact
+            Wait-Reply $stream $offlineInfo -Exact
+            Send-Command 17 '/SqlPeer private hello'
+            $whisper = "spk 1 $heroId 5 SqlHero0 private hello"
+            Wait-Reply $stream $whisper -Exact
+            Wait-Reply ($observer.GetStream()) $whisper -Forbidden $missingCopy -Exact
+            Send-Command ($peerSequence + 2) '/SqlHero0 private reply' $peerSession ($observer.GetStream())
+            $answer = "spk 1 $peerId 5 SqlPeer private reply"
+            Wait-Reply ($observer.GetStream()) $answer -Exact
+            Wait-Reply $stream $answer -Exact
         }
         $socket.Dispose()
         if ($count -eq 2) {
@@ -984,6 +1004,10 @@ try {
             throw "Retained $scenario TCP=$($sessions.Count) screens=$($state.CharacterScreenSessions.Count) world=$inWorld master=$inMaster"
         }
     }
+    # The SQL row still exists, but the recipient has left World and Master.
+    Send-Command ($peerSequence + 3) '/SqlHero0 offline now' $peerSession ($observer.GetStream())
+    Wait-Reply ($observer.GetStream()) "spk 1 $peerId 5 SqlPeer offline now" -Exact
+    Wait-Reply ($observer.GetStream()) $offlineInfo -Exact
     $observer.Dispose()
     $timer.Restart()
     while (!$sessions.IsEmpty -or $null -ne $baseMap.GetSessionByCharacterId($peerId) -or
@@ -1014,5 +1038,6 @@ try {
     if ($null -ne $observer) { $observer.Dispose() }
     if ($null -ne $socket) { $socket.Dispose() }
     if ($null -ne $manager) { $manager.StopServer() }
+    if ($null -ne $whisperHandler) { $rpc.remove_MessageSentToCharacter($whisperHandler) }
     $server.Stop()
 }

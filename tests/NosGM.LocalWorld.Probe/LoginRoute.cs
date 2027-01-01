@@ -370,8 +370,6 @@ internal static class LoginRoute
             Check(await ReadPacket(first) == $"trade_accepted {oldDeal}", "buyer accepted");
             await Command(first, a.Session, $"55 lab_trade confirm {oldDeal}", $"trade_wait {oldDeal}");
             await Command(first, a.Session, $"56 lab_trade confirm {oldDeal}", "cancel 2 0");
-            await Command(first, a.Session, $"57 lab_chat pm {observerId} private hello", $"chat_sent {observerId}");
-            Check(await ReadPacket(observer) == $"chat pm {selectedId} private hello", "private delivery");
             first.Close();
             var exits = new[] { await ReadPacket(observer), await ReadPacket(observer), await ReadPacket(observer) };
             Check(exits.Count(x => x == $"trade_closed {oldDeal}") == 1 &&
@@ -411,7 +409,7 @@ internal static class LoginRoute
                     $"mv 1 {observerId} {x} 1 10", $"cond 1 {observerId} 0 0 10");
             await Command(observer, b.Session, "24 walk 6 2 0 10", $"mv 1 {observerId} 6 2 10",
                 $"cond 1 {observerId} 0 0 10");
-            await Command(observer, b.Session, $"25 lab_chat pm {selectedId} gone", "chat_error offline");
+            await Command(observer, b.Session, $"25 lab_chat pm {selectedId} gone", "chat_error format");
             await Command(observer, b.Session, "26 lab_chat fake forged", "chat_error format");
             await Command(observer, b.Session, "27 lab_chat channel " + new string('a', 81), "chat_error format");
             await Command(observer, b.Session, "28 lab_chat channel solo", $"chat channel {observerId} solo");
@@ -432,7 +430,7 @@ internal static class LoginRoute
             Check(world.ExitCode == 0 && positions.Contains($"SLOT {rows[0].Id} 1 1 0") &&
                 positions.Contains($"SLOT {rows[0].Id} 0 0 0") && positions.Contains($"SLOT {rows[1].Id} 0 6 2"),
                 "both positions saved independently and unused slot unchanged");
-            Console.WriteLine("[PASS] 41.13 channel, private delivery, reconnect, invalid messages and rate limit.");
+            Console.WriteLine("[PASS] 41.13 channel, retired whisper rejection, reconnect, invalid messages and rate limit.");
             Console.WriteLine("[PASS] 41.11 trade disconnect, bilateral confirmation, replay, one SQL trade and 130+70 gold.");
             Console.WriteLine("[PASS] 41.10 concurrent writers, merge, move, split, delete, replay and SQL balance 25-2=23.");
             Console.WriteLine("[PASS] 41.9 inventory snapshots and material ownership.");

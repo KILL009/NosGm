@@ -56,38 +56,25 @@ internal sealed class LocalChat(TimeProvider clock)
         }
         if (!allowed) return await sender.Send("chat_error rate");
         var fields = frame.Split(' ', 4);
-        if (fields.Length != 4 || fields[1] != "lab_chat") return await sender.Send("chat_error format");
-        string kind = fields[2], body = fields[3];
-        long target = 0;
-        if (kind == "pm")
-        {
-            int space = body.IndexOf(' ');
-            if (space <= 0 || !long.TryParse(body.AsSpan(0, space), System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out target) || target <= 0 || target == id)
-                return await sender.Send("chat_error format");
-            body = body[(space + 1)..];
-        }
-        else if (kind != "channel") return await sender.Send("chat_error format");
+        if (fields is not [_, "lab_chat", "channel", var body]) return await sender.Send("chat_error format");
         if (body.Length is < 1 or > 80 || body.Trim() != body || body.Any(c => c < ' ' || c > '~'))
             return await sender.Send("chat_error format");
 
         Peer[] recipients;
         lock (gate)
-            recipients = online.Values.Where(p => kind == "channel" || p.Handle.Key.Id == target).ToArray();
+            recipients = online.Values.ToArray();
 
         // Never hold the roster lock while waiting for a socket. Do not redirect
-        // a queued whisper to a replacement connection on the same character.
-        bool delivered = false;
+        // a queued message to a replacement connection on the same character.
         foreach (var peer in recipients)
         {
             token.ThrowIfCancellationRequested();
             if (!Current(sender)) return false;
             if (!Current(peer)) continue;
-            bool sent = await peer.Send($"chat {kind} {id} {body}");
+            bool sent = await peer.Send($"chat channel {id} {body}");
             if (peer == sender && !sent) return false;
-            delivered |= sent;
         }
-        return kind != "pm" || await sender.Send(delivered ? $"chat_sent {target}" : "chat_error offline");
+        return true;
     }
 
     private sealed class TestClock : TimeProvider
@@ -123,10 +110,10 @@ internal sealed class LocalChat(TimeProvider clock)
         }
         await Check("map hello", 1);
         await Check("channel hello", 1, 2, 3);
-        await Check("pm 3 hello", 1, 3);
+        await Check("pm 3 hello", 1);
         Add(hub, 2);
         hub.Leave(old);
-        await Check("pm 2 hello", 1, 2);
+        await Check("channel hello", 1, 2, 3);
         sender = Add(hub, 1);
         await Check("channel limited", 1);
         time.Ticks = Window.Ticks;
