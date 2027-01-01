@@ -361,7 +361,7 @@ try {
         Assert-Frame 'clist_start 0'
         $gear = (@('-1') * 8) -join '.'
         $pets = (@('-1') * 26) -join '.'
-        Assert-Frame "clist 0 $($active.Name) 0 0 0 0 0 0 1 0 $gear 1  1 1 $pets 0 0"
+        Assert-Frame "clist 0 $($active.Name) 0 0 0 0 0 0 $($active.Level) 0 $gear 1  1 1 $pets 0 0"
         Assert-Frame 'clist_end'
         if (!$session.IsAuthenticated -or
             $session.Account.AccountId -ne $id -or $session.HasSelectedCharacter -or
@@ -489,6 +489,11 @@ try {
             $spawn = "in 3 $($mob.MonsterVNum) $($mob.MapMonsterId) 9 10 "
             Wait-Reply $stream $spawn
             Wait-Reply ($observer.GetStream()) $spawn
+            # Manual runs cross the original threshold. Auto-loot keeps the
+            # ordinary XP gain case without overriding the production rates.
+            $startLevel = $player.Level
+            $peerLevel = $peerSession.Character.Level
+            if (!$automatic) { $player.LevelXp = [long]$player.XpLoad() - 1 }
             $xpBefore = $player.LevelXp
             $peerXp = $peerSession.Character.LevelXp
             $kills = $baseMap.InstanceBag.MonstersKilled
@@ -500,8 +505,17 @@ try {
                 throw "Monster death mismatch HP=$($mob.CurrentHp) kills=$($baseMap.InstanceBag.MonstersKilled)"
             }
             $earned = $player.LevelXp
-            if ($earned -le $xpBefore -or $peerSession.Character.LevelXp -ne $peerXp) {
+            $earnedLevel = $player.Level
+            if (($automatic -and $earned -le $xpBefore) -or
+                (!$automatic -and $earnedLevel -ne ($startLevel + 1)) -or
+                $earned -lt 0 -or $earned -ge $player.XpLoad() -or
+                $peerSession.Character.Level -ne $peerLevel -or $peerSession.Character.LevelXp -ne $peerXp) {
                 throw "XP attribution mismatch before=$xpBefore after=$earned"
+            }
+            $mob.StartLife()
+            if ($baseMap.InstanceBag.MonstersKilled -ne ($kills+1) -or
+                $player.Level -ne $earnedLevel -or $player.LevelXp -ne $earned) {
+                throw 'Second monster tick repeated death or XP'
             }
             $hit = "su 1 $($player.CharacterId) 3 $($mob.MapMonsterId) $($spell.SkillVNum) "
             Wait-Reply $stream $hit
@@ -707,7 +721,8 @@ try {
             }
         }
         if ($scenario -eq 'Reconnect') {
-            if ($active.LevelXp -ne $earned -or $session.Character.LevelXp -ne $earned) {
+            if ($active.Level -ne $earnedLevel -or $session.Character.Level -ne $earnedLevel -or
+                $active.LevelXp -ne $earned -or $session.Character.LevelXp -ne $earned) {
                 throw 'Monster XP was not preserved in SQL and on reconnect'
             }
             Assert-SavedPickup

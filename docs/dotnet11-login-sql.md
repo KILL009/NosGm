@@ -118,24 +118,11 @@ Values, animations and skill bindings are synthetic. Health and mana remain
 in memory for the encounter. This test covers two simulated TCP clients,
 not live gameplay, PvP, drops, rewards or production persistence.
 
-## Foundation 41.8 — Private final-hit rewards
+## Foundation 41.8 — World rewards
 
-In the disposable Login map the final player hit earns 125 XP against a
-100 XP test threshold. The map records the monster generation and position
-when the server commits lethal damage. Before respawn, the host atomically
-persists the level, XP remainder and private drop. A generation can earn one
-reward. Replaying the event must leave SQL unchanged.
-
-The get request identifies a drop. The authenticated player, current map
-membership, distance (at most two cells on each axis), SQL owner, available
-main inventory slot and unclaimed state decide pickup. The item and claimed
-flag commit together. The probe denies the other player, sends two consecutive
-owner requests and verifies exactly one item, level 2 and 25 XP after shutdown
-in a fresh context before LocalDB teardown.
-
-This scenario uses a fixed item, an empty 48-slot bag and single-encounter
-notifications. It does not restore pending drops after restart or implement
-party sharing, production XP curves, item stacking or a production migration.
+The lab checks death and respawn without granting XP or creating a drop.
+The original World SQL probe owns level-up, XP persistence, loot and pickup
+checks. The private reward table and fixed XP calculation were removed.
 
 ## Foundation 41.9 — Private inventory snapshots
 
@@ -144,7 +131,7 @@ main and worn items. The lab keeps a fixed base attack for its PvE scenario.
 Equipment changes and stat checks now run in the original World probe
 described in [World transport and gameplay ownership](world-transport-reuse.md).
 The original World probe also exercises mana potions. The lab still checks
-that the material commands cannot move or delete the private reward.
+that the material commands cannot modify another player’s inventory.
 
 ## Foundation 41.10 — Private material stacks
 
@@ -176,7 +163,7 @@ runtime trade commit decides the result even if the TCP receipt is lost.
 The probe disconnects a seller after one confirmation, checks the item on
 reentry, rejects the old operation ID and repeats confirmation after success.
 Fresh SQL readback requires one ledger entry, one transferred item, balances
-130 and 70, and the earlier rewards and material counts intact. This private
+130 and 70, and the material counts intact. This private
 two-player route supports one pending offer, no negotiation or automatic
 expiry, and uses lab_trade commands rather than a retail client protocol.
 

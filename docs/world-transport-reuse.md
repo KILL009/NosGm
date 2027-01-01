@@ -35,7 +35,7 @@ Transport negotiation by itself grants no access.
 | Login, RPC, SQL, packet guards, pathfinding, telemetry | Original auth checks, shared contracts, DAL, Core and PathFinder | Preserve regression infrastructure. These are not parallel World gameplay handlers. |
 | Admission, character list and map | ClientSession, existing entry and selection handlers | LocalPolicy, LocalCharacterScreen, ModernWorldSessionAdmission and LocalMapPackets implement a separate synthetic route. Never register them on the original manager. |
 | Movement, AI, skills, combat | WalkPacketHandler, UseSkillPacketHandler, original GameObject runtime | WorldMapEntityRuntime, WorldMapPresence and LocalCombat exercise a disposable map. Retire scenarios once original handlers pass movement, death and reconnect checks. |
-| XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | LocalRewards has synthetic formulas and private tables. Do not migrate its schema. Verify real item metadata, saves and replay protection before removing the fixture. |
+| XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | LocalStacks retains private bag snapshots and revision tests. XP and loot use the original handlers. |
 | Trade | ExchangeRequestPacketHandler and existing trade commit service | LocalTrade duplicates negotiation only. Keep SQL conservation tests and migrate their driver. |
 | NPC shops | BuyPacketHandler and SellPacketHandler | LocalShop is a fixed-slot simulation. Require the same receipt and balance checks through original handlers before retirement. |
 | Chat and groups | SayPacketHandler, WhisperPacketHandler, GroupSayPacketHandler, Group, PinvPacketHandler, PJoinPacketHandler, PLeavePacketHandler | LocalChat is isolated. No second party implementation. Preserve privacy and rate checks when switching tests. |
@@ -79,7 +79,7 @@ cooldown retry, unchanged caster coordinates and su replies on both sockets.
 No production skill data or damage formulas are replaced.
 
 Before reconnect, the same TCP client targets a disposable one-HP monster.
-The probe advances one original MapMonster.StartLife tick because this host
+The probe advances an original MapMonster.StartLife tick because this host
 does not run the global monster worker. It checks kill credit, attacker-only
 XP, the hit and owned ground drop on both sockets, and saved XP on reconnect.
 The first child runs with auto-loot disabled. The guaranteed drop has a
@@ -114,8 +114,7 @@ behavior on loopback, not retail traffic or throughput.
 LegacyScsListener in Framework Core owns SCS subscriptions, protocol setup
 and shutdown. NetworkManager uses INetworkClient callbacks for both paths.
 The .NET 11 Core compile list excludes the legacy adapter. Master RPC and
-the default listener still use SCS. LocalRewards remains coupled to combat,
-stack contention and private SQL state. Removing it now would
+the default listener still use SCS. LocalStacks retains revision checks and private SQL state. Removing it now would
 also remove checks that the original World probe does not yet exercise.
 
 ## Equipment identity
@@ -131,7 +130,7 @@ enters dispatch. A direct call to the original MviPacketHandler splits one
 unit before the monitor is released. The pending request must leave both
 halves intact. A fresh TCP move merges them under the original ID, checked
 again after logout. This exercises one session and the inventory lock.
-LocalRewards still tests independent SQL contexts racing on a revision.
+LocalStacks still tests independent SQL contexts racing on a revision.
 The lab ring, wear/remove commands and synthetic attack updates have been
 retired. Only the original World probe drives equipment changes.
 
@@ -181,3 +180,14 @@ After the recovery delay the test introduces a fresh deficit and repeats
 the request. The consumed item must stay absent after reconnect and SQL
 readback. This covers normal logout, not a crash before character save.
 The lab potion and its separate mana restoration path have been retired.
+
+## Experience and loot
+
+Both manual runs start one point below the original XpLoad threshold.
+The attack must advance one level, preserve the observer's level and XP,
+and retain the new level and remainder in SQL and on reconnect. The
+automatic run still checks an ordinary XP gain. A second tick on the
+dead monster must not repeat the kill or XP. Existing checks verify one
+drop or direct delivery and the resulting inventory. This does not test
+a restart between death and pickup. The private reward ledger, fixed XP
+curve and pickup commands are retired.

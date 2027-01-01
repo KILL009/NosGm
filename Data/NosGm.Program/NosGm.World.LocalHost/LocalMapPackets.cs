@@ -51,7 +51,7 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
 
     public async Task<string[]> ActivateAsync(NosGm.DAL.WorldCharacterBootstrap character, ModernTcpConnection connection, CancellationToken token)
     {
-        var bag = await combat.Rewards.SnapshotAsync(self, token);
+        var bag = await combat.Stacks.SnapshotAsync(self, token);
         player = combat.Join(character, self != catalog.OwnerId);
         await trade.JoinAsync(player, connection, token);
         return bag;
@@ -74,7 +74,7 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
 
     public bool TryAttack(string frame) => combat.Attack(player, frame, ref sequence);
 
-    public async ValueTask<bool> PickupAsync(ModernTcpConnection connection, string frame, CancellationToken token)
+    public async ValueTask<bool> InventoryAsync(ModernTcpConnection connection, string frame, CancellationToken token)
     {
         var fields = frame.Split(' ');
         if (fields is [_, "lab_shop", ..])
@@ -87,21 +87,11 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
             return await trade.HandleAsync(player, connection, fields, token);
         if (fields is [_, "lab_move" or "lab_delete", ..])
         {
-            var packets = await combat.Rewards.StackAsync(player, fields, token) ?? new[] { "cancel 2 0" };
+            var packets = await combat.Stacks.StackAsync(player, fields, token) ?? new[] { "cancel 2 0" };
             var sender = new WorldCryptography();
             return await connection.SendCriticalAsync(packets.SelectMany(p => sender.Encrypt(p)).ToArray());
         }
-        if (fields is not [_, "get", "1", var picker, var transport] ||
-            picker != self.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
-            !long.TryParse(transport, System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out long id) || id <= 0) return false;
-        int? slot = await combat.Rewards.PickupAsync(player, id, token);
-        // The ordered input loop owns this codec. The feed encoder runs independently.
-        var writer = new WorldCryptography();
-        var response = slot.HasValue
-            ? writer.Encrypt($"get 1 {self} {id} 0").Concat(writer.Encrypt($"ivn 1 {slot}.{LocalRewards.ItemNumber}.1.0")).ToArray()
-            : writer.Encrypt($"cancel 2 {id}");
-        return await connection.SendCriticalAsync(response);
+        return false;
     }
 
     private byte[] Combat(WorldCombatBatch batch)
@@ -160,13 +150,6 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
             else
             {
                 known.Add(key, entity);
-                if (monster && !initial && combat.Latest is { } reward && reward.Owner == self)
-                {
-                    roster[self] = roster[self] with { Level = reward.Level };
-                    packets.Add($"lev {reward.Level} {reward.Xp} 0 0 100 0 0 0 0 0 0 0");
-                    packets.Add($"levelup {self}");
-                    packets.Add($"drop {LocalRewards.ItemNumber} {reward.Id} {reward.X} {reward.Y} 1 0 0 -1");
-                }
                 string prefix = $"in {type} {entity.DefinitionId} {id} {cell.X} {cell.Y} 0 100 100";
                 packets.Add(monster
                     ? $"{prefix} 0 0 0 -1 0 0 0 - 0 0 0 0 0 0 0 0 0 0 0 0 0 0"

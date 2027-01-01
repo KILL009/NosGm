@@ -43,9 +43,9 @@ namespace NosGm.World.Runtime
         ValueTask<bool> ChatAsync(string frame, CancellationToken token);
     }
 
-    public interface IModernPickupInput
+    public interface IModernInventoryInput
     {
-        ValueTask<bool> PickupAsync(ModernTcpConnection connection, string frame, CancellationToken token);
+        ValueTask<bool> InventoryAsync(ModernTcpConnection connection, string frame, CancellationToken token);
     }
 
     // Evaluated on the movement worker for every step. The host must
@@ -304,8 +304,8 @@ namespace NosGm.World.Runtime
                 packet.AsSpan(split + 1).StartsWith("lab_chat ", StringComparison.Ordinal) &&
                 await chat.ChatAsync(packet, token).ConfigureAwait(false)) return;
 
-            if (Live(Reserved, token) && _targets != null && _policy is IModernPickupInput pickup &&
-                packet.Length <= 64 && await pickup.PickupAsync(connection, packet, token).ConfigureAwait(false)) return;
+            if (Live(Reserved, token) && _targets != null && _policy is IModernInventoryInput inventory &&
+                packet.Length <= 64 && await inventory.InventoryAsync(connection, packet, token).ConfigureAwait(false)) return;
 
             // Reservation is not gameplay readiness. No packet can fall through
             // to an unported handler or implicitly change a selected character.

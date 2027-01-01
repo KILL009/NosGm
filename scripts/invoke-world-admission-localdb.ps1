@@ -73,7 +73,7 @@ public class WorldAdmissionHost {
         if ($child.ExitCode -ne 0) { throw "World SQL admission failed ($($child.ExitCode))" }
         Write-Host "[PASS] World admission $scenario NOSGM_AUTO_LOOT_ENABLED=$mode"
     }
-    Write-Host '[PASS] Original SQL account, character list, inactive selection, teardown, active Master registration, TCP game_start, map reply, blocked and valid walk, two-client visibility, monster kill, reserved pickup, replay rejection, ByOrder and Everyone, concurrent TCP pickup and party SQL totals, automatic rotation, quest ownership, SQL inventory and XP reconnect, mana cap, potion isolation and retry after cooldown, main-hand attack range, ring swaps and fire resistance, overlapping mvi split and merge, worn reconnect, repeated removal and saved bag slot, PvP damage, cooldown, both skill replies and teardown.'
+    Write-Host '[PASS] Original SQL account, character list, inactive selection, teardown, active Master registration, TCP game_start, map reply, blocked and valid walk, two-client visibility, monster kill, level-up, second tick and saved XP, reserved pickup, replay rejection, ByOrder and Everyone, concurrent TCP pickup and party SQL totals, automatic rotation, quest ownership, SQL inventory and XP reconnect, mana cap, potion isolation and retry after cooldown, main-hand attack range, ring swaps and fire resistance, overlapping mvi split and merge, worn reconnect, repeated removal and saved bag slot, PvP damage, cooldown, both skill replies and teardown.'
 } finally {
     if ($child -and !$child.HasExited) { $child.Kill(); $child.WaitForExit() }
     Remove-Item -LiteralPath $exe,"$exe.config" -Force -ErrorAction SilentlyContinue

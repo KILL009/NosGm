@@ -165,7 +165,6 @@ try
                 db.SaveChanges();
                 if (sqlLogin)
                 {
-                    LocalRewards.Create(db);
                     var hero = db.Character.Single(c => c.Name == "LabSecond");
                     void Equip(short vnum, EquipmentType slot)
                     {
@@ -178,7 +177,7 @@ try
                     }
                     var observer = db.Character.Single(c => c.Name == "LabHero001");
                     LocalTrade.Seed(db, hero, observer);
-                    LocalRewards.SeedStacks(db, hero);
+                    LocalStacks.SeedStacks(db, hero);
                     Equip(301, EquipmentType.Hat);
                     Equip(302, EquipmentType.MainWeapon);
                     Equip(303, EquipmentType.WeaponSkin);
@@ -295,8 +294,8 @@ try
             using var db = Open();
             catalogView = LocalEntityCatalog.Read(db);
         }
-        await using var combat = sqlLogin ? new LocalCombat(actors, catalogView.MonsterId, new LocalRewards(Open, actors)) : null;
-        if (sqlLogin) await combat.Rewards.CheckContentionAsync(catalogView.OwnerId);
+        await using var combat = sqlLogin ? new LocalCombat(actors, catalogView.MonsterId, new LocalStacks(Open, actors)) : null;
+        if (sqlLogin) await combat.Stacks.CheckContentionAsync(catalogView.OwnerId);
         if (sqlLogin) await LocalChat.VerifyAsync();
         var chat = sqlLogin ? new LocalChat(TimeProvider.System) : null;
         var shop = sqlLogin ? new LocalShop(Open, actors) : null;
@@ -526,19 +525,13 @@ try
                     {
                         LocalShop.Verify(db);
                         LocalTrade.Verify(db, catalogView.OwnerId);
-                        var stacks = db.ItemInstance.Where(i => i.ItemVNum == LocalRewards.Material).OrderBy(i => i.Slot).ToArray();
+                        var stacks = db.ItemInstance.Where(i => i.ItemVNum == LocalStacks.Material).OrderBy(i => i.Slot).ToArray();
                         if (stacks.Length != 2 || stacks.Any(i => i.CharacterId != catalogView.OwnerId || i.Type != InventoryType.Main) ||
                             stacks[0].Slot != 3 || stacks[0].Amount != 20 || stacks[1].Slot != 4 || stacks[1].Amount != 3 ||
                             db.Database.SqlQuery<int>("SELECT Revision FROM dbo.LocalStackVersion").Single() != 6)
                             throw new InvalidOperationException("Private stack conservation");
-                        var winner = db.Character.Single(c => c.Name == "LabHero001");
-                        var item = db.ItemInstance.Single(i => i.ItemVNum == LocalRewards.ItemNumber);
-                        if (item.CharacterId != winner.CharacterId || item.Type != InventoryType.Main ||
-                            item.Slot != 0 || item.Amount != 1 ||
-                            db.Character.Any(c => c.CharacterId != winner.CharacterId && (c.Level != 1 || c.LevelXp != 0)) ||
-                            db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.LocalReward WHERE Claimed=1").Single() != 1)
-                            throw new InvalidOperationException("Private reward isolation");
-                        Console.WriteLine($"REWARD {winner.CharacterId} {winner.Level} {winner.LevelXp} {item.ItemVNum}");
+                        if (db.Character.Any(c => c.Level != 1 || c.LevelXp != 0))
+                            throw new InvalidOperationException("Lab combat must not grant experience");
                     }
                     foreach (var row in db.Character.ToList().Where(r => owned.Contains(r.AccountId)))
                         Console.WriteLine(sqlLogin
