@@ -120,6 +120,27 @@ try {
         $null = $context.Character.Add($row)
     }
     $null = $context.SaveChanges()
+    $petDefinition = [NosGm.DAL.EF.NpcMonster]::new()
+    $petDefinition.NpcMonsterVNum = 29016
+    $petDefinition.Name = 'WitnessPet'
+    $petDefinition.Speed = 10
+    $petDefinition.MaxHP = 50
+    $petDefinition.MaxMP = 50
+    $null = $context.NpcMonster.Add($petDefinition)
+    $petRow = [NosGm.DAL.EF.Entities.Mate]::new()
+    $petRow.CharacterId = $sellerRow.CharacterId
+    $petRow.NpcMonsterVNum = $petDefinition.NpcMonsterVNum
+    $petRow.Name = 'WitnessPet'
+    $petRow.Skin = 9
+    $petRow.MateType = [NosGm.Domain.MateType]::Pet
+    $petRow.Level = 1
+    $petRow.Loyalty = 1000
+    $petRow.Hp = 50
+    $petRow.Mp = 50
+    $petRow.IsTeamMember = $true
+    $petRow.MapX = 12
+    $petRow.MapY = 10
+    $null = $context.Mate.Add($petRow)
     # A colored hat and a skin distinguish clist from the original map appearance.
     $outfit = @{}
     foreach ($part in 'Hat','MainWeapon','WeaponSkin') {
@@ -334,6 +355,17 @@ try {
         $definitionDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($wearRow.ItemVNum)
         $serverType::Items.Add([NosGm.GameObject.WearableItem]::new($definitionDto))
     }
+    $petNpc = [NosGm.GameObject.NpcMonster]::new()
+    $petNpc.NpcMonsterVNum = $petDefinition.NpcMonsterVNum
+    $petNpc.Name = $petDefinition.Name
+    $petNpc.Level = 1
+    $petNpc.Speed = $petDefinition.Speed
+    $petNpc.MaxHP = $petDefinition.MaxHP
+    $petNpc.MaxMP = $petDefinition.MaxMP
+    foreach ($field in 'BCards','Skills','Drops','Teleporters') {
+        $petNpc.$field = [Activator]::CreateInstance($petNpc.GetType().GetProperty($field).PropertyType)
+    }
+    $serverType::Npcs.Add($petNpc)
     $goodsDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($goods.VNum)
     $serverType::Items.Add([NosGm.GameObject.NoFunctionItem]::new($goodsDto))
     $supplyDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($supply.VNum)
@@ -487,7 +519,7 @@ try {
         Assert-Frame 'clist_start 0'
         $gear = if ($joining) { '29013.-1.29015.-1.-1.-1.-1.-1' } else { (@('-1') * 8) -join '.' }
         $dye = if ($joining) { 7 } else { 0 }
-        $pets = (@('-1') * 26) -join '.'
+        $pets = if ($joining) { '9.29016.' + ((@('-1') * 25) -join '.') } else { (@('-1') * 26) -join '.' }
         Assert-Frame "clist 0 $($active.Name) 0 0 0 0 0 0 $($active.Level) 0 $gear 1  1 1 $pets $dye 0"
         Assert-Frame 'clist_end'
         if (!$session.IsAuthenticated -or
@@ -563,6 +595,15 @@ try {
                 }
                 $visibleGear = ($fields[0..13] -join ' ') + ' '
                 Wait-Reply ($observer.GetStream()) $visibleGear
+                $team = @($seller.Character.Mates | Where-Object { $_.IsTeamMember })
+                if ($team.Count -ne 1 -or $team[0].MateId -ne $petRow.MateId -or
+                    $team[0].CharacterId -ne $witnessId -or !$team[0].IsAlive) { throw 'SQL pet admission failed' }
+                $pet = $team[0]
+                $petId = $pet.MateTransportId
+                $petSpawn = $pet.GenerateIn()
+                if (!$petSpawn.StartsWith("in 2 29016 $petId ") -or
+                    !$petSpawn.Contains(" 3 $witnessId 1 0 9 WitnessPet 2 ")) { throw "Unexpected pet: $petSpawn" }
+                Wait-Reply ($observer.GetStream()) "in 2 29016 $petId "
                 continue
             }
             if ($watching) {
@@ -1294,7 +1335,23 @@ try {
     }
     Assert-TradeSave
     $peerGold = 70
+    # The trade is complete. Both sockets are still live on the same map.
+    $petX = $pet.PositionX
+    $petY = $pet.PositionY
+    $destination = if ($petX -eq 13 -and $petY -eq 9) { 11 } else { 13 }
+    $order = "ptctl 1 $petId $destination 9"
+    Send-Command ($peerSequence + 8) $order $peerSession $buyerWire
+    Send-Command 12 "ptctl 1 $petId 7 9" $seller $sellerWire
+    if ($pet.PositionX -ne $petX -or $pet.PositionY -ne $petY) { throw 'Foreign or blocked pet move accepted' }
+    Send-Command 13 $order $seller $sellerWire
+    if ($pet.PositionX -ne $destination -or $pet.PositionY -ne 9 -or
+        $pet.MapX -ne $destination -or $pet.MapY -ne 9) { throw 'Owner pet move failed' }
+    $petMove = "mv 2 $petId $destination 9 10"
+    Wait-Reply $sellerWire $petMove -Exact
+    Wait-Reply $buyerWire $petMove -Exact
     $witness.Dispose()
+    Wait-Reply $buyerWire "out 2 $petId" -Forbidden "out 1 $witnessId" -Exact
+    Wait-Reply $buyerWire "out 1 $witnessId"
     $observer.Dispose()
     $timer.Restart()
     while (!$sessions.IsEmpty -or $null -ne $baseMap.GetSessionByCharacterId($witnessId) -or
@@ -1311,6 +1368,10 @@ try {
         }
     }
     Assert-TradeSave
+    $savedPets = @([NosGm.DAL.DAOFactory]::MateDAO.LoadByCharacterId($witnessId))
+    if ($savedPets.Count -ne 1 -or $savedPets[0].MateId -ne $petRow.MateId -or
+        !$savedPets[0].IsTeamMember -or $savedPets[0].Skin -ne 9 -or
+        $savedPets[0].NpcMonsterVNum -ne 29016) { throw 'Pet identity changed after logout' }
     $savedWear = $itemDao.LoadByCharacterId($witnessId)
     foreach ($wearRow in $outfit.Values) {
         $matchesWear = @($savedWear | Where-Object { $_.ItemVNum -eq $wearRow.ItemVNum })
