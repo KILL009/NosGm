@@ -41,9 +41,10 @@ session handshake followed by the two numbered account and Gameforge mode
 packets. The marker alone grants no access. The admission runtime consumes the
 permit before the host queries active slots by the admitted account ID.
 
-The probe decodes clist_start, ordered clist rows and clist_end before sending
-select. It checks the exact fixture names, job levels, empty equipment and pet
-fields. Only a listed slot can reach the runtime's SQL ownership recheck.
+The probe checks one private Slots frame with active slot numbers and names
+in order. The host reads only identity fields in one query. It rejects
+duplicate slots and retains the IDs to detect a changed selection.
+Only a listed slot can reach the runtime's SQL ownership recheck.
 OK follows successful reservation. An invalid marker must close without a list
 or permit consumption. Selecting an inactive slot must close without OK and
 release the session.
@@ -54,14 +55,11 @@ Only the Login probe opts into this gate. OK reserves a character. The next
 ordered request must be 4 game_start within the configured entry timeout.
 The runtime keeps the lease alive while waiting. It checks the lease, SQL
 eligibility and selected identity again before publishing map presence.
-The host then sends c_info, at and c_map in one ordered critical
-write before the initial visibility snapshot. A premature walk or a repeated
-start closes the connection and releases the reservation.
-
-The character screen reads worn items and up to 26 mates per active character
-in a consistent SQL snapshot. A synthetic character has a dyed hat, weapon,
-weapon skin and pet. The probe checks the preview, empty slots on other
-characters, stable identity and the saved coordinate after reconnecting.
+The host checks the ID and name against the listed slot at reservation and
+again on entry. A private Position frame gives the selected ID, map and
+coordinates before the initial peer snapshot. A premature walk or repeated
+start closes the connection and releases the reservation. The probe checks
+the saved coordinate and stable ID on reconnect.
 
 ## Foundation 41.5 — Private player visibility and movement
 
@@ -101,8 +99,9 @@ checks. The private reward table and fixed XP calculation were removed.
 
 ## Foundation 41.9 — Worn equipment
 
-At game_start the lab reads only the selected character's worn slots
-from SQL. The original World tests cover inventory changes and potions.
+[Original World](world-transport-reuse.md#original-world-sql-regression)
+checks the character list, dyed hat, weapon skin, pet, and equipped slots.
+The Login fixture no longer seeds or queries wear items or companions.
 
 ## Foundation 41.10 — Material stacks
 

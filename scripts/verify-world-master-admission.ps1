@@ -571,18 +571,19 @@ try {
                 $session.Character.GenerateCMap() -ne 'c_map 0 1 0') {
                 throw 'Original ChangeMap did not register the SQL character on the selected map'
             }
-            # Verify the actual outbound map frame among the startup packets.
-            $expectedMap = $codec.Encrypt('c_map 0 1 0')
-            $index = 0
-            $stream.ReadTimeout = 3000
-            for ($n=0; $n -lt 131072 -and $index -lt $expectedMap.Length; $n++) {
-                $value = $stream.ReadByte()
-                if ($value -lt 0) { break }
-                if ($value -eq $expectedMap[$index]) { $index++ }
-                elseif ($value -eq $expectedMap[0]) { $index = 1 }
-                else { $index = 0 }
+            # Check the original ChangeMap frames in order on the selecting socket.
+            $selectedId = $active.CharacterId
+            Wait-Reply $stream "c_info $($active.Name) - -1 -1 - $selectedId "
+            $equipment = $session.Character.GenerateEq()
+            if ($joining) {
+                $parts = $equipment.Split(' ')
+                if ($parts[5] -ne '7' -or $parts[7] -ne '29013.-1.29014.-1.-1.-1.-1.-1.29015.-1.-1') {
+                    throw "Unexpected equipped slots: $equipment"
+                }
             }
-            if ($index -ne $expectedMap.Length) { throw 'Missing World c_map reply' }
+            Wait-Reply $stream $equipment -Exact
+            Wait-Reply $stream "at $selectedId 1 $spawnX 9 "
+            Wait-Reply $stream 'c_map 0 1 0' -Exact
             if ($joining) {
                 $seller = $session
                 $witness = $socket

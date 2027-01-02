@@ -142,19 +142,8 @@ internal static class LoginRoute
             {
                 await Enter(client, index, session, channel, "thisisgfmode");
                 var stream = client.GetStream();
-                string empty = string.Join(".", Enumerable.Repeat("-1", 26));
-                string Row(string identity, int job) =>
-                    $"clist {identity} 0 0 0 0 0 0 1 0 -1.-1.-1.-1.-1.-1.-1.-1 {job}  1 1 {empty} 0 0";
-                Check(await ReadFrame(client) == "clist_start 0", "character list start");
-                Check(await ReadFrame(client) == Row($"0 LabHero{index:D3}", 0), "owned primary character");
-                if (index == 0)
-                {
-                    string mates = "9.401." + string.Join(".", Enumerable.Repeat("-1", 25));
-                    Check(await ReadFrame(client) ==
-                        $"clist 1 LabSecond 0 0 0 0 0 0 1 0 301.-1.303.-1.-1.-1.-1.-1 2  1 1 {mates} 7 0",
-                        "hat design, weapon skin priority and pet belong to selected character");
-                }
-                Check(await ReadFrame(client) == "clist_end", "no foreign or inactive characters");
+                string expectedSlots = $"Slots|0,LabHero{index:D3}" + (index == 0 ? ";1,LabSecond" : "");
+                Check(await ReadFrame(client) == expectedSlots, "only active owned slots in order");
                 await stream.WriteAsync(NosTaleWorldCodec.EncodeClientPacket(session, $"3 select {slot}"), ct);
                 if (!expectSelection)
                 {
@@ -169,20 +158,11 @@ internal static class LoginRoute
                     return;
                 }
                 await stream.WriteAsync(NosTaleWorldCodec.EncodeClientPacket(session, "4 game_start"), ct);
-                string name = slot == 1 ? "LabSecond" : $"LabHero{index:D3}";
-                string info = await ReadFrame(client);
-                long id = long.Parse(info.Split(' ')[6]);
-                Check(id > 0 && info == $"c_info {name} - -1 -1 - {id} 0 0 0 0 0 1 0 0 0 0 0 0 0 -1",
-                    "selected identity");
+                string position = await ReadFrame(client);
+                Check(long.TryParse(position.Split('|', ',').ElementAtOrDefault(1), out long id), "position ID");
+                Check(id > 0 && position == $"Position|{id},20001,{expectedX},0", "selected identity and position");
                 if (index == 0 && selectedId == 0) selectedId = id;
                 Check(index == 0 ? selectedId == id : selectedId != id, "stable and distinct character IDs");
-                Check(await ReadFrame(client) == $"at {id} 20001 {expectedX} 0 0 0 0 2 -1", "map coordinates");
-                Check(await ReadFrame(client) == "c_map 0 20001 0", "base map");
-                if (index == 0)
-                {
-                    Check(await ReadFrame(client) == "ivn 8 0.302.1.0 2.301.1.0 15.303.1.0",
-                        "SQL worn inventory");
-                }
                 if (index == 1)
                 {
                     observerId = id;
@@ -287,7 +267,7 @@ internal static class LoginRoute
             Check(world.ExitCode == 0 && positions.Contains($"SLOT {rows[0].Id} 1 1 0") &&
                 positions.Contains($"SLOT {rows[0].Id} 0 0 0") && positions.Contains($"SLOT {rows[1].Id} 0 6 2"),
                 "both positions saved independently and unused slot unchanged");
-            Console.WriteLine("[PASS] 41.9 SQL worn equipment snapshot.");
+            Console.WriteLine("[PASS] 41.4 active slots, selected identity and saved positions.");
             await released(1, b.Session);
         }
         finally

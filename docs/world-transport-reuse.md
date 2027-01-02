@@ -35,7 +35,7 @@ Transport negotiation by itself grants no access.
 | Login, RPC, SQL, packet guards, pathfinding, telemetry | Original auth checks, shared contracts, DAL, Core and PathFinder | Preserve regression infrastructure. These are not parallel World gameplay handlers. |
 | Admission, character list and map | ClientSession, existing entry and selection handlers | LocalPolicy, LocalCharacterScreen, and ModernWorldSessionAdmission implement a separate synthetic route. Never register them on the original manager. |
 | Movement, AI, skills, combat | WalkPacketHandler, UseSkillPacketHandler, original GameObject runtime | The Login lab checks entity navigation only. Original World handles attacks, damage and respawn. |
-| XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | Only worn equipment is read for the lab spawn. Original World handles stack changes. |
+| XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | Only original World loads equipment for the admission tests. |
 | Trade | ExchangeRequestPacketHandler and existing trade commit service | Original TCP handlers drive the SQL conservation test. The lab negotiation is retired. |
 | NPC shops | BuyPacketHandler and SellPacketHandler | The private shop and receipt simulation have been removed. Test the original handlers on both transports. |
 | Chat and groups | SayPacketHandler, WhisperPacketHandler, GroupSayPacketHandler, Group, PinvPacketHandler, PJoinPacketHandler, PLeavePacketHandler | The private chat hub is retired. Use original World broadcasts and Master whispers. |
@@ -65,12 +65,12 @@ The third account wears a dyed hat, a main weapon and a weapon skin.
 The character list must show the skin and dye. Both an existing observer
 and the reconnecting hero check the original World spawn prefix including
 the dye and separate weapon and skin slots. SQL readback verifies the
-three instance IDs, wear slots and designs after logout. The Login lab
-uses position events for peer membership and keeps its own character
-selection preview.
+three instance IDs, wear slots and designs after logout. The private Login probe reads active slot identities only.
 
-The client sends game_start via TCP and checks the original map registry and
-c_map response. It sends walk for a wall, an out-of-bounds tile and a valid
+After game_start, check the original map registry and the selecting socket's
+c_info, eq, at and c_map frames in order. The equipped character must see
+the dye, weapon and skin in eq. Check the spawn coordinates against the SQL
+fixture on entry and reconnect. The client sends walk for a wall, an out-of-bounds tile and a valid
 neighbor. After reconnect the player walks four round trips of eight
 steps. The sender and two other clients must receive each movement with
 the server speed despite the client claiming 99. SQL must retain all

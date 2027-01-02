@@ -13,7 +13,7 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open) : IModernWor
     private readonly WorldCryptography codec = new();
     public ReadOnlyMemory<byte> EncodePositions(string positions) => codec.Encrypt(positions);
     private string pendingName;
-    private readonly Dictionary<byte, (long Id, string Name, string Appearance, short Compliment)> listed = new();
+    private readonly Dictionary<byte, (long Id, string Name)> listed = new();
 
     public WorldEntryDecision ReadEntry(string frame, IReadOnlyDictionary<string, long> accounts)
     {
@@ -35,47 +35,22 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open) : IModernWor
     {
         // Account id comes exclusively from the completed World admission.
         using var db = open();
-        using var transaction = db.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
         var rows = await db.Character.AsNoTracking()
             .Where(c => c.AccountId == accountId && c.State == (byte)CharacterState.Active)
             .OrderBy(c => c.Slot)
-            .Select(c => new { c.CharacterId, c.Slot, c.Name, c.Compliment, c.Gender, c.HairStyle, c.HairColor, c.Class,
-                c.Level, c.HeroLevel, c.JobLevel }).Take(5).ToArrayAsync(token);
-
-        var packets = new List<string> { "clist_start 0" };
+            .Select(c => new { c.CharacterId, c.Slot, c.Name }).Take(5).ToArrayAsync(token);
         foreach (var c in rows)
         {
-            string appearance = $"{(byte)c.Gender} {(byte)c.HairStyle} {(byte)c.HairColor}";
-            if (c.Slot > 3 || !listed.TryAdd(c.Slot, (c.CharacterId, c.Name, appearance, c.Compliment)) ||
-                string.IsNullOrEmpty(c.Name) || c.Name.Any(ch => ch < '!' || ch > '~'))
+            if (c.Slot > 3 || !listed.TryAdd(c.Slot, (c.CharacterId, c.Name)) ||
+                string.IsNullOrEmpty(c.Name) || c.Name.Any(ch => ch < '!' || ch > '~' || ch == ';' || ch == ','))
             {
                 connection.Disconnect();
                 return;
             }
-
-            // At most four owned characters. Never include bag or warehouse items.
-            var worn = await db.ItemInstance.AsNoTracking()
-                .Where(i => i.CharacterId == c.CharacterId && i.Type == InventoryType.Wear)
-                .Select(i => new { i.ItemVNum, i.Item.EquipmentSlot, i.Item.IsColored, i.Design })
-                .Take(19).ToArrayAsync(token);
-            if (worn.Length > 18 || worn.Select(i => i.EquipmentSlot).Distinct().Count() != worn.Length)
-            {
-                connection.Disconnect();
-                return;
-            }
-            var gear = worn.ToDictionary(i => i.EquipmentSlot);
-            int ItemAt(EquipmentType slot) => gear.TryGetValue(slot, out var item) ? item.ItemVNum : -1;
-            int dye = gear.TryGetValue(EquipmentType.Hat, out var hat) && hat.IsColored ? hat.Design : 0;
-            var mates = await db.Mate.AsNoTracking().Where(m => m.CharacterId == c.CharacterId)
-                .OrderBy(m => m.MateId).Select(m => new { m.Skin, m.NpcMonsterVNum }).Take(26).ToArrayAsync(token);
-            string row = CharacterListRow.Fields(c.Slot, c.Name, appearance, (byte)c.Class,
-                c.Level, c.HeroLevel, c.JobLevel, ItemAt, dye, mates.Select(m => $"{m.Skin}.{m.NpcMonsterVNum}"));
-            packets.Add($"clist {row}");
         }
-        transaction.Commit();
-        packets.Add("clist_end");
+        string slots = string.Join(";", rows.Select(c => $"{c.Slot},{c.Name}"));
         token.ThrowIfCancellationRequested();
-        if (!await connection.SendCriticalAsync(packets.SelectMany(p => codec.Encrypt(p)).ToArray()))
+        if (!await connection.SendCriticalAsync(codec.Encrypt($"Slots|{slots}")))
             connection.Disconnect();
     }
 
@@ -89,45 +64,19 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open) : IModernWor
 
     public bool AcceptStart(string packet) => packet == "4 game_start";
 
-    public async ValueTask InitializeAsync(ModernTcpConnection connection, WorldCharacterBootstrap character,
-        CancellationToken token)
-    {
-        if (!listed.TryGetValue(character.Slot, out var row) || row.Id != character.CharacterId ||
-            row.Name != character.Name)
-        {
-            connection.Disconnect();
-            return;
-        }
-        using var db = open();
-        var worn = await db.ItemInstance.AsNoTracking()
-            .Where(i => i.CharacterId == character.CharacterId && i.Type == InventoryType.Wear)
-            .OrderBy(i => i.Slot).Select(i => new { i.Slot, i.ItemVNum, i.Amount }).ToArrayAsync(token);
-        // Ordinary base-map fixtures, with no family, transformation or friends.
-        var packets = new List<string>
-        {
-            $"c_info {character.Name} - -1 -1 - {character.CharacterId} 0 {row.Appearance} {character.Class} " +
-                $"1 {row.Compliment} 0 0 0 0 0 0 -1",
-            $"at {character.CharacterId} {character.Map.GridMapId} {character.MapX} {character.MapY} 0 0 {character.Map.Music} 2 -1",
-            $"c_map 0 {character.MapId} 0"
-        };
-        if (worn.Length > 0)
-            packets.Add($"ivn {(byte)InventoryType.Wear} " +
-                string.Join(" ", worn.Select(i => $"{i.Slot}.{i.ItemVNum}.{i.Amount}.0")));
-        token.ThrowIfCancellationRequested();
-        if (!await connection.SendCriticalAsync(packets.SelectMany(p => codec.Encrypt(p)).ToArray()))
-            connection.Disconnect();
-    }
+    public ValueTask InitializeAsync(ModernTcpConnection connection, WorldCharacterBootstrap character,
+        CancellationToken token) => ReplyAsync(connection, character,
+            $"Position|{character.CharacterId},{character.MapId},{character.MapX},{character.MapY}", token);
 
-    public async ValueTask ConfirmAsync(ModernTcpConnection connection, WorldCharacterBootstrap character,
-        CancellationToken token)
+    public ValueTask ConfirmAsync(ModernTcpConnection connection, WorldCharacterBootstrap character,
+        CancellationToken token) => ReplyAsync(connection, character, "OK", token);
+
+    private async ValueTask ReplyAsync(ModernTcpConnection connection, WorldCharacterBootstrap character,
+        string reply, CancellationToken token)
     {
-        if (!listed.TryGetValue(character.Slot, out var row) || row.Id != character.CharacterId ||
-            row.Name != character.Name)
-        {
-            connection.Disconnect();
-            return;
-        }
         token.ThrowIfCancellationRequested();
-        if (!await connection.SendCriticalAsync(codec.Encrypt("OK"))) connection.Disconnect();
+        if (!listed.TryGetValue(character.Slot, out var row) || row.Id != character.CharacterId ||
+            row.Name != character.Name || !await connection.SendCriticalAsync(codec.Encrypt(reply)))
+            connection.Disconnect();
     }
 }
