@@ -54,6 +54,8 @@ try {
     $adapter = [System.Data.Entity.Infrastructure.IObjectContextAdapter]
     $objectContext = $adapter.GetProperty('ObjectContext').GetValue($context,$null)
     $objectContext.CreateDatabase()
+    $migration = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../Database/Migrations/20260720_TradeOperation.sql')
+    $null = $context.Database.ExecuteSqlCommand([System.Data.Entity.TransactionalBehavior]::DoNotEnsureTransaction,$migration,[object[]]@())
     $account = [NosGm.DAL.EF.Account]::new()
     $account.Name = 'AdmissionTest'
     $account.Password = $hash
@@ -98,6 +100,7 @@ try {
         $row.Mp = 100
         $row.Level = 1
         $row.JobLevel = 1
+        if ($slot -ge 2) { $row.Gold = 100 }
         if ($slot -eq 2) {
             $row.AccountId = $peer.AccountId
             $row.Name = 'SqlPeer'
@@ -108,6 +111,7 @@ try {
         if ($slot -eq 3) {
             $row.AccountId = $third.AccountId
             $row.Name = 'SqlWitness'
+            $sellerRow = $row
             $row.MapX = 12
             $row.Slot = 0
             $row.State = 1
@@ -116,6 +120,21 @@ try {
         $null = $context.Character.Add($row)
     }
     $null = $context.SaveChanges()
+    $goods = [NosGm.DAL.EF.Item]::new()
+    $goods.VNum = 29010
+    $goods.Name = 'AdmissionTrade'
+    $goods.Type = [byte][NosGm.Domain.InventoryType]::Main
+    $goods.ItemType = [byte][NosGm.Domain.ItemType]::Main
+    $goods.IsTradable = $true
+    $null = $context.Item.Add($goods)
+    $unit = [NosGm.DAL.EF.ItemInstance]::new()
+    $unit.Id = [Guid]::NewGuid()
+    $unit.CharacterId = $sellerRow.CharacterId
+    $unit.Type = [NosGm.Domain.InventoryType]::Main
+    $unit.Slot = 6
+    $unit.ItemVNum = $goods.VNum
+    $unit.Amount = 1
+    $null = $context.ItemInstance.Add($unit)
     $supply = [NosGm.DAL.EF.Item]::new()
     $supply.VNum = 29009
     $supply.Name = 'AdmissionSupply'
@@ -212,7 +231,7 @@ if ($zone.IsBlockedZone($active.MapX,$active.MapY) -or !$zone.IsBlockedZone(7,9)
     throw 'Original World map rejected the saved tile or missed its blocked neighbor'
 }
 
-# Sessions 12 through 14 use the first client framing mode. Reuse the original World
+# Sessions 12 through 15 use the first client framing mode. Reuse the original World
 # codec for the packet body and apply that session's byte offset.
 $codec = [NosGm.Core.WorldCryptography]::new()
 function Send-Frame([string]$value,$outputStream=$stream,[int]$sessionNumber=$sid) {
@@ -273,6 +292,8 @@ try {
     # World normally allocates this registry during plugin startup.
     $state.ThreadSafeGroupList = [Activator]::CreateInstance($serverType.GetField("ThreadSafeGroupList").FieldType)
     $state.CharacterRelations = [Activator]::CreateInstance($serverType.GetProperty("CharacterRelations").PropertyType)
+    $goodsDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($goods.VNum)
+    $serverType::Items.Add([NosGm.GameObject.NoFunctionItem]::new($goodsDto))
     $supplyDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($supply.VNum)
     $serverType::Items.Add([NosGm.GameObject.NoFunctionItem]::new($supplyDto))
     $potionDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($potion.VNum)
@@ -477,6 +498,7 @@ try {
             }
             if ($index -ne $expectedMap.Length) { throw 'Missing World c_map reply' }
             if ($joining) {
+                $seller = $session
                 $witness = $socket
                 $witnessId = $active.CharacterId
                 continue
@@ -1015,6 +1037,34 @@ try {
             $answer = "spk 1 $peerId 5 SqlPeer private reply"
             Wait-Reply ($observer.GetStream()) $answer -Exact
             Wait-Reply $stream $answer -Exact
+
+            # Respect the original twenty-second combat restriction.
+            foreach ($participant in $caster,$target,$seller.Character) {
+                foreach ($stamp in $participant.LastSkillUse,$participant.LastDefence) {
+                    $delay = ($stamp.AddSeconds(20.2) - [DateTime]::Now).TotalMilliseconds
+                    if ($delay -gt 0) { Start-Sleep -Milliseconds ([int]$delay) }
+                }
+            }
+            $sellerWire = $witness.GetStream()
+            function Open-Offer($buyer,$buyerWire,[int]$startSeller,[int]$startBuyer) {
+                $buyerId = $buyer.Character.CharacterId
+                Send-Command $startSeller "req_exc 1 $buyerId" $seller $sellerWire
+                Send-Command $startBuyer "req_exc 2 $witnessId" $buyer $buyerWire
+                $deal = $seller.Character.ExchangeInfo
+                if (!$deal -or $deal.OperationId -eq [Guid]::Empty -or !$buyer.Character.ExchangeInfo -or
+                    $deal.OperationId -ne $buyer.Character.ExchangeInfo.OperationId) { throw 'Exchange handshake failed' }
+                Send-Command ($startSeller + 1) 'exc_list 0 0 1 6 1' $seller $sellerWire
+                Send-Command ($startBuyer + 1) 'exc_list 30 0' $buyer $buyerWire
+                if (!$deal.Validated -or !$buyer.Character.ExchangeInfo.Validated -or
+                    $deal.ExchangeList.Count -ne 1 -or $buyer.Character.ExchangeInfo.Gold -ne 30) { throw 'Exchange offer failed' }
+                Send-Command ($startSeller + 2) "req_exc 3 $buyerId" $seller $sellerWire
+                if (!$deal.Confirmed -or $buyer.Character.ExchangeInfo.Confirmed -or
+                    $seller.Character.Inventory.CountItem($goods.VNum) -ne 1 -or $seller.Character.Gold -ne 100) {
+                    throw 'Exchange changed before bilateral confirmation'
+                }
+                return $deal.OperationId
+            }
+            $abandoned = Open-Offer $session $stream 5 18
         }
         $socket.Dispose()
         if ($count -ge 2) {
@@ -1043,6 +1093,39 @@ try {
     $state.Broadcast($noticeEnd)
     Wait-Reply ($witness.GetStream()) $noticeEnd -RejectWhispers -Exact
     Wait-Reply ($observer.GetStream()) $noticeEnd -Exact
+    if ($seller.Character.ExchangeInfo) { throw 'Exchange survived buyer disconnect' }
+    Send-Command 8 "req_exc 3 $heroId" $seller $sellerWire
+    $buyerWire = $observer.GetStream()
+    $operation = Open-Offer $peerSession $buyerWire 9 ($peerSequence + 4)
+    if ($operation -eq $abandoned) { throw 'Exchange operation was reused' }
+    Send-Command ($peerSequence + 6) "req_exc 3 $witnessId" $peerSession $buyerWire
+    if ($seller.Character.ExchangeInfo -or $peerSession.Character.ExchangeInfo -or
+        $seller.Character.Gold -ne 130 -or $peerSession.Character.Gold -ne 70 -or
+        $seller.Character.Inventory.CountItem($goods.VNum) -ne 0 -or
+        $peerSession.Character.Inventory.CountItem($goods.VNum) -ne 1) { throw 'Exchange commit failed' }
+    Wait-Reply $sellerWire 'exc_close 1' -Exact
+    Wait-Reply $buyerWire 'exc_close 1' -Exact
+    Send-Command ($peerSequence + 7) "req_exc 3 $witnessId" $peerSession $buyerWire
+    function Assert-TradeSave {
+        $audit = [NosGm.DAL.EF.NosGmContext]::new()
+        try {
+            $db = $audit.Database.Connection
+            $db.Open()
+            $query = $db.CreateCommand()
+            $query.CommandText = 'SELECT OperationId FROM dbo.TradeOperation'
+            $reader = $query.ExecuteReader()
+            if (!$reader.Read() -or $reader.GetGuid(0) -ne $operation -or $reader.Read()) { throw 'Expected one committed exchange' }
+            $reader.Close()
+        } finally { $audit.Dispose() }
+        $units = @(foreach ($ownerId in $witnessId,$peerId,$heroId) {
+            $itemDao.LoadByCharacterId($ownerId) | Where-Object { $_.ItemVNum -eq $goods.VNum }
+        })
+        if ($units.Count -ne 1 -or $units[0].Id -ne $unit.Id -or $units[0].CharacterId -ne $peerId -or
+            $units[0].Amount -ne 1 -or $dao.LoadBySlot($third.AccountId,0).Gold -ne 130 -or
+            $dao.LoadBySlot($peer.AccountId,0).Gold -ne 70) { throw 'Exchange SQL conservation failed' }
+    }
+    Assert-TradeSave
+    $peerGold = 70
     $witness.Dispose()
     $observer.Dispose()
     $timer.Restart()
@@ -1054,6 +1137,7 @@ try {
         Start-Sleep -Milliseconds 100
     }
     if ($dao.LoadBySlot($peer.AccountId,0).MapX -ne 10) { throw 'Observer SQL position changed' }
+    Assert-TradeSave
     Assert-SavedPickup
     Assert-ShopSave
     Assert-Pair ($itemDao.LoadByCharacterId($hero.CharacterId)) $bag $bagSlot
