@@ -340,11 +340,10 @@ try {
     $core.GetType('NosGm.Core.PacketFactory',$true).GetMethod('Initialize').MakeGenericMethod($packet).Invoke($null,$null)
     $type = $game.GetType('NosGm.GameObject.NetworkManager`1',$true).MakeGenericType($core.GetType('NosGm.Core.WorldCryptography',$true))
     $handler = $handlers.GetType('NosGm.Handler.PacketHandler.Command.Act4Handler',$true)
-    if ($legacy) {
-        $manager = [Activator]::CreateInstance($type,[object[]]@('127.0.0.1',[int]$port,$handler,$null,$true))
-    } else {
-        $manager = $type.GetMethod('StartLoopbackWorld',[type[]]@([int],[type],[int])).Invoke($null,@([int]$port,$handler,$sessionLimit))
-    }
+    $listenerMode = if ($legacy) { "" } else { 'modern-loopback' }
+    $startListener = $type.GetMethod('ConfigureWorldListener').Invoke($null,
+        @($listenerMode,'127.0.0.1',$handler,$sessionLimit))
+    $manager = $startListener.Invoke([int]$port)
     $flags = [Reflection.BindingFlags]'NonPublic,Instance'
     $sessions = $type.BaseType.GetField('_sessions',$flags).GetValue($manager)
     $serverType = $state.GetType()

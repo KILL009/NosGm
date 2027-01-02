@@ -208,6 +208,25 @@ $assembly.GetType("NosGm.Core.PacketFactory", $true).GetMethod("Initialize").Mak
 $reserve = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $reserve.Start()
 try { $port = $reserve.LocalEndpoint.Port } finally { $reserve.Stop() }
+$configure = $managerType.GetMethod("ConfigureWorldListener")
+foreach ($case in @(
+    @{ Mode = "modern-loopbak"; Address = "127.0.0.1"; Limit = 1 },
+    @{ Mode = " "; Address = "127.0.0.1"; Limit = 1 },
+    @{ Mode = "modern-loopback"; Address = "0.0.0.0"; Limit = 1 },
+    @{ Mode = "modern-loopback"; Address = "127.0.0.1"; Limit = 0 },
+    @{ Mode = "modern-loopback"; Address = "127.0.0.1"; Limit = 129 }
+)) {
+    try {
+        $null = $configure.Invoke($null, @($case.Mode, $case.Address, $entry, $case.Limit))
+        throw "Unexpected World transport configuration accepted"
+    } catch {
+        if ($_.Exception.GetBaseException() -isnot [ArgumentException]) { throw }
+    }
+}
+# Preparing a listener does not bind a port or apply the lab cap to SCS.
+$null = $configure.Invoke($null, @($null, "127.0.0.1", $entry, 256))
+$null = $configure.Invoke($null, @("modern-loopback", "127.0.0.1", $entry, 128))
+Write-Host "[PASS] World listener selection rejects unknown modes, nonlocal TCP and invalid limits before binding."
 $startWorld = $managerType.GetMethod("StartLoopbackWorld", [type[]]@([int],[type],[int]))
 foreach ($invalidLimit in @(0,129)) {
     try {

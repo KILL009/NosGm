@@ -13,8 +13,11 @@ binds IPv4 loopback only. Use the same World handler type as the existing host.
 It must not run beside another manager in the same process because session
 and game services have shared static state. Default startup is unchanged. For an isolated original World process only,
 set NOSGM_LAB_WORLD_TRANSPORT=modern-loopback with the configured IP
-127.0.0.1 and a session limit from 1 through 128. Invalid settings reject
-startup. The TCP listener and Master registration use the same configured
+127.0.0.1 and a session limit from 1 through 128. An unset or empty
+variable selects SCS. Every other nonempty value, including whitespace or
+a misspelling, fails before Master authentication. ConfigureWorldListener
+validates the modern address and limit at the same point. Port retries reuse
+the selected transport. The SQL admission tests use this same factory. The TCP listener and Master registration use the same configured
 limit. A socket occupies a slot before authentication until its worker exits.
 The two-argument factory retains the original ceiling of 128 for callers
 without an explicit limit. Unset the variable to return to SCS. Use a disposable environment

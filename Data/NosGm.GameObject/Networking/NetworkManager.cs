@@ -19,14 +19,34 @@ namespace NosGm.GameObject
         public NetworkManager(string ipAddress, int port, Type packetHandler, Type fallbackEncryptor,
             bool isWorldServer) : this(ipAddress, port, packetHandler, fallbackEncryptor, isWorldServer, null) { }
 
-        // Explicit integration entry point only. Existing listeners keep their configuration.
+        // Resolve once before Master authentication. A port retry must keep the same transport.
+        public static Func<int, NetworkManager<EncryptorT>> ConfigureWorldListener(
+            string transport, string ipAddress, Type packetHandler, int sessionLimit)
+        {
+            if (typeof(EncryptorT) != typeof(WorldCryptography) || packetHandler == null)
+                throw new ArgumentException("A World encryptor and handler are required.");
+            if (string.IsNullOrEmpty(transport))
+                return port => new NetworkManager<EncryptorT>(ipAddress, port, packetHandler, typeof(LoginCryptography), true);
+            if (transport != "modern-loopback")
+                throw new ArgumentException("Set NOSGM_LAB_WORLD_TRANSPORT to modern-loopback or unset it for SCS.");
+            if (ipAddress != "127.0.0.1")
+                throw new ArgumentException("Local TCP requires 127.0.0.1.", nameof(ipAddress));
+            ValidateLoopbackLimit(sessionLimit);
+            return port => StartLoopbackWorld(port, packetHandler, sessionLimit);
+        }
+
+        private static void ValidateLoopbackLimit(int sessionLimit)
+        {
+            if (sessionLimit < 1 || sessionLimit > 128)
+                throw new ArgumentOutOfRangeException(nameof(sessionLimit), "Expected 1 to 128 local connections.");
+        }
+
         public static NetworkManager<EncryptorT> StartLoopbackWorld(int port, Type packetHandler) =>
             StartLoopbackWorld(port, packetHandler, 128);
 
         public static NetworkManager<EncryptorT> StartLoopbackWorld(int port, Type packetHandler, int sessionLimit)
         {
-            if (sessionLimit < 1 || sessionLimit > 128)
-                throw new ArgumentOutOfRangeException(nameof(sessionLimit), "Expected 1 to 128 local connections.");
+            ValidateLoopbackLimit(sessionLimit);
             if (typeof(EncryptorT) != typeof(WorldCryptography) || port < 1 || port > 65535 || packetHandler == null)
                 throw new ArgumentException("A World encryptor, handler and valid local port are required.");
             return new NetworkManager<EncryptorT>("127.0.0.1", port, packetHandler, null, true, sessionLimit);

@@ -170,6 +170,12 @@ namespace NosGm.World
                 }
             }
 
+            string ipAddress = ServerConfiguration.IPAddress;
+            int sessionLimit = ServerConfiguration.SessionLimit;
+            string transport = Environment.GetEnvironmentVariable("NOSGM_LAB_WORLD_TRANSPORT");
+            var startListener = NetworkManager<WorldCryptography>.ConfigureWorldListener(
+                transport, ipAddress, typeof(Act4Handler), sessionLimit);
+
             // initialize api
             string authKey = ServerConfiguration.MasterAuthKey;
             if (CommunicationServiceClient.Instance.Authenticate(authKey))
@@ -219,24 +225,13 @@ namespace NosGm.World
 
             NetworkManager<WorldCryptography> networkManager = null;
 
-            string ipAddress = ServerConfiguration.IPAddress;
-            int sessionLimit = ServerConfiguration.SessionLimit;
-            bool labTcp = Environment.GetEnvironmentVariable("NOSGM_LAB_WORLD_TRANSPORT") == "modern-loopback";
-            if (labTcp && ipAddress != "127.0.0.1")
-                throw new InvalidOperationException("Local TCP requires 127.0.0.1.");
-
         portloop:
             try
             {
-                if (labTcp)
-                {
-                    networkManager = NetworkManager<WorldCryptography>.StartLoopbackWorld(_port, typeof(Act4Handler), sessionLimit);
-                    Logger.Info("World listening on local TCP with original packet handlers.");
-                }
-                else
-                {
-                    networkManager = new NetworkManager<WorldCryptography>(ipAddress, _port, typeof(Act4Handler), typeof(LoginCryptography), true);
-                }
+                networkManager = startListener(_port);
+                Logger.Info(string.IsNullOrEmpty(transport)
+                    ? "World listening on SCS."
+                    : "World listening on local TCP with original packet handlers.");
             }
             catch (SocketException ex)
             {
