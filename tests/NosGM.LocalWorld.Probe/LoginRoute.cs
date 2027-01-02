@@ -220,8 +220,6 @@ internal static class LoginRoute
                 }
                 else if (observerId > 0)
                     Check(await ReadPacket(client) == Spawn(observerId, 0, 1), "existing peer at live position");
-                Check(await ReadPacket(client) ==
-                    "in 2 403 602 8 4 0 100 100 1 0 0 -1 0 0 -1 - 0 -1 0 0 0 0 0 0 0 0", "static SQL NPC");
                 string monster = await ReadPacket(client);
                 Check(monster.StartsWith("in 3 402 601 ", StringComparison.Ordinal) &&
                     (expectedX != 0 || monster.StartsWith("in 3 402 601 6 0 ", StringComparison.Ordinal)),
@@ -278,16 +276,15 @@ internal static class LoginRoute
             string reverseMove = $"mv 1 {observerId} 0 1 10";
             Check(await ReadPacket(observer) == reverseMove && await ReadPacket(first) == reverseMove &&
                 await ReadPacket(observer) == $"cond 1 {observerId} 0 0 10", "reverse movement without leaked correction");
-            // Four return trips on the real TCP route. The owner and observer
-            // must receive identical positions, with no dropped or stale updates.
-            for (int step = 0; step < 32; step++)
+            // One round trip is enough to compare interleaved pet and monster movement.
+            for (int step = 1; step <= 8; step++)
             {
-                int x = 1 + 4 - Math.Abs((step % 8) + 1 - 4);
+                int x = 5 - Math.Abs(step - 4);
                 await first.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(a.Session,
-                    $"{7 + step} walk {x} 0 0 10"), ct);
+                    $"{6 + step} walk {x} 0 0 10"), ct);
                 string expectedMove = $"mv 1 {selectedId} {x} 0 10";
                 Check(await ReadPacket(first) == expectedMove && await ReadPacket(observer) == expectedMove &&
-                    await ReadPacket(first) == $"cond 1 {selectedId} 0 0 10", "sustained two-client movement");
+                    await ReadPacket(first) == $"cond 1 {selectedId} 0 0 10", "two-client movement");
             }
             int common = Math.Min(movement[first].Count, movement[observer].Count);
             var shared = movement[first].Take(common).ToArray();
@@ -295,7 +292,7 @@ internal static class LoginRoute
                 shared.Any(m => m.StartsWith("mv 2 2000001 ", StringComparison.Ordinal)) &&
                 shared.Any(m => m.StartsWith("mv 3 601 ", StringComparison.Ordinal)),
                 "both clients see the same monster and pet movement");
-            Console.WriteLine($"[PASS] 41.6 TCP: 32 steps, 64 player moves, {common} matching actor moves per peer.");
+            Console.WriteLine($"[PASS] 41.6 TCP: 8 steps, 16 player moves, {common} matching actor moves per peer.");
             async Task Command(TcpClient client, int session, string command, params string[] expected)
             {
                 await client.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(session, command), ct);
@@ -341,7 +338,7 @@ internal static class LoginRoute
                 "both positions saved independently and unused slot unchanged");
             Console.WriteLine("[PASS] 41.9 SQL worn equipment snapshot.");
             await released(1, b.Session);
-            Console.WriteLine("[PASS] 41.6 SQL NPC, monster pursuit, pet follow, despawn and reentry.");
+            Console.WriteLine("[PASS] 41.6 monster pursuit, pet follow, despawn and reentry.");
         }
         finally
         {

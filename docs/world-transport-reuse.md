@@ -63,8 +63,11 @@ scheduler only. Channel 51 spawn rules and fishing logs use the shared selector.
 
 The client sends game_start via TCP and checks the original map registry and
 c_map response. It sends walk for a wall, an out-of-bounds tile and a valid
-neighbor. Two independent accounts check mutual visibility, movement and
-departure over TCP. The original CharacterSaveEventHandler runs through
+neighbor. After reconnect the player walks four round trips of eight
+steps. The sender and two other clients must receive each movement with
+the server speed despite the client claiming 99. SQL must retain all
+three final positions. Login retains a short route for pet and monster
+movement. The original CharacterSaveEventHandler runs through
 BasicEventPipelineAsync. After teardown the probe reads the saved position
 through CharacterDAO and checks it on a new session while the observer
 stays connected. This does not cover Login.exe, production migrations,
@@ -201,7 +204,9 @@ curve and pickup commands are retired.
 
 ## NPC shop
 
-The fixture attaches a listing to a temporary MapNpc and loads the item
+The fixture broadcasts the original MapNpc spawn and departure frames
+to both clients at six cells and again at five cells. It attaches a
+listing to the temporary NPC and loads the item
 prices through the original SQL item DAO. All three World runs dispatch
 buy and sell over TCP. Buying from six cells away must fail. At five cells
 the probe rejects a missing NPC, unknown slot, zero quantity and insufficient

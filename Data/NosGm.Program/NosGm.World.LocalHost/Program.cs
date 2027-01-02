@@ -185,12 +185,9 @@ try
                         IsTeamMember = true, Hp = 50, Mp = 50 });
                     db.NpcMonster.Add(new NosGm.DAL.EF.NpcMonster { NpcMonsterVNum = 402, Name = "LabMob",
                         IsHostile = true, Speed = 10, MaxHP = 50 });
-                    db.NpcMonster.Add(new NosGm.DAL.EF.NpcMonster { NpcMonsterVNum = 403, Name = "LabGuide", MaxHP = 50 });
                     db.SaveChanges();
                     db.MapMonster.Add(new NosGm.DAL.EF.MapMonster { MapMonsterId = 601, MapId = 20001, MonsterVNum = 402,
                         MapX = 6, MapY = 0, IsMoving = true });
-                    db.MapNpc.Add(new NosGm.DAL.EF.MapNpc { MapNpcId = 602, MapId = 20001, NpcVNum = 403,
-                        MapX = 8, MapY = 4, Dialog = 1 });
                     var seeded = db.Account.ToList().OrderBy(a => a.Name, StringComparer.Ordinal).ToArray();
                     foreach (int index in new[] { 0, 2 })
                         db.PenaltyLog.Add(new PenaltyLog { AccountId = seeded[index].AccountId, AdminName = "TestKit",

@@ -391,6 +391,10 @@ namespace NosGm.World.Runtime
                     var bytes = encoder.EncodeMapUpdate(update);
                     WorldTiming.End(WorldTiming.Stage.Encode, encodeStart);
                     if (!Live(Reserved, token)) return;
+                    // The first entrant has no peers. The entity snapshot still sends finit.
+                    if (bytes.IsEmpty && update.Change == WorldMapChange.Initial &&
+                        update.Map.Occupants.Count == 0 &&
+                        encoder is IModernWorldEntityPolicy { SuppressUnchangedEntities: true }) continue;
                     if (bytes.IsEmpty && update.Change == WorldMapChange.Entities &&
                         update.Entities?.Change == WorldEntityChange.Upsert &&
                         encoder is IModernWorldEntityPolicy { SuppressUnchangedEntities: true }) continue;

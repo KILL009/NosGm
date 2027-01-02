@@ -16,22 +16,17 @@ internal sealed record LocalPlayerView(string Name, string Appearance, string Eq
         $"100 100 0 -1 0 0 0 0 0 0 {Upgrades} -1 - 1 0 0 0 0 {Level} 0 0|0|0 0 {Compliment} 106 {HeroLevel} 0";
 }
 
-// The disposable map has one static guide, one hostile spawn and one active pet.
-// NPCs and pets share wire type 2. Use a separate run-local transport ID for the pet.
-internal sealed record LocalEntityCatalog(string Guide, int MonsterId, long MateId, long OwnerId,
+internal sealed record LocalEntityCatalog(int MonsterId, long MateId, long OwnerId,
     short PetDefinition, short Skin, string Name)
 {
     internal const int PetTransport = 2000001;
     public static LocalEntityCatalog Read(NosGmContext db)
     {
-        var guide = db.MapNpc.Single(n => n.MapId == 20001 && !n.IsDisabled && !n.IsMoving);
         var monster = db.MapMonster.Single(m => m.MapId == 20001 && !m.IsDisabled);
         var pet = db.Mate.Single(m => m.IsTeamMember && m.MateType == MateType.Pet && m.Hp > 0);
-        if (guide.MapNpcId == PetTransport || string.IsNullOrEmpty(pet.Name) ||
+        if (string.IsNullOrEmpty(pet.Name) ||
             pet.Name.Any(c => c < '!' || c > '~')) throw new InvalidOperationException();
-        string spawn = $"in 2 {guide.NpcVNum} {guide.MapNpcId} {guide.MapX} {guide.MapY} {guide.Position} " +
-            $"100 100 {guide.Dialog} 0 0 -1 0 0 -1 - 0 -1 0 0 0 0 0 0 0 0";
-        return new(spawn, monster.MapMonsterId, pet.MateId, pet.CharacterId, pet.NpcMonsterVNum, pet.Skin, pet.Name);
+        return new(monster.MapMonsterId, pet.MateId, pet.CharacterId, pet.NpcMonsterVNum, pet.Skin, pet.Name);
     }
 }
 
@@ -117,7 +112,7 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
         {
             if (update.Change != WorldMapChange.Initial) throw new InvalidOperationException();
             ready = true;
-            return players.Select(Enter).Append(catalog.Guide).SelectMany(p => codec.Encrypt(p)).ToArray();
+            return players.Select(Enter).SelectMany(p => codec.Encrypt(p)).ToArray();
         }
 
         if (update.Change == WorldMapChange.Entities) return Entities(update.Entities);

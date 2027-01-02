@@ -78,24 +78,24 @@ The two-player test checks mv in both directions, server speed even when
 the request claims 99, private cond, a private tp correction for an
 out-of-bounds destination, and independent SQL positions after reconnect
 and shutdown. PacketInspector expects 14 Login frames (5 replies, 9 denials)
-and 70 World frames including 43 walk requests, one before game_start.
+and 46 World frames including 19 walk requests, one before game_start.
 
 ## Foundation 41.6 — Private entity movement
 
 Only the Login route opts into the existing WorldMapEntityRuntime. The disposable
-SQL catalog contains one static guide, one hostile moving monster and one
-living team pet. The guide and pet share wire type 2 with separate IDs.
+SQL catalog contains one hostile moving monster and one living team pet.
+The first entrant has no peer frames before the entity snapshot.
 The entity snapshot precedes finit. A newly admitted owner's pet then arrives
 as a live update. State changes without a position change need no movement frame.
 
 The second player is the trusted test target for pursuit. The owner walks
-four round trips (32 additional steps) while two TCP clients check 64 player
+one round trip (8 additional steps) while two TCP clients check 16 player
 movement deliveries and compare the ordered monster and pet movements.
 The probe checks that the pet leaves before its owner and returns at the
 saved position. The run stays within PacketInspector's 256-event history.
 Repeat on both transports using the commands above.
 
-This is a two-client sustained test with synthetic definitions, fixed NPC
+This is a two-client sustained test with synthetic definitions, fixed monster
 and pet IDs and full-health actors. The 252-client capacity suite still uses
 its dedicated load protocol. Production maps, multiple simultaneous pets,
 dialog and the actual game client are outside this scenario.
@@ -130,8 +130,7 @@ longer embeds the trade migration or negotiates private offers.
 
 ## Foundation 41.12 — NPC shop coverage
 
-The lab keeps guide 602 for map visibility. It has no shop, price list
-or receipt table. The original World
+The lab guide and its hand-built spawn packet are retired. The original World
 [shop tests](world-transport-reuse.md#npc-shop) cover buy and sell packets.
 
 ## Foundation 41.13 — Chat coverage
