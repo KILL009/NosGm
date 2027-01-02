@@ -157,15 +157,6 @@ internal static class LoginRoute
             }
 
             string Pet(int x) => $"in 2 401 2000001 {x} 0 0 100 100 0 0 3 {selectedId} 1 0 9 LabPet 2 -1 0 0 0 0 0 0 0 0 0 0 0";
-            string Spawn(long id, int x, int y)
-            {
-                bool equipped = id == selectedId;
-                string name = equipped ? "LabSecond" : "LabHero001";
-                string gear = equipped ? "301.-1.302.-1.-1.-1.-1.-1.303.-1.-1" : "-1.-1.-1.-1.-1.-1.-1.-1.-1.-1.-1";
-                return $"in 1 {name} - {id} {x} {y} 0 0 0 0 {(equipped ? 7 : 0)} 0 {gear} " +
-                     $"100 100 0 -1 0 0 0 0 0 0 00 00 -1 - 1 0 0 0 0 1 0 0|0|0 0 0 106 0 0";
-            }
-
             async Task ConnectCharacter(TcpClient client, int index, int session, int channel, byte slot,
                 bool expectSelection = true, bool earlyWalk = false, int expectedX = 0)
             {
@@ -216,10 +207,12 @@ internal static class LoginRoute
                 if (index == 1)
                 {
                     observerId = id;
-                    Check(await ReadPacket(client) == Spawn(selectedId, 0, 0), "initial equipped peer");
+                    Check(await ReadPacket(client) == $"Initial|{selectedId},0,0", "initial peer position");
                 }
                 else if (observerId > 0)
-                    Check(await ReadPacket(client) == Spawn(observerId, 0, 1), "existing peer at live position");
+                    Check(await ReadPacket(client) == $"Initial|{observerId},0,1", "existing peer at live position");
+                else
+                    Check(await ReadPacket(client) == "Initial|", "no peers before second player joins");
                 string monster = await ReadPacket(client);
                 Check(monster.StartsWith("in 3 402 601 ", StringComparison.Ordinal) &&
                     (expectedX != 0 || monster.StartsWith("in 3 402 601 6 0 ", StringComparison.Ordinal)),
@@ -262,7 +255,7 @@ internal static class LoginRoute
             var b = await SignIn(1, await Request(1, header: "NoS0576", country: 1), country: 1);
             using var observer = new TcpClient(AddressFamily.InterNetwork);
             await ConnectCharacter(observer, 1, b.Session, b.Port, 0);
-            Check(await ReadPacket(first) == Spawn(observerId, 0, 0), "new peer visible without self echo");
+            Check(await ReadPacket(first) == $"Enter|{observerId},0,0", "new peer visible without self echo");
 
             // The client-supplied speed must not control movement or the broadcast.
             await first.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(a.Session, "5 walk 1 0 0 99"), ct);
@@ -300,19 +293,19 @@ internal static class LoginRoute
             }
             first.Close();
             Check(await ReadPacket(observer) == "out 2 2000001" &&
-                await ReadPacket(observer) == $"out 1 {selectedId}", "disconnect removes pet before owner");
+                await ReadPacket(observer) == $"Leave|{selectedId},1,0", "disconnect removes pet before owner");
             await released(0, a.Session);
             var next = await SignIn(0, await Request(0));
             Check(next.Session != a.Session, "fresh session");
             using var returning = new TcpClient(AddressFamily.InterNetwork);
             await ConnectCharacter(returning, 0, next.Session, next.Port, 1, expectedX: 1);
-            Check(await ReadPacket(observer) == Spawn(selectedId, 1, 0), "reentry at saved position");
+            Check(await ReadPacket(observer) == $"Enter|{selectedId},1,0", "reentry at saved position");
             Check(await ReadPacket(observer) == Pet(1), "pet rejoins with owner");
             await returning.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(next.Session,
                 "5 game_start"), ct);
             await ExpectClosed(returning, "duplicate game_start");
             Check(await ReadPacket(observer) == "out 2 2000001" &&
-                await ReadPacket(observer) == $"out 1 {selectedId}", "duplicate start removes pet and owner");
+                await ReadPacket(observer) == $"Leave|{selectedId},1,0", "duplicate start removes pet and owner");
             returning.Close();
             await released(0, next.Session);
             for (int x = 1; x <= 6; x++)

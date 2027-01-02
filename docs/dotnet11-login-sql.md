@@ -64,15 +64,12 @@ weapon skin and pet. The probe checks the preview, empty slots on other
 characters, stable identity and the saved coordinate after reconnecting.
 ## Foundation 41.5 — Private player visibility and movement
 
-The Login probe reads framed World packets throughout the session. Each
-connection receives one in packet per visible peer before finit. Joining
-players are announced to existing peers. Departure emits out. Membership
-comes only from the runtime's map feed, never from the appearance cache.
-
-The host caches public appearance fields for its fixed fixture roster for
-the life of one run. The in packet shows the base weapon and skin in distinct
-slots and uses the dyed hat color. Other modes keep their existing load
-and recovery protocol.
+The Login probe uses the load test's position format for Initial, Enter and
+Leave events inside the existing World framing. An empty Initial confirms
+the first player has no peers. Each subsequent row contains only the
+character ID and coordinates from the ordered map feed. The probe checks
+both departures and the new session's position after reconnect. The lab
+does not cache other players' appearance or build player spawn packets.
 
 The two-player test checks mv in both directions, server speed even when
 the request claims 99, private cond, a private tp correction for an

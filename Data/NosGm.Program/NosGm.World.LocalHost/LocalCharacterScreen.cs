@@ -12,7 +12,6 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
 {
     private readonly WorldCryptography codec = new();
     public LocalMapPackets MapPackets { get; } = mapPackets;
-    private readonly Dictionary<byte, LocalPlayerView> views = new();
     private string pendingName;
     private readonly Dictionary<byte, (long Id, string Name, string Appearance, short Compliment)> listed = new();
 
@@ -41,7 +40,7 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
             .Where(c => c.AccountId == accountId && c.State == (byte)CharacterState.Active)
             .OrderBy(c => c.Slot)
             .Select(c => new { c.CharacterId, c.Slot, c.Name, c.Compliment, c.Gender, c.HairStyle, c.HairColor, c.Class,
-                c.Level, c.HeroLevel, c.JobLevel }).Take(5).ToArrayAsync(token);
+                c.Level, c.JobLevel }).Take(5).ToArrayAsync(token);
 
         var packets = new List<string> { "clist_start 0" };
         foreach (var c in rows)
@@ -57,7 +56,7 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
             // At most four owned characters. Never include bag or warehouse items.
             var worn = await db.ItemInstance.AsNoTracking()
                 .Where(i => i.CharacterId == c.CharacterId && i.Type == InventoryType.Wear)
-                .Select(i => new { i.ItemVNum, i.Item.EquipmentSlot, i.Item.IsColored, i.Design, i.Upgrade, i.Rare })
+                .Select(i => new { i.ItemVNum, i.Item.EquipmentSlot, i.Item.IsColored, i.Design })
                 .Take(19).ToArrayAsync(token);
             if (worn.Length > 18 || worn.Select(i => i.EquipmentSlot).Distinct().Count() != worn.Length)
             {
@@ -66,23 +65,11 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
             }
             var gear = worn.ToDictionary(i => i.EquipmentSlot);
             int ItemAt(EquipmentType slot) => gear.TryGetValue(slot, out var item) ? item.ItemVNum : -1;
-            int skin = ItemAt(EquipmentType.WeaponSkin);
             int dye = gear.TryGetValue(EquipmentType.Hat, out var hat) && hat.IsColored ? hat.Design : 0;
-            // Unlike clist, in carries both the actual weapon and its skin.
-            string wornSlots = string.Join(".", new[] { ItemAt(EquipmentType.Hat), ItemAt(EquipmentType.Armor),
-                ItemAt(EquipmentType.MainWeapon), ItemAt(EquipmentType.SecondaryWeapon), ItemAt(EquipmentType.Mask),
-                ItemAt(EquipmentType.Fairy), ItemAt(EquipmentType.CostumeSuit), ItemAt(EquipmentType.CostumeHat),
-                skin, ItemAt(EquipmentType.Wings), ItemAt(EquipmentType.Orb) });
-            string Upgrade(EquipmentType slot) => gear.TryGetValue(slot, out var item)
-                ? $"{item.Upgrade}{item.Rare}" : "00";
-            int color = hat?.IsColored == true ? dye : (byte)c.HairColor;
-            views.Add(c.Slot, new LocalPlayerView(c.Name, $"{(byte)c.Gender} {(byte)c.HairStyle} {color} {c.Class}",
-                wornSlots, $"{Upgrade(EquipmentType.MainWeapon)} {Upgrade(EquipmentType.Armor)}",
-                c.Level, c.HeroLevel, c.Compliment));
             var mates = await db.Mate.AsNoTracking().Where(m => m.CharacterId == c.CharacterId)
                 .OrderBy(m => m.MateId).Select(m => new { m.Skin, m.NpcMonsterVNum }).Take(26).ToArrayAsync(token);
             string row = CharacterListRow.Fields(c.Slot, c.Name, appearance, (byte)c.Class,
-                c.Level, c.HeroLevel, c.JobLevel, ItemAt, dye, mates.Select(m => $"{m.Skin}.{m.NpcMonsterVNum}"));
+                c.Level, c.JobLevel, ItemAt, dye, mates.Select(m => $"{m.Skin}.{m.NpcMonsterVNum}"));
             packets.Add($"clist {row}");
         }
         transaction.Commit();
@@ -141,7 +128,7 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
             connection.Disconnect();
             return;
         }
-        MapPackets.Prepare(character.CharacterId, views[character.Slot]);
+        MapPackets.Prepare(character.CharacterId);
         token.ThrowIfCancellationRequested();
         if (!await connection.SendCriticalAsync(codec.Encrypt("OK"))) connection.Disconnect();
     }

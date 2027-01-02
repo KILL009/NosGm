@@ -276,7 +276,6 @@ try
         var origin = new TaskCompletionSource<(ModernWorldSessionAdmission Admission, int Session, string Name)>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         var handoff = side == "source" ? new ProcessHandoff() : null;
-        var roster = sqlLogin ? new System.Collections.Concurrent.ConcurrentDictionary<long, LocalPlayerView>() : null;
         await using var actors = sqlLogin
             ? await WorldMapEntityRuntime.OpenAsync(scope, id, 20001, CancellationToken.None)
                 ?? throw new InvalidOperationException("Private entity runtime unavailable")
@@ -292,7 +291,7 @@ try
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
             if (sqlLogin)
             {
-                var packets = new LocalMapPackets(roster, actors, catalogView);
+                var packets = new LocalMapPackets(actors, catalogView);
                 return ModernWorldAdmissionSessions.Create(socket, id, scope, authority,
                     new LocalEntityPolicy(accounts, new LocalCharacterScreen(Open, packets), actors), timing);
             }

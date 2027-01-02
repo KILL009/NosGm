@@ -61,6 +61,14 @@ both before and after ServerManager.ChangeMap. There must be exactly one
 SelectPacket handler. The former SelectPacketHandler.cs retains the life
 scheduler only. Channel 51 spawn rules and fishing logs use the shared selector.
 
+The third account wears a dyed hat, a main weapon and a weapon skin.
+The character list must show the skin and dye. Both an existing observer
+and the reconnecting hero check the original World spawn prefix including
+the dye and separate weapon and skin slots. SQL readback verifies the
+three instance IDs, wear slots and designs after logout. The Login lab
+uses position events for peer membership and keeps its own character
+selection preview.
+
 The client sends game_start via TCP and checks the original map registry and
 c_map response. It sends walk for a wall, an out-of-bounds tile and a valid
 neighbor. After reconnect the player walks four round trips of eight
