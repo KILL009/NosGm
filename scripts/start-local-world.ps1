@@ -280,11 +280,11 @@ try {
                 @($snapshot.events | Where-Object kind -eq 'NoS0577').Count -ne 11)) {
                 throw "Unexpected Login counters"
             }
-            if ($side -eq 'World' -and ($snapshot.frames -ne 72 -or
+            if ($side -eq 'World' -and ($snapshot.frames -ne 70 -or
                 @($snapshot.events | Where-Object kind -eq 'Walk').Count -ne 43 -or
                 @($snapshot.events | Where-Object kind -eq 'Select').Count -ne 5 -or
                 @($snapshot.events | Where-Object kind -eq 'Parameter').Count -ne 6)) {
-                throw "Unexpected World frames (received=$($snapshot.frames), expected=72)"
+                throw "Unexpected World frames (received=$($snapshot.frames), expected=70)"
             }
         }
         Write-Host "[PASS] PacketInspector verified private Login and World snapshots ($Wire)"

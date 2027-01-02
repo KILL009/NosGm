@@ -281,7 +281,7 @@ try
         var handoff = side == "source" ? new ProcessHandoff() : null;
         var roster = sqlLogin ? new System.Collections.Concurrent.ConcurrentDictionary<long, LocalPlayerView>() : null;
         await using var actors = sqlLogin
-            ? await WorldMapEntityRuntime.OpenCombatAsync(scope, id, 20001, CancellationToken.None)
+            ? await WorldMapEntityRuntime.OpenAsync(scope, id, 20001, CancellationToken.None)
                 ?? throw new InvalidOperationException("Private entity runtime unavailable")
             : null;
         LocalEntityCatalog catalogView = null;
@@ -290,13 +290,12 @@ try
             using var db = Open();
             catalogView = LocalEntityCatalog.Read(db);
         }
-        await using var combat = sqlLogin ? new LocalCombat(actors, catalogView.MonsterId) : null;
         IModernTcpSession Source(ModernTcpConnection socket)
         {
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
             if (sqlLogin)
             {
-                var packets = new LocalMapPackets(roster, combat, catalogView);
+                var packets = new LocalMapPackets(roster, actors, catalogView);
                 return ModernWorldAdmissionSessions.Create(socket, id, scope, authority,
                     new LocalEntityPolicy(accounts, new LocalCharacterScreen(Open, packets), actors), timing);
             }
@@ -515,7 +514,7 @@ try
                     if (sqlLogin)
                     {
                         if (db.Character.Any(c => c.Level != 1 || c.LevelXp != 0))
-                            throw new InvalidOperationException("Lab combat must not grant experience");
+                            throw new InvalidOperationException("Lab navigation must not grant experience");
                     }
                     foreach (var row in db.Character.ToList().Where(r => owned.Contains(r.AccountId)))
                         Console.WriteLine(sqlLogin

@@ -34,7 +34,7 @@ Transport negotiation by itself grants no access.
 | --- | --- | --- |
 | Login, RPC, SQL, packet guards, pathfinding, telemetry | Original auth checks, shared contracts, DAL, Core and PathFinder | Preserve regression infrastructure. These are not parallel World gameplay handlers. |
 | Admission, character list and map | ClientSession, existing entry and selection handlers | LocalPolicy, LocalCharacterScreen, ModernWorldSessionAdmission and LocalMapPackets implement a separate synthetic route. Never register them on the original manager. |
-| Movement, AI, skills, combat | WalkPacketHandler, UseSkillPacketHandler, original GameObject runtime | WorldMapEntityRuntime, WorldMapPresence and LocalCombat exercise a disposable map. Retire scenarios once original handlers pass movement, death and reconnect checks. |
+| Movement, AI, skills, combat | WalkPacketHandler, UseSkillPacketHandler, original GameObject runtime | The Login lab checks entity navigation only. Original World handles attacks, damage and respawn. |
 | XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | Only worn equipment is read for the lab spawn. Original World handles stack changes. |
 | Trade | ExchangeRequestPacketHandler and existing trade commit service | Original TCP handlers drive the SQL conservation test. The lab negotiation is retired. |
 | NPC shops | BuyPacketHandler and SellPacketHandler | The private shop and receipt simulation have been removed. Test the original handlers on both transports. |
@@ -255,3 +255,16 @@ leave one operation, the original item ID with the buyer and balances of
 130 and 70 before and after logout. Both listeners use the existing
 TradeCommitService. The original confirmation packet carries no operation
 ID, so this does not test a delayed confirmation during another open offer.
+
+## Monster combat
+
+Both listeners exercise the original MapMonster.TargetHit2 with a fixed
+one-point hit. Both clients must see the attack and only the victim
+receives its stat update before the hit frame. The TCP skill kills the
+monster. A second tick must not grant XP or revive it early. The probe
+ticks StartLife after the normal respawn delay and checks both spawn
+frames, full HP and MP, spawn coordinates, cleared target, damage and
+aggro lists, pending hits and unchanged kill count and XP. The PvP test
+checks MP cost once across a rejected attack, a valid attack and a
+cooldown retry. This covers damage application, not autonomous monster
+target selection. The isolated runtime combat tests remain separate.

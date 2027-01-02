@@ -115,7 +115,7 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
         var worn = await db.ItemInstance.AsNoTracking()
             .Where(i => i.CharacterId == character.CharacterId && i.Type == InventoryType.Wear)
             .OrderBy(i => i.Slot).Select(i => new { i.Slot, i.ItemVNum, i.Amount }).ToArrayAsync(token);
-        MapPackets.Activate(character);
+        MapPackets.StartPursuit();
         // Ordinary base-map fixtures, with no family, transformation or friends.
         var packets = new List<string>
         {
