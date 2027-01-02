@@ -78,7 +78,7 @@ The two-player test checks mv in both directions, server speed even when
 the request claims 99, private cond, a private tp correction for an
 out-of-bounds destination, and independent SQL positions after reconnect
 and shutdown. PacketInspector expects 14 Login frames (5 replies, 9 denials)
-and 104 World frames including 43 walk requests, one before game_start.
+and 93 World frames including 43 walk requests, one before game_start.
 
 ## Foundation 41.6 — Private entity movement
 
@@ -150,28 +150,16 @@ invalid counts, overflow, slot 48 and stale revisions across reconnect.
 A fresh context checks exactly two stacks (20 and 3) with revision 6.
 This is a fixture for unmodified material, not a generic item copier.
 
-## Foundation 41.11 — Private bilateral trade
+## Foundation 41.11 — Bilateral trade
 
-The SQL Login fixture embeds the repository TradeOperation migration and applies
-it only in the disposable catalog. The seller offers one item 706 in main slot
-6 at a fixed price of 30 gold. The buyer must have that slot free. Both receive
-the same terms and server-generated operation ID. Only the buyer accepts.
-Each live participant confirms once. Closing a session before the second
-confirmation cancels the pending offer. After both confirmations, the existing
-runtime trade commit decides the result even if the TCP receipt is lost.
-
-The probe disconnects a seller after one confirmation, checks the item on
-reentry, rejects the old operation ID and repeats confirmation after success.
-Fresh SQL readback requires one ledger entry, one transferred item, balances
-130 and 70, and the material counts intact. This private
-two-player route supports one pending offer, no negotiation or automatic
-expiry, and uses lab_trade commands rather than a retail client protocol.
+[Original World exchange tests](world-transport-reuse.md#player-trade)
+cover disconnect, completion and SQL conservation. The local host no
+longer embeds the trade migration or negotiates private offers.
 
 ## Foundation 41.12 — NPC shop coverage
 
 The lab keeps guide 602 for map visibility. It has no shop, price list
-or receipt table. The player trade leaves the buyer with 70 gold and the
-seller with 130. Both balances are checked in SQL. The original World
+or receipt table. The original World
 [shop tests](world-transport-reuse.md#npc-shop) cover buy and sell packets.
 
 ## Foundation 41.13 — Chat coverage

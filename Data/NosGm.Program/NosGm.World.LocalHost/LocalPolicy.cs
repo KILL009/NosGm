@@ -67,7 +67,7 @@ internal class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
     public ValueTask ClosedAsync(ModernTcpConnection connection, TcpCloseReason reason, Result releaseResult)
     {
         FinishEntry();
-        return screen == null ? ValueTask.CompletedTask : screen.MapPackets.LeaveAsync();
+        return ValueTask.CompletedTask;
     }
 
     public ReadOnlyMemory<byte> EncodeMapUpdate(WorldMapUpdate update)

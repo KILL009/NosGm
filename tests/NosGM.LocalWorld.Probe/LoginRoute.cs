@@ -223,7 +223,7 @@ internal static class LoginRoute
                 if (index == 0)
                 {
                     Check(await ReadPacket(client) == (expectedX == 0
-                        ? "ivn 1 2.705.11.0 3.705.14.0 6.706.1.0" : "ivn 1 3.705.20.0 4.705.3.0 6.706.1.0"), "material snapshot");
+                        ? "ivn 1 2.705.11.0 3.705.14.0" : "ivn 1 3.705.20.0 4.705.3.0"), "material snapshot");
                     Check(await ReadPacket(client) == "ivn 8 0.302.1.0 2.301.1.0 15.303.1.0",
                         "SQL worn inventory");
                 }
@@ -354,27 +354,9 @@ internal static class LoginRoute
             await Command(first, a.Session, "50 lab_delete 4 5 1", "ivn 1 5.705.1.0", "lab_rev 5");
             await Command(first, a.Session, "51 lab_delete 4 5 1", "cancel 2 0");
             await Command(first, a.Session, "52 lab_delete 5 5 1", "ivn 1 5.-1.0.0", "lab_rev 6");
-            async Task<string> Invite(TcpClient seller, int session, int number)
-            {
-                await Command(seller, session, $"{number} lab_trade invite {observerId}");
-                string offer = await ReadPacket(seller);
-                string[] parts = offer.Split(' ');
-                Check(parts.Length == 7 && Guid.TryParseExact(parts[1], "N", out _) &&
-                    offer == $"trade_offer {parts[1]} {selectedId} {observerId} 706 1 30" &&
-                    await ReadPacket(observer) == offer, "same immutable offer on both connections");
-                return parts[1];
-            }
-            string oldDeal = await Invite(first, a.Session, 53);
-            await Command(first, a.Session, $"54 lab_trade confirm {oldDeal}", "cancel 2 0");
-            await Command(observer, b.Session, $"13 lab_trade accept {oldDeal}", $"trade_accepted {oldDeal}");
-            Check(await ReadPacket(first) == $"trade_accepted {oldDeal}", "buyer accepted");
-            await Command(first, a.Session, $"55 lab_trade confirm {oldDeal}", $"trade_wait {oldDeal}");
-            await Command(first, a.Session, $"56 lab_trade confirm {oldDeal}", "cancel 2 0");
             first.Close();
-            var exits = new[] { await ReadPacket(observer), await ReadPacket(observer), await ReadPacket(observer) };
-            Check(exits.Count(x => x == $"trade_closed {oldDeal}") == 1 &&
-                exits.Where(x => x.StartsWith("out ", StringComparison.Ordinal)).SequenceEqual(
-                    new[] { "out 2 2000001", $"out 1 {selectedId}" }), "disconnect cancels offer, pet before owner");
+            Check(await ReadPacket(observer) == "out 2 2000001" &&
+                await ReadPacket(observer) == $"out 1 {selectedId}", "disconnect removes pet before owner");
             await released(0, a.Session);
             var next = await SignIn(0, await Request(0));
             Check(next.Session != a.Session, "fresh session");
@@ -384,27 +366,17 @@ internal static class LoginRoute
             Check(await ReadPacket(observer) == Pet(1), "pet rejoins with owner");
             await Command(returning, next.Session, "5 lab_move 5 4 2 1", "cancel 2 0");
             await Command(returning, next.Session, "6 lab_delete 5 4 1", "cancel 2 0");
-            string deal = await Invite(returning, next.Session, 7);
-            Check(oldDeal != deal, "new offer after disconnect");
-            await Command(observer, b.Session, $"14 lab_trade confirm {oldDeal}", "cancel 2 0");
-            await Command(observer, b.Session, $"15 lab_trade accept {deal}", $"trade_accepted {deal}");
-            Check(await ReadPacket(returning) == $"trade_accepted {deal}", "accepted on fresh session");
-            await Command(returning, next.Session, $"8 lab_trade confirm {deal}", $"trade_wait {deal}");
-            await Command(observer, b.Session, $"16 lab_trade confirm {deal}", $"trade_done {deal} 70", "ivn 1 6.706.1.0");
-            Check(await ReadPacket(returning) == $"trade_done {deal} 130" &&
-                await ReadPacket(returning) == "ivn 1 6.-1.0.0", "seller paid once");
-            await Command(observer, b.Session, $"17 lab_trade confirm {deal}", "cancel 2 0");
             await returning.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(next.Session,
-                "9 game_start"), ct);
+                "7 game_start"), ct);
             await ExpectClosed(returning, "duplicate game_start");
             Check(await ReadPacket(observer) == "out 2 2000001" &&
                 await ReadPacket(observer) == $"out 1 {selectedId}", "duplicate start removes pet and owner");
             returning.Close();
             await released(0, next.Session);
             for (int x = 1; x <= 6; x++)
-                await Command(observer, b.Session, $"{17 + x} walk {x} 1 0 10",
+                await Command(observer, b.Session, $"{12 + x} walk {x} 1 0 10",
                     $"mv 1 {observerId} {x} 1 10", $"cond 1 {observerId} 0 0 10");
-            await Command(observer, b.Session, "24 walk 6 2 0 10", $"mv 1 {observerId} 6 2 10",
+            await Command(observer, b.Session, "19 walk 6 2 0 10", $"mv 1 {observerId} 6 2 10",
                 $"cond 1 {observerId} 0 0 10");
             Check(link.Connections > 0, "private Login used authenticated RPC");
             await link.DisconnectAsync();
@@ -422,7 +394,6 @@ internal static class LoginRoute
             Check(world.ExitCode == 0 && positions.Contains($"SLOT {rows[0].Id} 1 1 0") &&
                 positions.Contains($"SLOT {rows[0].Id} 0 0 0") && positions.Contains($"SLOT {rows[1].Id} 0 6 2"),
                 "both positions saved independently and unused slot unchanged");
-            Console.WriteLine("[PASS] 41.11 trade disconnect, bilateral confirmation, replay, one SQL trade and 130+70 gold.");
             Console.WriteLine("[PASS] 41.10 concurrent writers, merge, move, split, delete, replay and SQL balance 25-2=23.");
             Console.WriteLine("[PASS] 41.9 inventory snapshots and material ownership.");
             await released(1, b.Session);

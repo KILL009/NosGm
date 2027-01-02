@@ -1112,9 +1112,13 @@ try {
             $db = $audit.Database.Connection
             $db.Open()
             $query = $db.CreateCommand()
-            $query.CommandText = 'SELECT OperationId FROM dbo.TradeOperation'
+            $query.CommandText = 'SELECT OperationId, FirstCharacterId, SecondCharacterId,
+                FirstGoldBefore, FirstGoldAfter, SecondGoldBefore, SecondGoldAfter FROM dbo.TradeOperation'
             $reader = $query.ExecuteReader()
-            if (!$reader.Read() -or $reader.GetGuid(0) -ne $operation -or $reader.Read()) { throw 'Expected one committed exchange' }
+            if (!$reader.Read() -or $reader.GetGuid(0) -ne $operation -or
+                $reader.GetInt64(1) -ne $peerId -or $reader.GetInt64(2) -ne $witnessId -or
+                $reader.GetInt64(3) -ne 100 -or $reader.GetInt64(4) -ne 70 -or
+                $reader.GetInt64(5) -ne 100 -or $reader.GetInt64(6) -ne 130 -or $reader.Read()) { throw 'Expected one committed exchange' }
             $reader.Close()
         } finally { $audit.Dispose() }
         $units = @(foreach ($ownerId in $witnessId,$peerId,$heroId) {

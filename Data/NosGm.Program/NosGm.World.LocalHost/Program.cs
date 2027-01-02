@@ -175,8 +175,6 @@ try
                             Item = definition, ItemVNum = vnum, Type = InventoryType.Wear, Slot = (short)slot,
                             Design = 7, Amount = 1 });
                     }
-                    var observer = db.Character.Single(c => c.Name == "LabHero001");
-                    LocalTrade.Seed(db, hero, observer);
                     LocalStacks.SeedStacks(db, hero);
                     Equip(301, EquipmentType.Hat);
                     Equip(302, EquipmentType.MainWeapon);
@@ -295,13 +293,12 @@ try
         }
         await using var combat = sqlLogin ? new LocalCombat(actors, catalogView.MonsterId, new LocalStacks(Open, actors)) : null;
         if (sqlLogin) await combat.Stacks.CheckContentionAsync(catalogView.OwnerId);
-        var trade = sqlLogin ? new LocalTrade(Open, actors) : null;
         IModernTcpSession Source(ModernTcpConnection socket)
         {
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
             if (sqlLogin)
             {
-                var packets = new LocalMapPackets(roster, combat, catalogView, trade);
+                var packets = new LocalMapPackets(roster, combat, catalogView);
                 return ModernWorldAdmissionSessions.Create(socket, id, scope, authority,
                     new LocalEntityPolicy(accounts, new LocalCharacterScreen(Open, packets), actors), timing);
             }
@@ -519,7 +516,6 @@ try
                     using var db = Open();
                     if (sqlLogin)
                     {
-                        LocalTrade.Verify(db, catalogView.OwnerId);
                         var stacks = db.ItemInstance.Where(i => i.ItemVNum == LocalStacks.Material).OrderBy(i => i.Slot).ToArray();
                         if (stacks.Length != 2 || stacks.Any(i => i.CharacterId != catalogView.OwnerId || i.Type != InventoryType.Main) ||
                             stacks[0].Slot != 3 || stacks[0].Amount != 20 || stacks[1].Slot != 4 || stacks[1].Amount != 3 ||

@@ -36,7 +36,7 @@ Transport negotiation by itself grants no access.
 | Admission, character list and map | ClientSession, existing entry and selection handlers | LocalPolicy, LocalCharacterScreen, ModernWorldSessionAdmission and LocalMapPackets implement a separate synthetic route. Never register them on the original manager. |
 | Movement, AI, skills, combat | WalkPacketHandler, UseSkillPacketHandler, original GameObject runtime | WorldMapEntityRuntime, WorldMapPresence and LocalCombat exercise a disposable map. Retire scenarios once original handlers pass movement, death and reconnect checks. |
 | XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | LocalStacks retains private bag snapshots and revision tests. XP and loot use the original handlers. |
-| Trade | ExchangeRequestPacketHandler and existing trade commit service | LocalTrade duplicates negotiation only. Keep SQL conservation tests and migrate their driver. |
+| Trade | ExchangeRequestPacketHandler and existing trade commit service | Original TCP handlers drive the SQL conservation test. The lab negotiation is retired. |
 | NPC shops | BuyPacketHandler and SellPacketHandler | The private shop and receipt simulation have been removed. Test the original handlers on both transports. |
 | Chat and groups | SayPacketHandler, WhisperPacketHandler, GroupSayPacketHandler, Group, PinvPacketHandler, PJoinPacketHandler, PLeavePacketHandler | The private chat hub is retired. Use original World broadcasts and Master whispers. |
 
@@ -235,3 +235,16 @@ after logout. Both remaining clients must receive that final notice.
 This tests server announcements within one World, not a player command
 for global chat. Cross-world delivery, blacklists and moderation are
 outside this test.
+
+## Player trade
+
+The three-client World test applies the existing TradeOperation migration
+to a disposable LocalDB catalog. A seller offers one item through req_exc
+and exc_list. The first buyer disconnects after the seller confirms.
+A late confirmation before a new offer must not complete that exchange.
+A different buyer then offers 30 gold and both sides confirm. Both clients
+must receive exc_close 1. A repeated confirmation after completion must
+leave one operation, the original item ID with the buyer and balances of
+130 and 70 before and after logout. Both listeners use the existing
+TradeCommitService. The original confirmation packet carries no operation
+ID, so this does not test a delayed confirmation during another open offer.
