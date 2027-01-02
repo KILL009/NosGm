@@ -7,14 +7,17 @@ line-by-line review of the 108 DAL changes or a production migration.
 ## Transport boundary
 
 The existing Framework World can explicitly call
-`NetworkManager<WorldCryptography>.StartLoopbackWorld(port, packetHandler)`
+`NetworkManager<WorldCryptography>.StartLoopbackWorld(port, packetHandler, sessionLimit)`
 instead of constructing its SCS listener in an isolated process. The factory
 binds IPv4 loopback only. Use the same World handler type as the existing host.
 It must not run beside another manager in the same process because session
 and game services have shared static state. Default startup is unchanged. For an isolated original World process only,
 set NOSGM_LAB_WORLD_TRANSPORT=modern-loopback with the configured IP
 127.0.0.1 and a session limit from 1 through 128. Invalid settings reject
-startup. Unset the variable to return to SCS. Use a disposable environment
+startup. The TCP listener and Master registration use the same configured
+limit. A socket occupies a slot before authentication until its worker exits.
+The two-argument factory retains the original ceiling of 128 for callers
+without an explicit limit. Unset the variable to return to SCS. Use a disposable environment
 for all services. The switch changes the listener only and does not isolate
 the configured database, Master or plugins.
 
@@ -34,7 +37,7 @@ Transport negotiation by itself grants no access.
 | --- | --- | --- |
 | Login, RPC, SQL, packet guards, pathfinding, telemetry | Original auth checks, shared contracts, DAL, Core and PathFinder | Preserve regression infrastructure. These are not parallel World gameplay handlers. |
 | Admission, character list and map | ClientSession, existing entry and selection handlers | LocalPolicy, LocalCharacterScreen, and ModernWorldSessionAdmission implement a separate synthetic route. Never register them on the original manager. |
-| Movement, AI, skills, combat | WalkPacketHandler, UseSkillPacketHandler, original GameObject runtime | The Login lab checks entity navigation only. Original World handles attacks, damage and respawn. |
+| Movement, AI, skills, combat | WalkPacketHandler, UseSkillPacketHandler, original GameObject runtime | The Login lab checks player positions only. Original World handles attacks, damage and respawn. |
 | XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | Only original World loads equipment for the admission tests. |
 | Trade | ExchangeRequestPacketHandler and existing trade commit service | Original TCP handlers drive the SQL conservation test. The lab negotiation is retired. |
 | NPC shops | BuyPacketHandler and SellPacketHandler | The private shop and receipt simulation have been removed. Test the original handlers on both transports. |

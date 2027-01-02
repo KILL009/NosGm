@@ -17,18 +17,23 @@ namespace NosGm.GameObject
         #region Instantiation
 
         public NetworkManager(string ipAddress, int port, Type packetHandler, Type fallbackEncryptor,
-            bool isWorldServer) : this(ipAddress, port, packetHandler, fallbackEncryptor, isWorldServer, false) { }
+            bool isWorldServer) : this(ipAddress, port, packetHandler, fallbackEncryptor, isWorldServer, null) { }
 
         // Explicit integration entry point only. Existing listeners keep their configuration.
-        public static NetworkManager<EncryptorT> StartLoopbackWorld(int port, Type packetHandler)
+        public static NetworkManager<EncryptorT> StartLoopbackWorld(int port, Type packetHandler) =>
+            StartLoopbackWorld(port, packetHandler, 128);
+
+        public static NetworkManager<EncryptorT> StartLoopbackWorld(int port, Type packetHandler, int sessionLimit)
         {
+            if (sessionLimit < 1 || sessionLimit > 128)
+                throw new ArgumentOutOfRangeException(nameof(sessionLimit), "Expected 1 to 128 local connections.");
             if (typeof(EncryptorT) != typeof(WorldCryptography) || port < 1 || port > 65535 || packetHandler == null)
                 throw new ArgumentException("A World encryptor, handler and valid local port are required.");
-            return new NetworkManager<EncryptorT>("127.0.0.1", port, packetHandler, null, true, true);
+            return new NetworkManager<EncryptorT>("127.0.0.1", port, packetHandler, null, true, sessionLimit);
         }
 
         private NetworkManager(string ipAddress, int port, Type packetHandler, Type fallbackEncryptor,
-            bool isWorldServer, bool modern) : base(packetHandler, isWorldServer)
+            bool isWorldServer, int? modernLimit) : base(packetHandler, isWorldServer)
         {
             _listeningPort = port;
             _encryptor = (EncryptorT)Activator.CreateInstance(typeof(EncryptorT));
@@ -36,10 +41,10 @@ namespace NosGm.GameObject
             if (fallbackEncryptor != null)
                 _fallbackEncryptor = (CryptographyBase)Activator.CreateInstance(fallbackEncryptor);
 
-            if (modern)
+            if (modernLimit.HasValue)
             {
                 _modern = new ModernTcpServer(new IPEndPoint(IPAddress.Loopback, port), true,
-                    128, 1024, 1024 * 1024, TimeSpan.FromSeconds(10),
+                    modernLimit.Value, 1024, 1024 * 1024, TimeSpan.FromSeconds(10),
                     connection => new WorldNetworkClient(connection, AddSession, RemoveSession));
                 return;
             }

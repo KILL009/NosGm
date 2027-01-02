@@ -208,7 +208,18 @@ $assembly.GetType("NosGm.Core.PacketFactory", $true).GetMethod("Initialize").Mak
 $reserve = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $reserve.Start()
 try { $port = $reserve.LocalEndpoint.Port } finally { $reserve.Stop() }
-$manager = $managerType.GetMethod("StartLoopbackWorld").Invoke($null, @([int]$port, $entry))
+$startWorld = $managerType.GetMethod("StartLoopbackWorld", [type[]]@([int],[type],[int]))
+foreach ($invalidLimit in @(0,129)) {
+    try {
+        $unexpected = $startWorld.Invoke($null, @([int]$port, $entry, $invalidLimit))
+        $unexpected.StopServer()
+        throw "World accepted an invalid session limit"
+    } catch {
+        if ($_.Exception.GetBaseException() -isnot [ArgumentOutOfRangeException]) { throw }
+    }
+}
+$manager = $startWorld.Invoke($null, @([int]$port, $entry, 1))
+$listener = $managerType.GetField("_modern", [Reflection.BindingFlags]"NonPublic,Instance").GetValue($manager)
 $probe = [Net.Sockets.TcpClient]::new()
 try {
     $sessions = $managerType.BaseType.GetField("_sessions", [Reflection.BindingFlags]"NonPublic,Instance").GetValue($manager)
@@ -238,6 +249,19 @@ try {
     if ($session.SessionId -ne 12 -or $session.IsAuthenticated -or $session.HasSelectedCharacter) {
         throw "Original ClientSession did not negotiate the unauthenticated parameter"
     }
+    # A pending handshake occupies the only slot, even before Master admission.
+    $extra = [Net.Sockets.TcpClient]::new()
+    try {
+        $extra.Connect([Net.IPAddress]::Loopback, $port)
+        $timer.Restart()
+        while ($listener.RejectedConnections -eq 0 -and $timer.Elapsed.TotalSeconds -lt 5) {
+            Start-Sleep -Milliseconds 20
+        }
+        if ($listener.RejectedConnections -ne 1 -or $listener.ActiveConnections -ne 1 -or
+            $sessions.Count -ne 1 -or ![object]::ReferenceEquals(@($sessions.Values)[0], $session)) {
+            throw "World connection limit did not preserve the original session"
+        }
+    } finally { $extra.Dispose() }
     # Feed a refused RPC result to the compiled session. No account is registered
     # with a live Master and no credentials or authenticated state are needed.
     $complete = $session.GetType().GetMethod("CompleteAccountRegistration", [Reflection.BindingFlags]"NonPublic,Instance")
@@ -271,10 +295,23 @@ try {
     $lastId = $session.GetType().GetField("_lastPacketId", [Reflection.BindingFlags]"NonPublic,Instance")
     if ($lastId.GetValue($session) -ne 2 -or $session.IsAuthenticated -or $session.HasSelectedCharacter -or
         $null -ne $entryWait.GetValue($session)) { throw "Incomplete World entry was not rejected after assembly" }
+    $timer.Restart()
+    while ($listener.ActiveConnections -ne 0 -and $timer.Elapsed.TotalSeconds -lt 5) {
+        Start-Sleep -Milliseconds 20
+    }
+    if ($listener.ActiveConnections -ne 0 -or !$sessions.IsEmpty) { throw "World slot was not released" }
+    $replacement = [Net.Sockets.TcpClient]::new()
+    try {
+        $replacement.Connect([Net.IPAddress]::Loopback, $port)
+        $timer.Restart()
+        while ($sessions.IsEmpty -and $timer.Elapsed.TotalSeconds -lt 5) { Start-Sleep -Milliseconds 20 }
+        if ($sessions.Count -ne 1 -or $listener.RejectedConnections -ne 1 -or
+            [object]::ReferenceEquals(@($sessions.Values)[0], $session)) { throw "World slot not reusable" }
+    } finally { $replacement.Dispose() }
+    Write-Host "[PASS] World TCP session limit: invalid bounds, overflow, disconnect and reuse."
     Write-Host "[PASS] Original World entry assembled fragmented and combined frames and refused incomplete account data."
 } finally {
     $probe.Dispose()
-    $listener = $managerType.GetField("_modern", [Reflection.BindingFlags]"NonPublic,Instance").GetValue($manager)
     if (-not $listener.StopAsync().Wait(10000)) { throw "Original World did not drain within 10 seconds" }
     $manager.StopServer()
 }

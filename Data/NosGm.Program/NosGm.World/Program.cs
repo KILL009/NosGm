@@ -220,17 +220,17 @@ namespace NosGm.World
             NetworkManager<WorldCryptography> networkManager = null;
 
             string ipAddress = ServerConfiguration.IPAddress;
+            int sessionLimit = ServerConfiguration.SessionLimit;
             bool labTcp = Environment.GetEnvironmentVariable("NOSGM_LAB_WORLD_TRANSPORT") == "modern-loopback";
-            if (labTcp && (ipAddress != "127.0.0.1" || ServerConfiguration.SessionLimit < 1 ||
-                ServerConfiguration.SessionLimit > 128))
-                throw new InvalidOperationException("Local TCP requires 127.0.0.1 and a session limit of 1 to 128.");
+            if (labTcp && ipAddress != "127.0.0.1")
+                throw new InvalidOperationException("Local TCP requires 127.0.0.1.");
 
         portloop:
             try
             {
                 if (labTcp)
                 {
-                    networkManager = NetworkManager<WorldCryptography>.StartLoopbackWorld(_port, typeof(Act4Handler));
+                    networkManager = NetworkManager<WorldCryptography>.StartLoopbackWorld(_port, typeof(Act4Handler), sessionLimit);
                     Logger.Info("World listening on local TCP with original packet handlers.");
                 }
                 else
@@ -262,7 +262,6 @@ namespace NosGm.World
             Logger.Info($"[WORLD_POLICY] Group={WorldPolicyConfiguration.ServerGroup} Mode={WorldPolicyConfiguration.WorldMode} " +
                         $"NormalEXP={!WorldPolicyConfiguration.DisableNormalExperience} " +
                         $"HeroEXP={!WorldPolicyConfiguration.DisableHeroExperience} Port={_port}");
-            int sessionLimit = ServerConfiguration.SessionLimit;
             var newChannelId = CommunicationServiceClient.Instance.RegisterWorldServer(new SerializableWorldServer(ServerManager.Instance.WorldId, ipAddress, _port, sessionLimit,ServerManager.Instance.ServerGroup));
             if (newChannelId.HasValue)
             {

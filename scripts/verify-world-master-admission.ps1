@@ -332,7 +332,8 @@ try {
     $rpc.add_MessageSentToCharacter($whisperHandler)
     $state.CharacterScreenSessions = [Activator]::CreateInstance($state.GetType().GetProperty('CharacterScreenSessions').PropertyType)
     $port = Get-FreePort
-    $registration = [NosGm.Master.Library.Data.SerializableWorldServer]::new($state.WorldId,'127.0.0.1',$port,3,'AdmissionTest')
+    $sessionLimit = 3
+    $registration = [NosGm.Master.Library.Data.SerializableWorldServer]::new($state.WorldId,'127.0.0.1',$port,$sessionLimit,'AdmissionTest')
     if (-not $rpc.RegisterWorldServer($registration)) { throw 'Master refused World registration' }
 
     $packet = $packets.GetType('NosGm.Packets.Packets.ClientPackets.NosGmEntryPointPacket',$true)
@@ -342,7 +343,7 @@ try {
     if ($legacy) {
         $manager = [Activator]::CreateInstance($type,[object[]]@('127.0.0.1',[int]$port,$handler,$null,$true))
     } else {
-        $manager = $type.GetMethod('StartLoopbackWorld').Invoke($null,@([int]$port,$handler))
+        $manager = $type.GetMethod('StartLoopbackWorld',[type[]]@([int],[type],[int])).Invoke($null,@([int]$port,$handler,$sessionLimit))
     }
     $flags = [Reflection.BindingFlags]'NonPublic,Instance'
     $sessions = $type.BaseType.GetField('_sessions',$flags).GetValue($manager)
