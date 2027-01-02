@@ -295,15 +295,13 @@ try
         }
         await using var combat = sqlLogin ? new LocalCombat(actors, catalogView.MonsterId, new LocalStacks(Open, actors)) : null;
         if (sqlLogin) await combat.Stacks.CheckContentionAsync(catalogView.OwnerId);
-        if (sqlLogin) await LocalChat.VerifyAsync();
-        var chat = sqlLogin ? new LocalChat(TimeProvider.System) : null;
         var trade = sqlLogin ? new LocalTrade(Open, actors) : null;
         IModernTcpSession Source(ModernTcpConnection socket)
         {
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
             if (sqlLogin)
             {
-                var packets = new LocalMapPackets(roster, combat, catalogView, trade, chat);
+                var packets = new LocalMapPackets(roster, combat, catalogView, trade);
                 return ModernWorldAdmissionSessions.Create(socket, id, scope, authority,
                     new LocalEntityPolicy(accounts, new LocalCharacterScreen(Open, packets), actors), timing);
             }

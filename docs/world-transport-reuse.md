@@ -38,7 +38,7 @@ Transport negotiation by itself grants no access.
 | XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | LocalStacks retains private bag snapshots and revision tests. XP and loot use the original handlers. |
 | Trade | ExchangeRequestPacketHandler and existing trade commit service | LocalTrade duplicates negotiation only. Keep SQL conservation tests and migrate their driver. |
 | NPC shops | BuyPacketHandler and SellPacketHandler | The private shop and receipt simulation have been removed. Test the original handlers on both transports. |
-| Chat and groups | SayPacketHandler, WhisperPacketHandler, GroupSayPacketHandler, Group, PinvPacketHandler, PJoinPacketHandler, PLeavePacketHandler | LocalChat retains only channel delivery. No second party implementation. Preserve privacy and rate checks when switching tests. |
+| Chat and groups | SayPacketHandler, WhisperPacketHandler, GroupSayPacketHandler, Group, PinvPacketHandler, PJoinPacketHandler, PLeavePacketHandler | The private chat hub is retired. Use original World broadcasts and Master whispers. |
 
 ## Evidence required for cutover
 
@@ -219,7 +219,7 @@ map registries and checks that a message from a separate instance does
 not reach the observer before the same-map reply. This tests routing,
 not portal transitions. Both transports exercise independent SayRequests
 counts and their timed reset without triggering a penalty. The private
-map route is retired. Private channel tests retain their own four-attempt budget, which is not a World moderation policy.
+map route is retired. The lab-only four-attempt budget is retired.
 
 ## Whispers
 
@@ -228,6 +228,10 @@ Master RPC callback. A missing name must yield the sender copy and the
 offline notice without delivering the copy to the other client. After
 reconnect, both players exchange whispers and verify the exact spk frames
 on both sockets. After logout, a whisper to the existing SQL character must
-also return the offline notice. Master still uses SCS. This two-client
-test does not establish isolation from a third online player, cross-world
-delivery, blacklist handling or moderation. The lab pm route is retired.
+also return the offline notice. Master still uses SCS. A third TCP client joins
+before reconnect. All three must receive an initial ServerManager broadcast.
+The third socket must contain no spk frame before the second broadcast
+after logout. Both remaining clients must receive that final notice.
+This tests server announcements within one World, not a player command
+for global chat. Cross-world delivery, blacklists and moderation are
+outside this test.

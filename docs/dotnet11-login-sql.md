@@ -78,7 +78,7 @@ The two-player test checks mv in both directions, server speed even when
 the request claims 99, private cond, a private tp correction for an
 out-of-bounds destination, and independent SQL positions after reconnect
 and shutdown. PacketInspector expects 14 Login frames (5 replies, 9 denials)
-and 110 World frames including 43 walk requests, one before game_start.
+and 104 World frames including 43 walk requests, one before game_start.
 
 ## Foundation 41.6 — Private entity movement
 
@@ -174,22 +174,8 @@ or receipt table. The player trade leaves the buyer with 70 gold and the
 seller with 130. Both balances are checked in SQL. The original World
 [shop tests](world-transport-reuse.md#npc-shop) cover buy and sell packets.
 
-## Foundation 41.13 — Private chat
+## Foundation 41.13 — Chat coverage
 
-Only the SQL Login policy opts into lab_chat after game_start. Map chat is tested in
-original World. Channel delivery includes every
-connected character in the channel hub. Whispers use original World and Master.
-The private router rejects the retired pm command.
-The server supplies the sender ID from the current combat handle.
-
-The private wire accepts 1–80 printable ASCII characters without surrounding
-spaces. One rolling budget per character allows four attempts in ten seconds,
-including malformed requests and retired commands. Rejoining the same host
-retains that budget. The fixed lab roster bounds the timestamp queues.
-The router keeps no chat history. It does not provide offline delivery,
-cross-process routing, moderation tools or retail client support.
-
-A deterministic in-process check covers three recipients, retired map command rejection, an
-isolated channel, stale departure, reconnect and clock expiry. The two-player
-TCP probe checks sender identity, retired whisper rejection and channel
-delivery, invalid input, offline refusal and burst limiting.
+The private chat router, commands and four-attempt lab budget are retired.
+The [original World tests](world-transport-reuse.md#whispers) exercise
+map chat, Master whispers and server broadcasts.

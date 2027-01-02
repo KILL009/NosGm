@@ -38,11 +38,6 @@ namespace NosGm.World.Runtime
         bool TryAttack(string orderedFrame);
     }
 
-    public interface IModernChatInput
-    {
-        ValueTask<bool> ChatAsync(string frame, CancellationToken token);
-    }
-
     public interface IModernInventoryInput
     {
         ValueTask<bool> InventoryAsync(ModernTcpConnection connection, string frame, CancellationToken token);
@@ -297,12 +292,6 @@ namespace NosGm.World.Runtime
 
             if (Live(Reserved, token) && _targets != null && _policy is IModernCombatInput combat &&
                 packet.Length <= 48 && combat.TryAttack(packet)) return;
-
-            int split = packet.IndexOf(' ');
-            if (Live(Reserved, token) && _targets != null && _policy is IModernChatInput chat &&
-                packet.Length <= 128 && split > 0 &&
-                packet.AsSpan(split + 1).StartsWith("lab_chat ", StringComparison.Ordinal) &&
-                await chat.ChatAsync(packet, token).ConfigureAwait(false)) return;
 
             if (Live(Reserved, token) && _targets != null && _policy is IModernInventoryInput inventory &&
                 packet.Length <= 64 && await inventory.InventoryAsync(connection, packet, token).ConfigureAwait(false)) return;

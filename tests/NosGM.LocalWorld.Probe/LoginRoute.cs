@@ -394,11 +394,8 @@ internal static class LoginRoute
             Check(await ReadPacket(returning) == $"trade_done {deal} 130" &&
                 await ReadPacket(returning) == "ivn 1 6.-1.0.0", "seller paid once");
             await Command(observer, b.Session, $"17 lab_trade confirm {deal}", "cancel 2 0");
-            await Command(returning, next.Session, "9 lab_chat channel hello channel",
-                $"chat channel {selectedId} hello channel");
-            Check(await ReadPacket(observer) == $"chat channel {selectedId} hello channel", "channel chat after reentry");
             await returning.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(next.Session,
-                "10 game_start"), ct);
+                "9 game_start"), ct);
             await ExpectClosed(returning, "duplicate game_start");
             Check(await ReadPacket(observer) == "out 2 2000001" &&
                 await ReadPacket(observer) == $"out 1 {selectedId}", "duplicate start removes pet and owner");
@@ -409,11 +406,6 @@ internal static class LoginRoute
                     $"mv 1 {observerId} {x} 1 10", $"cond 1 {observerId} 0 0 10");
             await Command(observer, b.Session, "24 walk 6 2 0 10", $"mv 1 {observerId} 6 2 10",
                 $"cond 1 {observerId} 0 0 10");
-            await Command(observer, b.Session, $"25 lab_chat pm {selectedId} gone", "chat_error format");
-            await Command(observer, b.Session, "26 lab_chat fake forged", "chat_error format");
-            await Command(observer, b.Session, "27 lab_chat channel " + new string('a', 81), "chat_error format");
-            await Command(observer, b.Session, "28 lab_chat channel solo", $"chat channel {observerId} solo");
-            await Command(observer, b.Session, "29 lab_chat channel burst", "chat_error rate");
             Check(link.Connections > 0, "private Login used authenticated RPC");
             await link.DisconnectAsync();
             Check(await Exchange(await Request(0)) == null, "Login authority outage fails closed");
@@ -430,7 +422,6 @@ internal static class LoginRoute
             Check(world.ExitCode == 0 && positions.Contains($"SLOT {rows[0].Id} 1 1 0") &&
                 positions.Contains($"SLOT {rows[0].Id} 0 0 0") && positions.Contains($"SLOT {rows[1].Id} 0 6 2"),
                 "both positions saved independently and unused slot unchanged");
-            Console.WriteLine("[PASS] 41.13 channel, retired whisper rejection, reconnect, invalid messages and rate limit.");
             Console.WriteLine("[PASS] 41.11 trade disconnect, bilateral confirmation, replay, one SQL trade and 130+70 gold.");
             Console.WriteLine("[PASS] 41.10 concurrent writers, merge, move, split, delete, replay and SQL balance 25-2=23.");
             Console.WriteLine("[PASS] 41.9 inventory snapshots and material ownership.");

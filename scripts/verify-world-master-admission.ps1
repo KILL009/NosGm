@@ -76,9 +76,15 @@ try {
     $peer.RegistrationIP = '127.0.0.1'
     $peer.Language = 'en'
     $null = $context.Account.Add($peer)
+    $third = [NosGm.DAL.EF.Account]::new()
+    $third.Name = 'WitnessTest'
+    $third.Password = $hash
+    $third.RegistrationIP = '127.0.0.1'
+    $third.Language = 'en'
+    $null = $context.Account.Add($third)
     $null = $context.Account.Add($account)
     $null = $context.SaveChanges()
-    foreach ($slot in 0,1,2) {
+    foreach ($slot in 0,1,2,3) {
         $row = [NosGm.DAL.EF.Character]::new()
         $row.AccountId = $account.AccountId
         $row.Name = "SqlHero$slot"
@@ -96,6 +102,13 @@ try {
             $row.AccountId = $peer.AccountId
             $row.Name = 'SqlPeer'
             $row.MapX = 10
+            $row.Slot = 0
+            $row.State = 1
+        }
+        if ($slot -eq 3) {
+            $row.AccountId = $third.AccountId
+            $row.Name = 'SqlWitness'
+            $row.MapX = 12
             $row.Slot = 0
             $row.State = 1
         }
@@ -229,6 +242,7 @@ $server.Start()
 $manager = $null
 $whisperHandler = $null
 $observer = $null
+$witness = $null
 $socket = $null
 try {
     $rpc = [NosGm.Master.Library.Client.CommunicationServiceClient]::Instance
@@ -240,7 +254,7 @@ try {
     $rpc.add_MessageSentToCharacter($whisperHandler)
     $state.CharacterScreenSessions = [Activator]::CreateInstance($state.GetType().GetProperty('CharacterScreenSessions').PropertyType)
     $port = Get-FreePort
-    $registration = [NosGm.Master.Library.Data.SerializableWorldServer]::new($state.WorldId,'127.0.0.1',$port,2,'AdmissionTest')
+    $registration = [NosGm.Master.Library.Data.SerializableWorldServer]::new($state.WorldId,'127.0.0.1',$port,3,'AdmissionTest')
     if (-not $rpc.RegisterWorldServer($registration)) { throw 'Master refused World registration' }
 
     $packet = $packets.GetType('NosGm.Packets.Packets.ClientPackets.NosGmEntryPointPacket',$true)
@@ -295,7 +309,8 @@ try {
         [NosGm.GameObject.InstanceBag]::new(),$false,$true)
     # Compare encrypted frame prefixes, ignoring the variable chunk length.
     # Read whole frames so a partial or unrelated startup packet cannot match.
-    function Wait-Reply($inputStream,[string]$prefix,[string]$forbidden = '',[switch]$exact) {
+    function Wait-Reply($inputStream,[string]$prefix,[string]$forbidden = '',[switch]$exact,[switch]$rejectWhispers) {
+        if ($rejectWhispers) { $forbidden = 'spk ' }
         $excluded = if ($forbidden) { $codec.Encrypt($forbidden) }
         $expected = $codec.Encrypt($prefix)
         $inputStream.ReadTimeout = 5000
@@ -308,6 +323,9 @@ try {
                 $value = $inputStream.ReadByte()
                 if ($value -lt 0) { throw 'Truncated World reply' }
                 if ($value -eq 255) { break }
+                if ($echo -and $rejectWhispers -and $j -eq $excluded.Length - 1) {
+                    throw 'Third client received a private spk frame'
+                }
                 if ($echo -and ($j -ge $excluded.Length - 1 -or $excluded[$j] -ne $value)) { $echo = $false }
                 if ($j -lt $expected.Length - 1 -and $expected[$j] -ne $value) { $match = $false }
             }
@@ -358,16 +376,17 @@ try {
             throw "SQL pickup mismatch owner=$($owned.Count) observer=$($other.Count)"
         }
     }
-    foreach ($scenario in 'Inactive','BeforeMap','Observer','OnMap','Reconnect') {
+    foreach ($scenario in 'Inactive','BeforeMap','Observer','OnMap','Witness','Reconnect') {
         $slot = if ($scenario -eq 'Inactive') { 1 } else { 0 }
         $watching = $scenario -eq 'Observer'
-        $owner = if ($watching) { $peer } else { $account }
+        $joining = $scenario -eq 'Witness'
+        $owner = if ($joining) { $third } elseif ($watching) { $peer } else { $account }
         $id = $owner.AccountId
-        $sid = if ($watching) { 13 } elseif ($scenario -eq 'Reconnect') { 14 } else { 12 }
-        $spawnX = if ($watching) { 10 } elseif ($scenario -eq 'Reconnect') { 9 } else { 8 }
+        $sid = if ($joining) { 15 } elseif ($watching) { 13 } elseif ($scenario -eq 'Reconnect') { 14 } else { 12 }
+        $spawnX = if ($joining) { 12 } elseif ($watching) { 10 } elseif ($scenario -eq 'Reconnect') { 9 } else { 8 }
         $active = $dao.LoadBySlot($id,0)
         if ($active.MapX -ne $spawnX -or $active.MapY -ne 9) { throw "Unexpected SQL spawn for $scenario" }
-        $count = if ($null -ne $observer) { 2 } else { 1 }
+        $count = if ($null -ne $witness) { 3 } elseif ($null -ne $observer) { 2 } else { 1 }
         $socket = [Net.Sockets.TcpClient]::new()
         $socket.Connect([Net.IPAddress]::Loopback,$port)
         $socket.GetStream().Write([byte[]](1,0x50,(0x59+$sid),14),0,4)
@@ -424,7 +443,7 @@ try {
                 $session.Character.PositionX -ne $spawnX -or $session.Character.PositionY -ne 9 -or
                 $state.CharacterScreenSessions.Count -ne 0) { throw 'Active World selection or spawn location mismatch' }
         }
-        if ($scenario -in 'OnMap','Observer','Reconnect') {
+        if ($scenario -in 'OnMap','Observer','Witness','Reconnect') {
             $last = $session.GetType().GetField('_lastPacketId',$flags)
             $drain = $session.GetType().GetField('_receiveDrainScheduled',$flags)
             function Send-Command([int]$sequence,[string]$command,$sender=$session,$wire=$stream) {
@@ -457,6 +476,11 @@ try {
                 else { $index = 0 }
             }
             if ($index -ne $expectedMap.Length) { throw 'Missing World c_map reply' }
+            if ($joining) {
+                $witness = $socket
+                $witnessId = $active.CharacterId
+                continue
+            }
             if ($watching) {
                 $observer = $socket
                 $peerSession = $session
@@ -969,6 +993,13 @@ try {
             }
             if ($caster.SayRequests -or $target.SayRequests) { throw 'World say counters did not reset' }
 
+            # Bracket private traffic with original World-wide notices.
+            $noticeStart = 'info before whispers'
+            $state.Broadcast($noticeStart)
+            Wait-Reply $stream $noticeStart -Exact
+            Wait-Reply ($observer.GetStream()) $noticeStart -Forbidden $peerLine -Exact
+            Wait-Reply ($witness.GetStream()) $noticeStart -Exact
+
             # A sender copy precedes recipient lookup. It cannot prove delivery.
             $offlineInfo = [NosGm.GameObject.Helpers.UserInterfaceHelper]::GenerateInfo(
                 [NosGm.Core.Language]::Instance.GetMessageFromKey('USER_NOT_CONNECTED'))
@@ -986,7 +1017,7 @@ try {
             Wait-Reply $stream $answer -Exact
         }
         $socket.Dispose()
-        if ($count -eq 2) {
+        if ($count -ge 2) {
             $excludedLine = if ($scenario -eq 'Reconnect') { $peerLine } else { '' }
             Wait-Reply ($observer.GetStream()) "out 1 $($active.CharacterId)" -Forbidden $excludedLine
             if (!$peerSession.IsConnected -or $peerSession.Character.PositionX -ne 10) { throw 'Observer state changed' }
@@ -1008,11 +1039,18 @@ try {
     Send-Command ($peerSequence + 3) '/SqlHero0 offline now' $peerSession ($observer.GetStream())
     Wait-Reply ($observer.GetStream()) "spk 1 $peerId 5 SqlPeer offline now" -Exact
     Wait-Reply ($observer.GetStream()) $offlineInfo -Exact
+    $noticeEnd = 'info after whispers'
+    $state.Broadcast($noticeEnd)
+    Wait-Reply ($witness.GetStream()) $noticeEnd -RejectWhispers -Exact
+    Wait-Reply ($observer.GetStream()) $noticeEnd -Exact
+    $witness.Dispose()
     $observer.Dispose()
     $timer.Restart()
-    while (!$sessions.IsEmpty -or $null -ne $baseMap.GetSessionByCharacterId($peerId) -or
+    while (!$sessions.IsEmpty -or $null -ne $baseMap.GetSessionByCharacterId($witnessId) -or
+        $null -ne $state.GetSessionByCharacterId($witnessId) -or $rpc.IsAccountSessionRegistered($third.AccountId,15) -or
+        $null -ne $baseMap.GetSessionByCharacterId($peerId) -or
         $null -ne $state.GetSessionByCharacterId($peerId) -or $rpc.IsAccountSessionRegistered($peer.AccountId,13)) {
-        if ($timer.Elapsed.TotalSeconds -gt 15) { throw 'Observer teardown failed' }
+        if ($timer.Elapsed.TotalSeconds -gt 15) { throw 'Observer or witness teardown failed' }
         Start-Sleep -Milliseconds 100
     }
     if ($dao.LoadBySlot($peer.AccountId,0).MapX -ne 10) { throw 'Observer SQL position changed' }
@@ -1035,6 +1073,7 @@ try {
     }
     'WORLD_MASTER_ADMISSION_OK' 
 } finally {
+    if ($null -ne $witness) { $witness.Dispose() }
     if ($null -ne $observer) { $observer.Dispose() }
     if ($null -ne $socket) { $socket.Dispose() }
     if ($null -ne $manager) { $manager.StopServer() }
