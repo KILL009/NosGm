@@ -19,6 +19,20 @@ service ClusterCommunication {
       returns (CommunicationBooleanResponse);
   rpc ConnectAccount(ConnectAccountRequest)
       returns (CommunicationMutationResponse);
+  // Opt-in modern account admission. The permit and registration are checked
+  // together by the authority; legacy ConnectAccount semantics are unchanged.
+  rpc AdmitWorldAccount(AdmitWorldAccountRequest)
+      returns (CommunicationMutationResponse);
+  // A separate method makes older authorities reject transfers instead of
+  // silently treating them as ordinary release with preserved registration.
+  rpc BeginWorldTransfer(WorldTransferRequest)
+      returns (CommunicationMutationResponse);
+  rpc ReleaseWorldAccount(ReleaseWorldAccountRequest)
+      returns (CommunicationMutationResponse);
+  rpc PulseWorldAdmission(WorldAdmissionRequest)
+      returns (CommunicationMutationResponse);
+  rpc BindWorldAdmissionCharacter(WorldAdmissionCharacterRequest)
+      returns (CommunicationMutationResponse);
   rpc DisconnectAccount(DisconnectAccountRequest)
       returns (CommunicationMutationResponse);
   rpc PulseAccount(AccountSessionRequest)
@@ -26,6 +40,12 @@ service ClusterCommunication {
   rpc ConnectCharacter(CharacterWorldRequest)
       returns (CommunicationMutationResponse);
   rpc DisconnectCharacter(CharacterWorldRequest)
+      returns (CommunicationMutationResponse);
+  // Opt-in modern hosts use a fresh World ID on every boot. Older authorities
+  // must reject these calls instead of creating permanent channel entries.
+  rpc RegisterLeasedWorld(RegisterWorldServerRequest)
+      returns (RegisterWorldServerResponse);
+  rpc PulseWorldServer(WorldRequest)
       returns (CommunicationMutationResponse);
   rpc RegisterWorldServer(RegisterWorldServerRequest)
       returns (RegisterWorldServerResponse);
@@ -78,6 +98,52 @@ message ConnectAccountRequest {
   string world_id = 2;
   int64 account_id = 3;
   int32 session_id = 4;
+}
+
+message AdmitWorldAccountRequest {
+  RequestContext context = 1;
+  string world_id = 2;
+  int64 account_id = 3;
+  int32 session_id = 4;
+  string ip_address = 5;
+  string admission_id = 6;
+}
+
+message WorldTransferRequest {
+  RequestContext context = 1;
+  string world_id = 2;
+  int64 account_id = 3;
+  int32 session_id = 4;
+  string admission_id = 5;
+  string destination_world_id = 6;
+}
+
+message ReleaseWorldAccountRequest {
+  RequestContext context = 1;
+  string world_id = 2;
+  int64 account_id = 3;
+  int32 session_id = 4;
+  string admission_id = 5;
+  bool preserve_session_registration = 6;
+}
+
+// Exact modern lease. Character binding is an authority reservation only;
+// the trusted World must establish persistence ownership before invoking it.
+message WorldAdmissionRequest {
+  RequestContext context = 1;
+  string world_id = 2;
+  int64 account_id = 3;
+  int32 session_id = 4;
+  string admission_id = 5;
+}
+
+message WorldAdmissionCharacterRequest {
+  RequestContext context = 1;
+  string world_id = 2;
+  int64 account_id = 3;
+  int32 session_id = 4;
+  string admission_id = 5;
+  int64 character_id = 6;
 }
 
 message DisconnectAccountRequest {

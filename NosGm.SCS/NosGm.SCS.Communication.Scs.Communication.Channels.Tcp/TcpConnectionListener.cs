@@ -30,7 +30,7 @@ namespace NosGm.SCS.Communication.Scs.Communication.Channels.Tcp
 
         private void StartSocket()
         {
-            this._listenerSocket = new TcpListener(IPAddress.Any, this._endPoint.TcpPort);
+            this._listenerSocket = new TcpListener(this._endPoint.LoopbackOnly ? IPAddress.Loopback : IPAddress.Any, this._endPoint.TcpPort);
             this._listenerSocket.Start();
         }
 

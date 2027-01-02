@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -14,6 +16,19 @@ namespace NosGm.DAL.DAO
 {
     public class ShellEffectDAO : IShellEffectDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public ShellEffectDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public int CleanupDuplicateNonRuneEffects(long characterId, int maximumEffects = 15)
@@ -25,7 +40,7 @@ namespace NosGm.DAL.DAO
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 using (var transaction = context.Database.BeginTransaction())
                 {
                     IQueryable<Guid> characterSerials = context.ItemInstance
@@ -79,7 +94,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     List<ShellEffect> deleteEntities = context.ShellEffect
                         .Where(effect => effect.EquipmentSerialId == id && effect.IsRune == isRune)
@@ -90,6 +105,9 @@ namespace NosGm.DAL.DAO
                         context.ShellEffect.RemoveRange(deleteEntities);
                         context.SaveChanges();
                     }
+#if NET11_0_OR_GREATER
+                    else return DeleteResult.NotFound;
+#endif
 
                     return DeleteResult.Deleted;
                 }
@@ -103,9 +121,27 @@ namespace NosGm.DAL.DAO
 
         public ShellEffectDTO InsertOrUpdate(ShellEffectDTO shellEffect)
         {
+#if NET11_0_OR_GREATER
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                if (shellEffect == null) return null;
+                using var context = CreateContext();
+                using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
+                var pending = StageEffects(context, new List<ShellEffectDTO> { shellEffect }, shellEffect.EquipmentSerialId);
+                context.SaveChanges();
+                transaction.Commit();
+                PublishEffects(pending);
+                return shellEffect;
+            }
+            catch (Exception e)
+            {
+                Logger.Error(e);
+                return null;
+            }
+#else
+            try
+            {
+                using (var context = CreateContext())
                 {
                     long shellEffectId = shellEffect.ShellEffectId;
                     ShellEffect entity = context.ShellEffect.FirstOrDefault(c => c.ShellEffectId == shellEffectId);
@@ -121,10 +157,19 @@ namespace NosGm.DAL.DAO
                     e);
                 return shellEffect;
             }
+#endif
         }
 
         public void InsertOrUpdateFromList(List<ShellEffectDTO> shellEffects, Guid equipmentSerialId)
         {
+#if NET11_0_OR_GREATER
+            using var context = CreateContext();
+            using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
+            var pending = StageEffects(context, shellEffects, equipmentSerialId);
+            context.SaveChanges();
+            transaction.Commit();
+            PublishEffects(pending);
+#else
             try
             {
                 if (!shellEffects.Any())
@@ -132,7 +177,7 @@ namespace NosGm.DAL.DAO
                     return;
                 }
 
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     void InsertEffect(ShellEffectDTO shellEffect)
                     {
@@ -174,11 +219,12 @@ namespace NosGm.DAL.DAO
             {
                 Logger.Error(e);
             }
+#endif
         }
 
         public IEnumerable<ShellEffectDTO> LoadByEquipmentSerialId(Guid id, bool isRune)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<ShellEffectDTO>();
                 foreach (ShellEffect entity in context.ShellEffect
@@ -195,6 +241,14 @@ namespace NosGm.DAL.DAO
 
         public async Task InsertOrUpdateFromListAsync(List<ShellEffectDTO> shellEffects, Guid equipmentSerialId)
         {
+#if NET11_0_OR_GREATER
+            using var context = CreateContext();
+            using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
+            var pending = StageEffects(context, shellEffects, equipmentSerialId);
+            await context.SaveChangesAsync().ConfigureAwait(false);
+            transaction.Commit();
+            PublishEffects(pending);
+#else
             try
             {
                 if (!shellEffects.Any())
@@ -202,7 +256,7 @@ namespace NosGm.DAL.DAO
                     return;
                 }
 
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     async Task InsertAsync(ShellEffectDTO shellEffect)
                     {
@@ -245,6 +299,7 @@ namespace NosGm.DAL.DAO
             {
                 Logger.Error(e);
             }
+#endif
         }
 
         private static ShellEffectDTO Insert(ShellEffectDTO shellEffect, NosGmContext context)
@@ -266,6 +321,43 @@ namespace NosGm.DAL.DAO
 
             return ShellEffectMapper.ToShellEffectDTO(entity, shellEffect) ? shellEffect : null;
         }
+
+#if NET11_0_OR_GREATER
+        // Stage the whole batch before one SQL commit. Existing effect identities
+        // belong to their equipment serial; DTO identities are published after commit.
+        private static List<KeyValuePair<ShellEffectDTO, ShellEffect>> StageEffects(
+            NosGmContext context, List<ShellEffectDTO> effects, Guid equipmentSerialId)
+        {
+            if (effects == null) throw new ArgumentNullException(nameof(effects));
+            if (equipmentSerialId == Guid.Empty) throw new ArgumentException("Equipment serial is required.", nameof(equipmentSerialId));
+            var pending = new List<KeyValuePair<ShellEffectDTO, ShellEffect>>();
+            var seen = new HashSet<long>();
+            foreach (var dto in effects)
+            {
+                if (dto == null) throw new ArgumentException("Null effect in batch.", nameof(effects));
+                var id = dto.ShellEffectId;
+                if (id != 0 && !seen.Add(id)) throw new InvalidOperationException("Duplicate existing effect identity in batch.");
+                var entity = id == 0 ? null : context.ShellEffect.Find(id);
+                if (id != 0 && (entity == null || entity.EquipmentSerialId != equipmentSerialId))
+                    throw new InvalidOperationException("Effect identity does not belong to the selected equipment.");
+                if (entity == null)
+                {
+                    entity = new ShellEffect();
+                    context.ShellEffect.Add(entity);
+                }
+                if (!ShellEffectMapper.ToShellEffect(dto, entity))
+                    throw new ArgumentException("Unable to map effect.", nameof(effects));
+                entity.EquipmentSerialId = equipmentSerialId;
+                pending.Add(new KeyValuePair<ShellEffectDTO, ShellEffect>(dto, entity));
+            }
+            return pending;
+        }
+
+        private static void PublishEffects(List<KeyValuePair<ShellEffectDTO, ShellEffect>> pending)
+        {
+            foreach (var pair in pending) ShellEffectMapper.ToShellEffectDTO(pair.Value, pair.Key);
+        }
+#endif
 
         #endregion
     }

@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -15,13 +17,30 @@ namespace NosGm.DAL.DAO
 {
     public class StaticBonusDAO : IStaticBonusDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public StaticBonusDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
+#if NET11_0_OR_GREATER
+        public StaticBonusDTO LoadById(long sbId)
+#else
         public static StaticBonusDTO LoadById(long sbId)
+#endif
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var dto = new StaticBonusDTO();
                     if (StaticBonusMapper.ToStaticBonusDTO(context.StaticBonus.FirstOrDefault(s => s.StaticBonusId.Equals(sbId)), dto))
@@ -43,7 +62,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var bon = context.StaticBonus.FirstOrDefault(c =>
                         c.StaticBonusType == (StaticBonusType)bonusToDelete && c.CharacterId == characterId);
@@ -66,21 +85,41 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
+#if NET11_0_OR_GREATER
+                    using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
+#endif
                     var id = staticBonus.CharacterId;
                     var cardid = staticBonus.StaticBonusType;
+#if NET11_0_OR_GREATER
+                    var entity =
+                        context.StaticBonus.SingleOrDefault(c => c.StaticBonusType == cardid && c.CharacterId == id);
+#else
                     var entity =
                         context.StaticBonus.FirstOrDefault(c => c.StaticBonusType == cardid && c.CharacterId == id);
+#endif
 
                     if (entity == null)
                     {
                         staticBonus = insert(staticBonus, context);
+#if NET11_0_OR_GREATER
+                        if (staticBonus == null) return SaveResult.Error;
+#endif
+#if NET11_0_OR_GREATER
+                        transaction.Commit();
+#endif
                         return SaveResult.Inserted;
                     }
 
                     staticBonus.StaticBonusId = entity.StaticBonusId;
                     staticBonus = update(entity, staticBonus, context);
+#if NET11_0_OR_GREATER
+                    if (staticBonus == null) return SaveResult.Error;
+#endif
+#if NET11_0_OR_GREATER
+                    transaction.Commit();
+#endif
                     return SaveResult.Updated;
                 }
             }
@@ -94,7 +133,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<StaticBonusDTO> LoadByCharacterId(long characterId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<StaticBonusDTO>();
                 foreach (var entity in context.StaticBonus.Where(i =>
@@ -113,7 +152,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return context.StaticBonus.Where(i => i.CharacterId == characterId)
                         .Select(qle => (short)qle.StaticBonusType).ToList();
@@ -162,20 +201,39 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
+#if NET11_0_OR_GREATER
+                    using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
+#endif
                     var id = staticBonus.CharacterId;
                     var cardid = staticBonus.StaticBonusType;
+#if NET11_0_OR_GREATER
+                    var entity = context.StaticBonus.SingleOrDefault(c => c.StaticBonusType == cardid && c.CharacterId == id);
+#else
                     var entity = context.StaticBonus.FirstOrDefault(c => c.StaticBonusType == cardid && c.CharacterId == id);
+#endif
 
                     if (entity == null)
                     {
                         staticBonus = await InsertAsync(staticBonus, context).ConfigureAwait(false);
+#if NET11_0_OR_GREATER
+                        if (staticBonus == null) return SaveResult.Error;
+#endif
+#if NET11_0_OR_GREATER
+                        transaction.Commit();
+#endif
                         return SaveResult.Inserted;
                     }
 
                     staticBonus.StaticBonusId = entity.StaticBonusId;
                     staticBonus = await UpdateAsync(entity, staticBonus, context).ConfigureAwait(false);
+#if NET11_0_OR_GREATER
+                    if (staticBonus == null) return SaveResult.Error;
+#endif
+#if NET11_0_OR_GREATER
+                    transaction.Commit();
+#endif
                     return SaveResult.Updated;
                 }
             }

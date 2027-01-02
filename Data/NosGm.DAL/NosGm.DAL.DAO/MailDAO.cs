@@ -1,6 +1,8 @@
 using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -11,7 +13,11 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.Entity;
 using System.Data.Entity.Validation;
+#if NET11_0_OR_GREATER
+using Microsoft.Data.SqlClient;
+#else
 using System.Data.SqlClient;
+#endif
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -19,13 +25,26 @@ namespace NosGm.DAL.DAO
 {
     public class MailDAO : IMailDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public MailDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public DeleteResult DeleteById(long mailId)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var mail = context.Mail.FirstOrDefault(i => i.MailId.Equals(mailId));
                     if (mail == null)
@@ -52,24 +71,35 @@ namespace NosGm.DAL.DAO
                 return SaveResult.Error;
             }
 
+#if NET11_0_OR_GREATER
+            if (mail.DeliveryOperationId == Guid.Empty) return SaveResult.Error;
+#endif
             if (mail.MailId == 0 && mail.DeliveryOperationId.HasValue && mail.DeliveryOperationId.Value != Guid.Empty)
             {
                 var idempotentResult = InsertOrGetIdempotent(ref mail);
+#if NET11_0_OR_GREATER
+                // Operation-ID delivery must never fall back to a non-idempotent insert.
+                return idempotentResult ?? SaveResult.Error;
+#else
                 if (idempotentResult.HasValue)
                 {
                     return idempotentResult.Value;
                 }
+#endif
             }
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var mailId = mail.MailId;
                     var entity = context.Mail.FirstOrDefault(c => c.MailId.Equals(mailId));
 
                     if (entity == null)
                     {
+#if NET11_0_OR_GREATER
+                        if (mailId != 0) return SaveResult.Error;
+#endif
                         var inserted = Insert(mail, context);
                         if (inserted == null)
                         {
@@ -80,6 +110,16 @@ namespace NosGm.DAL.DAO
                         return SaveResult.Inserted;
                     }
 
+#if NET11_0_OR_GREATER
+                    if (entity.ReceiverId != mail.ReceiverId || entity.SenderId != mail.SenderId ||
+                        entity.IsSenderCopy != mail.IsSenderCopy) return SaveResult.Error;
+                    if (mail.DeliveryOperationId.HasValue)
+                    {
+                        var persisted = LoadById(context, mailId);
+                        if (persisted?.DeliveryOperationId != mail.DeliveryOperationId ||
+                            persisted.DeliverySource != mail.DeliverySource) return SaveResult.Error;
+                    }
+#endif
                     mail.MailId = entity.MailId;
                     mail = Update(entity, mail, context);
                     return mail == null ? SaveResult.Error : SaveResult.Updated;
@@ -94,10 +134,14 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<MailDTO> LoadAll()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<MailDTO>();
+#if NET11_0_OR_GREATER
+                foreach (var mail in context.Mail.ToList())
+#else
                 foreach (var mail in context.Mail)
+#endif
                 {
                     var dto = new MailDTO();
                     if (MailMapper.ToMailDTO(mail, dto))
@@ -115,7 +159,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return LoadById(context, mailId);
                 }
@@ -129,10 +173,14 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<MailDTO> LoadSentByCharacter(long characterId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<MailDTO>();
+#if NET11_0_OR_GREATER
+                foreach (var mail in context.Mail.Where(s => s.SenderId == characterId && s.IsSenderCopy).Take(40).ToList())
+#else
                 foreach (var mail in context.Mail.Where(s => s.SenderId == characterId && s.IsSenderCopy).Take(40))
+#endif
                 {
                     var dto = new MailDTO();
                     if (MailMapper.ToMailDTO(mail, dto))
@@ -148,7 +196,7 @@ namespace NosGm.DAL.DAO
 
         public async Task<IEnumerable<MailDTO>> LoadSentToCharacterAsync(long characterId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var entities = await context.Mail
                     .Where(s => s.ReceiverId == characterId && !s.IsSenderCopy)
@@ -188,7 +236,7 @@ END";
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     context.Database.ExecuteSqlCommand(sql,
                         new SqlParameter("@MailId", SqlDbType.BigInt) { Value = mailId },
@@ -198,11 +246,31 @@ END";
             catch (Exception exception)
             {
                 Logger.Error("Unable to mark mail delivery as claimed.", exception);
+#if NET11_0_OR_GREATER
+                throw;
+#endif
             }
         }
 
+#if NET11_0_OR_GREATER
+        private SaveResult? InsertOrGetIdempotent(ref MailDTO mail)
+#else
         private static SaveResult? InsertOrGetIdempotent(ref MailDTO mail)
+#endif
         {
+#if NET11_0_OR_GREATER
+            const string ownershipCheck = @"
+IF EXISTS (SELECT 1 FROM dbo.MailDeliveryOperation WITH (UPDLOCK, HOLDLOCK)
+            WHERE OperationId = @OperationId AND IsSenderCopy = @IsSenderCopy
+              AND (ReceiverId <> @ReceiverId OR DeliverySource <> @DeliverySource))
+BEGIN
+    ROLLBACK TRANSACTION;
+    SELECT CAST(-2 AS BIGINT);
+    RETURN;
+END;";
+#else
+            const string ownershipCheck = "";
+#endif
             const string sql = @"
 IF OBJECT_ID(N'dbo.MailDeliveryOperation', N'U') IS NULL
 BEGIN
@@ -218,7 +286,7 @@ SELECT @MailId = MailId
   FROM dbo.MailDeliveryOperation WITH (UPDLOCK, HOLDLOCK)
  WHERE OperationId = @OperationId
    AND IsSenderCopy = @IsSenderCopy;
-
+" + ownershipCheck + @"
 IF @MailId IS NULL
    AND NOT EXISTS
        (SELECT 1
@@ -250,7 +318,7 @@ SELECT ISNULL(@MailId, CAST(0 AS BIGINT));";
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var mailId = context.Database.SqlQuery<long>(sql, BuildIdempotentParameters(mail)).Single();
                     if (mailId == -1)
@@ -354,7 +422,11 @@ BEGIN
     SELECT TOP (1) OperationId, DeliverySource
       FROM dbo.MailDeliveryOperation
      WHERE MailId = @MailId;
-END";
+END" 
+#if NET11_0_OR_GREATER
++ @" ELSE SELECT CAST(NULL AS uniqueidentifier) AS OperationId, CAST(NULL AS int) AS DeliverySource WHERE 1 = 0;"
+#endif
+;
 
             try
             {
@@ -371,6 +443,9 @@ END";
             catch (Exception exception)
             {
                 Logger.Error("Unable to load mail delivery metadata.", exception);
+#if NET11_0_OR_GREATER
+                throw;
+#endif
             }
         }
 

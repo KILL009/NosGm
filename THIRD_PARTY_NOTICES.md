@@ -36,7 +36,7 @@ The following entries were observed in inspected project files. License expressi
 |---|---:|---|
 | FluentValidation | 11.8.1 | Apache-2.0 |
 | Google.Cloud.Translation.V2 | 3.5.0 | Apache-2.0 |
-| log4net | 3.3.2 | Apache-2.0 |
+| log4net | 3.6.0 | Apache-2.0 |
 | MediatR | 12.2.0 | Apache-2.0 |
 | Microsoft.CodeAnalysis.CSharp | 5.6.0 | MIT; used only by `Tools/NosGM.PacketCatalog`; notice preserved in `Tools/NosGM.PacketCatalog/THIRD_PARTY_LICENSES.md` |
 | MongoDB.Driver | 3.10.0 | Apache-2.0 |

@@ -41,7 +41,8 @@ namespace NosGm.Handler.BasicPacket.CharScreen
             {
                 #region Validate Session
 
-                if (Session?.Account == null || Session.HasSelectedCharacter)
+                if (Session?.Account == null || Session.HasSelectedCharacter ||
+                    !Session.IsAuthenticated || !Session.IsConnected || Session.IsDisposing || selectPacket == null)
                 {
                     Session?.Disconnect();
                     return;
@@ -76,20 +77,51 @@ namespace NosGm.Handler.BasicPacket.CharScreen
 
                 character.Initialize();
 
-                character.MapInstanceId = ServerManager.GetBaseMapInstanceIdByMapId(character.MapId);
-                character.PositionX = character.MapX;
-                character.PositionY = character.MapY;
+                bool act4 = ServerManager.Instance.ChannelId == 51;
+                short entryMap = act4
+                    ? (short)(character.Faction == FactionType.Angel ? 130 : 131)
+                    : character.MapId;
+                character.MapInstanceId = ServerManager.GetBaseMapInstanceIdByMapId(entryMap);
+                character.PositionX = act4 ? (short)40 : character.MapX;
+                character.PositionY = act4 ? (short)42 : character.MapY;
                 character.Authority = Session.Account.Authority;
 
-                Session.SetCharacter(character);
-
-                #endregion
-
-                #region Limitations
-
-                if (CommunicationServiceClient.Instance.RetrieveOnlineCharacters(character.CharacterId).Count() > ServerConfiguration.MaxAccountsPerIp)
+                // SetCharacter publishes the session and enables save-on-disconnect.
+                // Only publish a character that Master has actually admitted.
+                if (!Session.IsConnected || Session.IsDisposing ||
+                    !CommunicationServiceClient.Instance.ConnectCharacter(
+                        ServerManager.Instance.WorldId,
+                        Session.Account.AccountId,
+                        Session.SessionId,
+                        character.CharacterId))
                 {
-                   Session.Disconnect();
+                    Session.Disconnect();
+                    return;
+                }
+
+                try
+                {
+                    // Master resolves the IP via the attached character, including this login.
+                    if (Session.IsConnected && !Session.IsDisposing &&
+                        CommunicationServiceClient.Instance.RetrieveOnlineCharacters(character.CharacterId).Count() <= ServerConfiguration.MaxAccountsPerIp &&
+                        Session.IsConnected && !Session.IsDisposing)
+                    {
+                        Session.SetCharacter(character);
+                    }
+                }
+                finally
+                {
+                    if (!Session.HasSelectedCharacter)
+                    {
+                        CommunicationServiceClient.Instance.DisconnectCharacter(
+                            ServerManager.Instance.WorldId, Session.Account.AccountId, Session.SessionId, character.CharacterId);
+                    }
+                }
+
+                if (!Session.HasSelectedCharacter)
+                {
+                    Session.Disconnect();
+                    return;
                 }
 
                 #endregion
@@ -104,6 +136,8 @@ namespace NosGm.Handler.BasicPacket.CharScreen
 
                 #region Other Character Stuffs
 
+                DAOFactory.CharacterFishDAO.LoadByCharacterId(character.CharacterId)?.ToList()
+                    .ForEach(log => character.FishingLogs.Add(log));
                 Session.Character.Respawns = DAOFactory.RespawnDAO.LoadByCharacter(Session.Character.CharacterId).ToList();
                 Session.Character.StaticBonusList = DAOFactory.StaticBonusDAO.LoadByCharacterId(Session.Character.CharacterId).ToList();
                 Session.Character.LoadInventory();
@@ -235,29 +269,16 @@ namespace NosGm.Handler.BasicPacket.CharScreen
 
                 #region Enter the World
 
-                Session.SendPacket("OK");
-
-                CommunicationServiceClient.Instance.ConnectCharacter(
-                    ServerManager.Instance.WorldId,
-                    Session.Account.AccountId,
-                    Session.SessionId,
-                    character.CharacterId);
-
                 character.Channel = ServerManager.Instance;
+                if (Session.IsConnected && !Session.IsDisposing)
+                    Session.SendPacket("OK");
 
                 #endregion
             }
             catch (Exception ex)
             {
-                //LOGGERServerLog($"[CharacterSelection] {ex.ToString()}", LogType.ServerError);
-            }
-            finally
-            {
-                // Suspicious activity detected -- kick when the configured per-IP limit is exceeded.
-                if (Session != null && ((!Session.HasSelectedCharacter || Session.Character == null) || (CommunicationServiceClient.Instance.RetrieveOnlineCharacters(Session.Character.CharacterId).Count() > ServerConfiguration.MaxAccountsPerIp)))
-                {
-                    Session.Disconnect();
-                }
+                Logger.Warn($"[CharacterSelection] Failed: {ex.GetType().Name}");
+                Session?.Disconnect();
             }
         }
 

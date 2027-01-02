@@ -1,13 +1,19 @@
 using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.Data;
 using NosGm.Domain;
 using NosGm.Mapper.Mappers;
 using System;
 using System.Collections.Generic;
 using System.Data;
+#if NET11_0_OR_GREATER
+using Microsoft.Data.SqlClient;
+#else
 using System.Data.SqlClient;
+#endif
 using System.Linq;
 using EfItemInstance = NosGm.DAL.EF.ItemInstance;
 
@@ -20,10 +26,27 @@ namespace NosGm.DAL.DAO
     /// </summary>
     public sealed class BazaarRecollectDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public BazaarRecollectDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGm.DAL.EF.NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         private const int MaximumItemAmount = 9999;
 
         public BazaarRecollectResult Commit(BazaarRecollectDTO request)
         {
+#if NET11_0_OR_GREATER
+            if (request != null && (!UniquePlan(request.ItemsBefore) || !UniquePlan(request.ItemsAfter)))
+                return BazaarRecollectResult.StateChanged;
+#endif
             if (!IsRequestValid(request))
             {
                 return BazaarRecollectResult.Error;
@@ -31,7 +54,7 @@ namespace NosGm.DAL.DAO
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     if (!HasSchema(context))
                     {
@@ -40,18 +63,38 @@ namespace NosGm.DAL.DAO
 
                     using (var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable))
                     {
+#if NET11_0_OR_GREATER
+                        // Match price changes' seller-before-listing order.
+                        if (AcquireLock(context, "NosGM.Bazaar.Seller." + request.SellerCharacterId) < 0 ||
+                            AcquireLock(context, "NosGM.Bazaar.Item." + request.BazaarItemId) < 0)
+#else
                         if (AcquireLock(context, "NosGM.Bazaar.Item." + request.BazaarItemId) < 0 ||
                             AcquireLock(context, "NosGM.Bazaar.Seller." + request.SellerCharacterId) < 0)
+#endif
                         {
                             transaction.Rollback();
                             return BazaarRecollectResult.Error;
                         }
 
+#if NET11_0_OR_GREATER
+                        var replay = ReadReplay(context, request);
+                        if (replay != null)
+                        {
+                            if (replay.Matches != 1) return BazaarRecollectResult.StateChanged;
+                            transaction.Commit();
+                            request.Tax = replay.Tax;
+                            request.Proceeds = replay.Proceeds;
+                            request.GoldBefore = replay.GoldBefore;
+                            request.GoldAfter = replay.GoldAfter;
+                            return BazaarRecollectResult.AlreadyCommitted;
+                        }
+#else
                         if (IsCompleted(context, request.OperationId))
                         {
                             transaction.Commit();
                             return BazaarRecollectResult.AlreadyCommitted;
                         }
+#endif
 
                         BazaarItem listing = context.BazaarItem
                             .FirstOrDefault(item => item.BazaarItemId == request.BazaarItemId);
@@ -184,7 +227,11 @@ namespace NosGm.DAL.DAO
             }
             catch (SqlException exception) when (exception.Number == 2601 || exception.Number == 2627)
             {
+#if NET11_0_OR_GREATER
+                return BazaarRecollectResult.StateChanged;
+#else
                 return BazaarRecollectResult.AlreadyCommitted;
+#endif
             }
             catch (Exception exception)
             {
@@ -192,6 +239,12 @@ namespace NosGm.DAL.DAO
                 return BazaarRecollectResult.Error;
             }
         }
+
+#if NET11_0_OR_GREATER
+        private static bool UniquePlan(List<ItemInstanceDTO> items) =>
+            items != null && items.All(x => x != null && x.Id != Guid.Empty) &&
+            items.Select(x => x.Id).Distinct().Count() == items.Count;
+#endif
 
         private static bool IsRequestValid(BazaarRecollectDTO request)
         {
@@ -332,6 +385,36 @@ SELECT @Result;";
             return context.Database.SqlQuery<int>(sql).Single() == 1;
         }
 
+#if NET11_0_OR_GREATER
+        private sealed class OperationReplay
+        {
+            public OperationReplay() { }
+            public int Matches { get; set; }
+            public long Tax { get; set; }
+            public long Proceeds { get; set; }
+            public long GoldBefore { get; set; }
+            public long GoldAfter { get; set; }
+        }
+
+        private static OperationReplay ReadReplay(NosGmContext context, BazaarRecollectDTO request)
+        {
+            const string sql = @"SELECT CASE WHEN BazaarItemId=@v0 AND SellerCharacterId=@v1 AND BazaarItemInstanceId=@v2 AND 
+                ItemVNum=@v3 AND ListingAmount=@v4 AND RemainingAmount=@v5 AND 
+                SoldAmount=@v6 AND UnitPrice=@v7
+                THEN 1 ELSE 0 END AS Matches, Tax, Proceeds, GoldBefore, GoldAfter
+                FROM dbo.BazaarRecollectOperation WITH (UPDLOCK,HOLDLOCK) WHERE OperationId=@Operation;";
+            return context.Database.SqlQuery<OperationReplay>(sql,
+                new SqlParameter("@Operation", request.OperationId),
+                new SqlParameter("@v0", request.BazaarItemId),
+                new SqlParameter("@v1", request.SellerCharacterId),
+                new SqlParameter("@v2", request.BazaarItemInstanceId),
+                new SqlParameter("@v3", request.ItemVNum),
+                new SqlParameter("@v4", request.ListingAmount),
+                new SqlParameter("@v5", request.RemainingAmount),
+                new SqlParameter("@v6", request.SoldAmount),
+                new SqlParameter("@v7", request.UnitPrice)).SingleOrDefault();
+        }
+#else
         private static bool IsCompleted(NosGmContext context, Guid operationId)
         {
             const string sql = @"SELECT COUNT(1) FROM dbo.BazaarRecollectOperation WITH (UPDLOCK, HOLDLOCK)
@@ -339,6 +422,8 @@ WHERE OperationId = @OperationId;";
             return context.Database.SqlQuery<int>(sql,
                 new SqlParameter("@OperationId", operationId)).Single() > 0;
         }
+
+#endif
 
         private static void InsertOperation(NosGmContext context, BazaarRecollectDTO request)
         {

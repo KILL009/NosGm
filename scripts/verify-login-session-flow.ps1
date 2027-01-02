@@ -155,9 +155,12 @@ Assert-Ordered $receiveFlow @(
     'TriggerHandler("NosGm.EntryPoint", string.Empty, false);'
 ) "World must assign the decrypted session ID before starting the entry-point packet bundle"
 
-$initializeAccount = Get-Section -Content $clientSession -StartMarker "public void InitializeAccount(Account account, bool crossServer = false)" -EndMarker "public void ReceivePacket" -Description "Account initialization"
+$initializeAccount = Get-Section -Content $clientSession -StartMarker "public bool InitializeAccount(" -EndMarker "public void ReceivePacket" -Description "Account initialization"
 Assert-Ordered $initializeAccount @(
     "CommunicationServiceClient.Instance.ConnectAccount(ServerManager.Instance.WorldId, account.AccountId, SessionId);",
+    "return CompleteAccountRegistration(accepted, account, preserveAccountRegistrationOnDisconnect);",
+    "if (!accepted) return false;",
+    "Account = account;",
     "IsAuthenticated = true;"
 ) "Normal account initialization must attach the same World session before authentication is exposed"
 
@@ -169,7 +172,8 @@ Assert-NotRegex $entry 'IsLoginPermitted\s*\(\s*account\.AccountId\s*,\s*loginPa
 Assert-Regex $entry 'loginPacketParts\.Length <= 8.*?loginPacketParts\[8\].*?CrossServerAuthenticate' "Cross-server authentication must validate index 8 before reading the marker"
 Assert-Regex $entry 'PasswordHashService\.VerifyPassword\s*\(\s*account\.Password\s*,\s*loginPacketParts\[7\]\s*,\s*true' "Normal World entry must verify the expected SHA-512 credential field"
 Assert-Ordered $entry @(
-    "Session.InitializeAccount(new Account(account), isCrossServerLogin);",
+    "if (!Session.InitializeAccount(",
+    'RejectEntry("ACCOUNT_ATTACH_REJECTED");',
     "ServerManager.Instance.CharacterScreenSessions[Session.Account.AccountId] = Session;"
 ) "The account must be initialized before registering the character-screen session"
 Assert-Ordered $entry @(
@@ -179,13 +183,17 @@ Assert-Ordered $entry @(
 ) "Character-list packets must retain their start, item and end ordering"
 Assert-NotContains $entry "Logger.Info(packet.PacketData);" "Character entry must not log the credential-bearing raw packet"
 
-Assert-Contains $select "if (Session?.Account == null || Session.HasSelectedCharacter)" "Character selection must reject missing accounts and duplicate selection"
+Assert-Contains $select "if (Session?.Account == null || Session.HasSelectedCharacter ||" "Character selection must reject missing accounts and duplicate selection"
 Assert-Ordered $select @(
     "DAOFactory.CharacterDAO.LoadBySlot(Session.Account.AccountId, selectPacket.Slot);",
     "character.Initialize();",
+    "!CommunicationServiceClient.Instance.ConnectCharacter(",
+    "Session.Account.AccountId,",
+    "Session.SessionId,",
+    "character.CharacterId))",
+    "CommunicationServiceClient.Instance.RetrieveOnlineCharacters(character.CharacterId)",
     "Session.SetCharacter(character);",
-    'Session.SendPacket("OK");',
-    "CommunicationServiceClient.Instance.ConnectCharacter(ServerManager.Instance.WorldId, character.CharacterId);"
-) "Character selection must initialize state, acknowledge the client and then register the character"
+    'Session.SendPacket("OK");'
+) "Master admission and IP checks must precede local registration and acknowledgement"
 
 Write-Host "Login -> Master -> World -> character-selection contracts verified."

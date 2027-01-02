@@ -1,4 +1,90 @@
-﻿using NosGm.Core;
+#if NET11_0_OR_GREATER
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using NosGm.Core;
+using NosGm.DAL.EF;
+using NosGm.DAL.Interface;
+using NosGm.Data;
+using NosGm.Data.Enums;
+using NosGm.Domain;
+using NosGm.Mapper.Mappers;
+
+namespace NosGm.DAL.DAO
+{
+    public class BattlePassAccountLogDAO : IBattlePassAccountLogDAO
+    {
+        private readonly Func<NosGmContext> _createContext;
+
+        public BattlePassAccountLogDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private SaveResult Save(IEnumerable<BattlePassAccountLogDTO> values, SaveResult result)
+        {
+            try
+            {
+                ActivityDaoBatch.Write<BattlePassAccountLogDTO, BattlePassAccountLog>(_createContext, c => c.BattlePassAccountLog, values, dto => dto.BpAccountLogId, entity => entity.BpAccountLogId,
+                BattlePassAccountLogMapper.ToBpAccountLog, (dto, id) => dto.BpAccountLogId = id, (dto, entity) => entity.AccountId == dto.AccountId);
+                return result;
+            }
+            catch (Exception e) { Logger.Error(e); return SaveResult.Error; }
+        }
+
+        public IEnumerable<BattlePassAccountLogDTO> LoadAll()
+        {
+            using var context = _createContext();
+            var result = new List<BattlePassAccountLogDTO>();
+            foreach (var entity in context.BattlePassAccountLog)
+            {
+                var dto = new BattlePassAccountLogDTO();
+                if (BattlePassAccountLogMapper.ToBpAccountLogDTO(entity, dto)) result.Add(dto);
+            }
+            return result;
+        }
+
+        public SaveResult InsertOrUpdateFromList(IEnumerable<BattlePassAccountLogDTO> values) => Save(values, SaveResult.Updated);
+
+        public DeleteResult Delete(long id)
+        {
+            try
+            {
+                using var context = _createContext();
+                using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
+                var rows = context.BattlePassAccountLog.Where(x => x.AccountId == id).Take(2).ToList();
+                if (rows.Count == 0) return DeleteResult.NotFound;
+                if (rows.Count != 1) return DeleteResult.Error;
+                context.BattlePassAccountLog.Remove(rows[0]);
+                context.SaveChanges();
+                transaction.Commit();
+                return DeleteResult.Deleted;
+            }
+            catch (Exception e) { Logger.Error(e); return DeleteResult.Error; }
+        }
+
+        public IEnumerable<BattlePassAccountLogDTO> LoadAllById(long id)
+        {
+            using var context = _createContext();
+            var result = new List<BattlePassAccountLogDTO>();
+            foreach (var entity in context.BattlePassAccountLog.Where(x => x.AccountId == id))
+            {
+                var dto = new BattlePassAccountLogDTO();
+                if (BattlePassAccountLogMapper.ToBpAccountLogDTO(entity, dto)) result.Add(dto);
+            }
+            return result;
+        }
+
+        public bool IdAlreadySet(long id)
+        {
+            try { using var context = _createContext(); return context.BattlePassAccountLog.Any(x => x.BpAccountLogId == id); }
+            catch (Exception e) { Logger.Error(e); return false; }
+        }
+    }
+}
+#else
+using NosGm.Core;
 using NosGm.DAL.EF;
 using NosGm.DAL.EF.Helpers;
 using NosGm.DAL.Interface;
@@ -132,3 +218,4 @@ namespace NosGm.DAL.DAO
         }
     }
 }
+#endif

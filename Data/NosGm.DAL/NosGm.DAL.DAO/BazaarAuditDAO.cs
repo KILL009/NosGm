@@ -1,9 +1,17 @@
 using NosGm.Core;
+#if NET11_0_OR_GREATER
+using NosGm.DAL.EF;
+#else
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.Data;
 using System;
 using System.Collections.Generic;
+#if NET11_0_OR_GREATER
+using Microsoft.Data.SqlClient;
+#else
 using System.Data.SqlClient;
+#endif
 using System.Linq;
 using System.Threading;
 
@@ -15,14 +23,31 @@ namespace NosGm.DAL.DAO
     /// </summary>
     public sealed class BazaarAuditDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public BazaarAuditDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGm.DAL.EF.NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         private const int MaximumTake = 100;
+#if NET11_0_OR_GREATER
+        private int _failureLogged;
+#else
         private static int _failureLogged;
+#endif
 
         public bool IsAvailable()
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     const string sql = @"
 SELECT CASE WHEN OBJECT_ID(N'dbo.BazaarItem', N'U') IS NOT NULL
@@ -42,7 +67,7 @@ SELECT CASE WHEN OBJECT_ID(N'dbo.BazaarItem', N'U') IS NOT NULL
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     BazaarAuditStatusDTO status = ReadAvailability(context);
                     status.ActiveListingCount = CountTable(context, "dbo.BazaarItem");
@@ -72,7 +97,7 @@ SELECT CASE WHEN OBJECT_ID(N'dbo.BazaarItem', N'U') IS NOT NULL
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     BazaarAuditStatusDTO status = ReadAvailability(context);
                     string purchaseCount = status.PurchaseOperationAvailable == 1
@@ -152,7 +177,7 @@ WHERE b.BazaarItemId = @BazaarItemId;";
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     BazaarAuditStatusDTO status = ReadAvailability(context);
                     var queries = BuildCurrentStateAnomalyQueries();
@@ -315,7 +340,7 @@ ORDER BY Severity DESC, OccurredAtUtc DESC, BazaarItemId DESC;";
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     List<string> eventQueries = BuildEventQueries(ReadAvailability(context));
                     if (eventQueries.Count == 0) return Enumerable.Empty<BazaarAuditEventDTO>();
@@ -525,11 +550,19 @@ SELECT CAST(CASE WHEN OBJECT_ID(N'dbo.BazaarListingOperation', N'U') IS NULL THE
             return Math.Max(1, Math.Min(MaximumTake, take));
         }
 
+#if NET11_0_OR_GREATER
+        private void LogFailureOnce(string message, Exception exception)
+#else
         private static void LogFailureOnce(string message, Exception exception)
+#endif
         {
             if (Interlocked.Exchange(ref _failureLogged, 1) == 0)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error(message + " " + exception.GetType().Name);
+#else
                 Logger.Error(message, exception);
+#endif
             }
         }
     }

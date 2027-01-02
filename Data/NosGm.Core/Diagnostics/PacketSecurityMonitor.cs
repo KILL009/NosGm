@@ -166,7 +166,14 @@ namespace NosGm.Core.Diagnostics
         private readonly ViolationWindow _violations = new ViolationWindow();
         private long _lastLogTimestamp;
 
-        public PacketRateDecision Check(int byteCount)
+        public PacketRateDecision Check(int byteCount) => CheckCore(byteCount, false);
+
+        // A TCP byte-stream consumer cannot discard an arbitrary rejected chunk
+        // and then resume decoding. Preserve the legacy Check behavior, but
+        // report the actual forced disconnect for a modern stream reader.
+        public PacketRateDecision CheckStreamRead(int byteCount) => CheckCore(byteCount, true);
+
+        private PacketRateDecision CheckCore(int byteCount, bool disconnectOnBlock)
         {
             long now = Stopwatch.GetTimestamp();
             PacketRateDecision decision;
@@ -195,6 +202,9 @@ namespace NosGm.Core.Diagnostics
                     return PacketRateDecision.Allow;
                 }
             }
+
+            if (disconnectOnBlock && !decision.Disconnect)
+                decision = PacketRateDecision.Block(decision.Reason, true, true);
 
             PacketSecurityMonitor.Instance.RecordBlocked(
                 PacketSecurityStage.Transport,

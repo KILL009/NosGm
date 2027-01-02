@@ -573,6 +573,7 @@ namespace NosGm.Algorithm.Monsters
                     additional),
                 2 => (int)Math.Floor(2 * armorMod + raceInfo[2] + Math.Floor((armorMod + 5) * 0.04) + (calcLevel - 1) * ((modifier * 10 + (raceInfo[5] - 5 * modifier)) / 100.0) +
                     additional),
+                _ => throw new ArgumentOutOfRangeException(nameof(attackType), attackType, "Unsupported attack type.")
             };
         }
 

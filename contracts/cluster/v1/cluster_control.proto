@@ -49,6 +49,8 @@ message RequestContext {
   ClusterNodeRole caller_role = 5;
   ClusterService requested_service = 6;
   string caller_instance_id = 7;
+  // Optional boot identity for coordinated authentication / World restart.
+  string authority_generation_id = 8;
 }
 
 message NegotiateRequest {

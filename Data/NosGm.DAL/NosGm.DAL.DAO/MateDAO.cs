@@ -1,7 +1,9 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
 using NosGm.DAL.EF.Entities;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -14,13 +16,26 @@ namespace NosGm.DAL.DAO
 {
     public class MateDAO : IMateDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public MateDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public DeleteResult Delete(long id)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var mate = context.Mate.FirstOrDefault(c => c.MateId.Equals(id));
                     if (mate != null)
@@ -28,6 +43,9 @@ namespace NosGm.DAL.DAO
                         context.Mate.Remove(mate);
                         context.SaveChanges();
                     }
+#if NET11_0_OR_GREATER
+                    else return DeleteResult.NotFound;
+#endif
 
                     return DeleteResult.Deleted;
                 }
@@ -43,7 +61,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var MateId = mate.MateId;
                     var entity = context.Mate.FirstOrDefault(c => c.MateId.Equals(MateId));
@@ -51,10 +69,19 @@ namespace NosGm.DAL.DAO
                     if (entity == null)
                     {
                         mate = insert(mate, context);
+#if NET11_0_OR_GREATER
+                        if (mate == null) return SaveResult.Error;
+#endif
                         return SaveResult.Inserted;
                     }
 
+#if NET11_0_OR_GREATER
+                    if (entity.CharacterId != mate.CharacterId) return SaveResult.Error;
+#endif
                     mate = update(entity, mate, context);
+#if NET11_0_OR_GREATER
+                    if (mate == null) return SaveResult.Error;
+#endif
                     return SaveResult.Updated;
                 }
             }
@@ -67,7 +94,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<MateDTO> LoadByCharacterId(long characterId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<MateDTO>();
                 foreach (var mate in context.Mate.Where(s => s.CharacterId == characterId))
@@ -109,7 +136,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     long MateId = mate.MateId;
                     Mate entity = context.Mate.FirstOrDefault(c => c.MateId.Equals(MateId));
@@ -117,10 +144,19 @@ namespace NosGm.DAL.DAO
                     if (entity == null)
                     {
                         mate = await InsertAsync(mate, context);
+#if NET11_0_OR_GREATER
+                        if (mate == null) return SaveResult.Error;
+#endif
                         return SaveResult.Inserted;
                     }
 
+#if NET11_0_OR_GREATER
+                    if (entity.CharacterId != mate.CharacterId) return SaveResult.Error;
+#endif
                     mate = await UpdateAsync(entity, mate, context);
+#if NET11_0_OR_GREATER
+                    if (mate == null) return SaveResult.Error;
+#endif
                     return SaveResult.Updated;
                 }
             }

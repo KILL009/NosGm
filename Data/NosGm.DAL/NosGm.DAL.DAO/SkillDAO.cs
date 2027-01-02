@@ -1,6 +1,8 @@
 using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -13,23 +15,78 @@ using System.Threading;
 namespace NosGm.DAL.DAO
 {
     public class SkillDAO : ISkillDAO
+#if NET11_0_OR_GREATER
+        , IDisposable
+#endif
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+        private readonly DefinitionCacheLifetime<SkillDTO> _definitions;
+        private ICacheService<short, SkillDTO> _cache => _definitions.Cache;
+        private object _loadLock => _definitions.SyncRoot;
+        private int _isFullyLoaded;
+
+        // A single scope owns this definition cache for one fixed database. Each
+        // factory call must return a new owned context for that database.
+        public SkillDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+            _definitions = new DefinitionCacheLifetime<SkillDTO>(dto => dto.Clone());
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+
+        // Required after changes made outside the owning DAO scope.
+        public void InvalidateCache()
+        {
+            using var operation = _definitions.Enter();
+            Volatile.Write(ref _isFullyLoaded, 0);
+            _cache.Clear();
+        }
+
+        public void Dispose() => _definitions.Dispose();
+#else
         private static readonly ICacheService<short, SkillDTO> _cache = new NosGm.DAL.EF.Cache.MemoryCacheService<short, SkillDTO>(dto => dto.Clone());
         private static int _isFullyLoaded;
         private static readonly object _loadLock = new object();
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
 
         #region Methods
 
         public void Insert(List<SkillDTO> skills)
         {
+#if NET11_0_OR_GREATER
+            using var operation = _definitions.Enter();
+#endif
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
+#if NET11_0_OR_GREATER
+                    // One context and one SaveChanges transaction (no nested DAO writes).
+                    foreach (var skill in skills)
+                    {
+                        if (skill == null) throw new ArgumentException("Null definition in batch.", nameof(skills));
+                        var entity = context.Skill.Find(skill.SkillVNum);
+                        if (entity == null)
+                        {
+                            entity = new Skill();
+                            SkillMapper.ToSkill(skill, entity);
+                            context.Skill.Add(entity);
+                        }
+                        else
+                        {
+                            SkillMapper.ToSkill(skill, entity);
+                        }
+                    }
+                    context.SaveChanges();
+#else
                     context.Configuration.AutoDetectChangesEnabled = false;
                     foreach (var skill in skills) InsertOrUpdate(skill);
                     context.Configuration.AutoDetectChangesEnabled = true;
                     context.SaveChanges();
+#endif
                 }
 
                 lock (_loadLock)
@@ -41,14 +98,20 @@ namespace NosGm.DAL.DAO
             catch (Exception e)
             {
                 Logger.Error(e);
+#if NET11_0_OR_GREATER
+                throw;
+#endif
             }
         }
 
         public SkillDTO Insert(SkillDTO skill)
         {
+#if NET11_0_OR_GREATER
+            using var operation = _definitions.Enter();
+#endif
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var entity = new Skill();
                     SkillMapper.ToSkill(skill, entity);
@@ -75,9 +138,12 @@ namespace NosGm.DAL.DAO
 
         public SaveResult InsertOrUpdate(SkillDTO skill)
         {
+#if NET11_0_OR_GREATER
+            using var operation = _definitions.Enter();
+#endif
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     long SkillVNum = skill.SkillVNum;
                     var entity = context.Skill.FirstOrDefault(c => c.SkillVNum == SkillVNum);
@@ -117,6 +183,9 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<SkillDTO> LoadAll()
         {
+#if NET11_0_OR_GREATER
+            using var operation = _definitions.Enter();
+#endif
             lock (_loadLock)
             {
                 if (Volatile.Read(ref _isFullyLoaded) == 1)
@@ -124,7 +193,7 @@ namespace NosGm.DAL.DAO
                     return _cache.GetAll().ToList();
                 }
 
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var result = new List<SkillDTO>();
                     var cacheItems = new List<KeyValuePair<short, SkillDTO>>();
@@ -143,10 +212,19 @@ namespace NosGm.DAL.DAO
             }
         }
 
-        public CacheStatisticsSnapshot GetCacheStatistics() => _cache.GetStatistics();
+        public CacheStatisticsSnapshot GetCacheStatistics()
+        {
+#if NET11_0_OR_GREATER
+            using var operation = _definitions.Enter();
+#endif
+            return _cache.GetStatistics();
+        }
 
         public SkillDTO LoadById(short skillId)
         {
+#if NET11_0_OR_GREATER
+            using var operation = _definitions.Enter();
+#endif
             try
             {
                 if (_cache.TryGetValue(skillId, out var cachedDto))
@@ -161,7 +239,7 @@ namespace NosGm.DAL.DAO
                         return cachedDto;
                     }
 
-                    using (var context = DataAccessHelper.CreateContext())
+                    using (var context = CreateContext())
                     {
                         var dto = new SkillDTO();
                         if (SkillMapper.ToSkillDTO(context.Skill.AsNoTracking().FirstOrDefault(s => s.SkillVNum.Equals(skillId)), dto))

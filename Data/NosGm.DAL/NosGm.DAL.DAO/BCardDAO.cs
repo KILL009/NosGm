@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -13,13 +15,27 @@ namespace NosGm.DAL.DAO
 {
     public class BCardDAO : IBCardDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        // The caller owns configuration; each operation takes ownership of a fresh context.
+        public BCardDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public DeleteResult DeleteByCardId(short cardId)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     IEnumerable<BCard> bCards = context.BCard.Where(s => s.CardId == cardId);
 
@@ -40,7 +56,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     IEnumerable<BCard> bCards = context.BCard.Where(s => s.ItemVNum == itemVNum);
 
@@ -61,7 +77,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     IEnumerable<BCard> bCards = context.BCard.Where(s => s.NpcMonsterVNum == monsterVNum);
 
@@ -82,7 +98,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     IEnumerable<BCard> bCards = context.BCard.Where(s => s.SkillVNum == skillVNum);
 
@@ -103,7 +119,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var entity = new BCard();
                     BCardMapper.ToBCard(cardObject, entity);
@@ -125,7 +141,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     context.Configuration.AutoDetectChangesEnabled = false;
                     foreach (var card in cards)
@@ -147,7 +163,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<BCardDTO> LoadAll()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<BCardDTO>();
                 foreach (var card in context.BCard)
@@ -163,7 +179,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<BCardDTO> LoadByCardId(short cardId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<BCardDTO>();
                 foreach (var card in context.BCard.Where(s => s.CardId == cardId))
@@ -181,7 +197,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var dto = new BCardDTO();
                     if (BCardMapper.ToBCardDTO(context.BCard.FirstOrDefault(s => s.BCardId.Equals(cardId)), dto))
@@ -199,7 +215,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<BCardDTO> LoadByItemVNum(short vNum)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<BCardDTO>();
                 foreach (var card in context.BCard.Where(s => s.ItemVNum == vNum))
@@ -215,7 +231,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<BCardDTO> LoadByNpcMonsterVNum(short vNum)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<BCardDTO>();
                 foreach (var card in context.BCard.Where(s => s.NpcMonsterVNum == vNum))
@@ -231,7 +247,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<BCardDTO> LoadBySkillVNum(short vNum)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<BCardDTO>();
                 foreach (var card in context.BCard.Where(s => s.SkillVNum == vNum))

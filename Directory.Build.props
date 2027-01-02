@@ -5,7 +5,7 @@
     setting NosGmLegacyBuild=true. Visual Studio and dotnet 10 evaluate those
     projects as net481;net10.0.
 
-    Only the NuGet/MSBuild extensions path needs isolation because
+    In legacy mode only the NuGet/MSBuild extensions path needs isolation because
     project.assets.json is written there. Keep BaseIntermediateOutputPath at
     its SDK default (obj\) so the SDK continues excluding the whole obj tree
     from implicit Compile globs. Moving BaseIntermediateOutputPath to
@@ -15,5 +15,19 @@
   -->
   <PropertyGroup Condition="'$(NosGmLegacyBuild)' == 'true'">
     <MSBuildProjectExtensionsPath>obj\legacy\</MSBuildProjectExtensionsPath>
+  </PropertyGroup>
+  <!-- The legacy Web SDK also needs a consistent early base path.
+       Limit this change to the project which emitted MSB3539. -->
+  <PropertyGroup Condition="'$(NosGmLegacyBuild)' == 'true' And '$(MSBuildProjectName)' == 'NosTale.Modules'">
+    <BaseIntermediateOutputPath>obj\legacy\</BaseIntermediateOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**;obj/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <!-- Keep pilot restore assets separate from the supported .NET 10 and legacy graphs. -->
+  <PropertyGroup Condition="'$(NosGmNet11Pilot)' == 'true' And '$(NosGmLegacyBuild)' != 'true'">
+    <!-- Set both paths before Microsoft.Common.props uses them (MSB3539).
+         Exclude the complete default obj tree, including previous non-pilot generated sources. -->
+    <BaseIntermediateOutputPath>obj\net11-pilot\</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>obj\net11-pilot\</MSBuildProjectExtensionsPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**;obj/**</DefaultItemExcludes>
   </PropertyGroup>
 </Project>

@@ -10,14 +10,14 @@ $modernProjects = @(
     @{
         Path = "Data/NosGm.ChickenAPI/ChickenAPI.Events/ChickenAPI.Events.csproj"
         Packages = @{
-            "log4net" = "3.3.2"
+            "log4net" = "3.6.0"
         }
     },
     @{
         Path = "Data/NosGm.ChickenAPI/ChickenAPI.Plugins/ChickenAPI.Plugins.csproj"
         Packages = @{
             "Autofac" = "9.3.2"
-            "log4net" = "3.3.2"
+            "log4net" = "3.6.0"
             "Microsoft.Bcl.AsyncInterfaces" = "10.0.10"
             "System.Threading.Tasks.Extensions" = "4.6.3"
         }

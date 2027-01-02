@@ -152,10 +152,45 @@ foreach ($project in $bridgeProjects) {
 Assert-FileContains -RelativePath "Web\Directory.Build.props" -ExpectedText "<TargetFramework>net10.0</TargetFramework>"
 Write-Host "[PASS] All three Web projects inherit .NET 10." -ForegroundColor Green
 
+# Foundation 3.0 adds an opt-in net11 target to five existing legacy projects,
+# converting Packets and PathFinder to SDK style while preserving their default.
+$net11LegacyPilot = @(
+    "Data\NosGm.Core\NosGm.Core.csproj",
+    "Data\NosGm.Packets\NosGm.Packets.csproj",
+    "Data\NosGm.PathFinder\NosGm.PathFinder.csproj",
+    "Data\NosGm.AI\NosGm.AI.csproj",
+    "Data\NosGm.PathFinder.Benchmark\PathFinderBenchmark.csproj"
+)
+foreach ($project in $net11LegacyPilot) {
+    Assert-FileContains -RelativePath $project -ExpectedText "<TargetFramework>net481</TargetFramework>"
+    Assert-FileContains -RelativePath $project -ExpectedText '<TargetFramework Condition="''$(NosGmNet11Pilot)'' == ''true'' And ''$(NosGmLegacyBuild)'' != ''true''">net11.0</TargetFramework>'
+}
+# .NET 11 pilot profiles are explicitly inventoried, never built by the .NET 10 job.
+$net11PilotProjects = @(
+    "Data\NosGM.PacketInspector\NosGM.PacketInspector.csproj",
+    "Data\NosGm.Master.Library\Modern\NosGm.Master.Library.csproj",
+    "tests\NosGM.CoreRuntime.SelfTest\NosGM.CoreRuntime.SelfTest.csproj",
+    "Data\NosGm.DAL\Modern\NosGm.DAL.Interface\NosGm.DAL.Interface.csproj",
+    "Data\NosGm.DAL\Modern\NosGm.DAL.EF\NosGm.DAL.EF.csproj",
+    "Data\NosGm.DAL\Modern\NosGm.Mapper\NosGm.Mapper.csproj",
+    "Data\NosGm.DAL\Modern\NosGm.DAL.DAO\NosGm.DAL.DAO.csproj",
+    "Data\NosGm.DAL\Modern\NosGm.DAL\NosGm.DAL.csproj",
+    "tests\NosGM.Persistence.Sql.SelfTest\NosGM.Persistence.Sql.SelfTest.csproj",
+    "Data\NosGm.Program\NosGm.World.Runtime\NosGm.World.Runtime.csproj",
+    "Data\NosGm.Program\NosGm.World.LocalHost\NosGm.World.LocalHost.csproj",
+    "tests\NosGM.LocalWorld.Probe\NosGM.LocalWorld.Probe.csproj"
+)
+foreach ($project in $net11PilotProjects) {
+    Assert-FileContains -RelativePath $project -ExpectedText "<TargetFramework>net10.0</TargetFramework>"
+    Assert-FileContains -RelativePath $project -ExpectedText '<TargetFramework Condition="''$(NosGmNet11Pilot)'' == ''true''">net11.0</TargetFramework>'
+    Write-Host "[PASS] $project defaults to .NET 10 for restore and explicitly targets .NET 11 for the pilot." -ForegroundColor Green
+}
+
 $allProjects = Get-ChildItem -LiteralPath $repositoryRoot -Filter *.csproj -File -Recurse
 $legacyOnlyCount = 0
 $bridgeCount = 0
 $net10Count = 0
+$net11PilotCount = 0
 $deferredModern = New-Object System.Collections.Generic.List[string]
 
 foreach ($project in $allProjects) {
@@ -167,7 +202,9 @@ foreach ($project in $allProjects) {
         $legacyOnlyCount++
     }
     elseif ($content -match "<TargetFramework>net10\.0(?:-windows)?</TargetFramework>") {
-        $net10Count++
+        $relative = $project.FullName.Substring($repositoryRoot.Length + 1)
+        if ($net11PilotProjects -contains $relative) { $net11PilotCount++ }
+        else { $net10Count++ }
     }
     elseif ($content -match "<TargetFramework>([^<]+)</TargetFramework>") {
         $deferredModern.Add(("{0} ({1})" -f $project.FullName.Substring($repositoryRoot.Length + 1), $Matches[1]))
@@ -175,13 +212,16 @@ foreach ($project in $allProjects) {
 }
 
 Write-Host "[INVENTORY] Projects: $($allProjects.Count); explicit .NET 10: $net10Count; net481/.NET 10 bridge: $bridgeCount; .NET Framework 4.8.1 only: $legacyOnlyCount." -ForegroundColor Yellow
-Write-Host "[INVENTORY] Web projects inheriting .NET 10: 3." -ForegroundColor Yellow
+Write-Host "[INVENTORY] Web projects inheriting .NET 10: 3; explicit .NET 11 pilot: $net11PilotCount." -ForegroundColor Yellow
 foreach ($project in $deferredModern) {
     Write-Host "[DEFERRED] $project" -ForegroundColor Yellow
 }
 
-if ($allProjects.Count -ne 56) {
-    throw "Project inventory changed: expected 56 projects but found $($allProjects.Count). Review the migration matrix."
+if ($allProjects.Count -ne 68) {
+    throw "Project inventory changed: expected 68 projects but found $($allProjects.Count). Review the migration matrix."
+}
+if ($net11PilotCount -ne $net11PilotProjects.Count) {
+    throw "Explicit .NET 11 pilot inventory changed: expected $($net11PilotProjects.Count) but found $net11PilotCount."
 }
 if ($net10Count -ne $explicitNet10Projects.Count) {
     throw "Explicit .NET 10 inventory changed: expected $($explicitNet10Projects.Count) projects but found $net10Count. Review the migration matrix."
@@ -189,8 +229,8 @@ if ($net10Count -ne $explicitNet10Projects.Count) {
 if ($bridgeCount -ne 8) {
     throw "Bridge inventory changed: expected 8 projects but found $bridgeCount."
 }
-if ($legacyOnlyCount -ne 19) {
-    throw "Classic legacy inventory changed: expected 19 .NET Framework 4.8.1 projects but found $legacyOnlyCount."
+if ($legacyOnlyCount -ne 17) {
+    throw "Classic legacy inventory changed: expected 17 classic .NET Framework 4.8.1 projects but found $legacyOnlyCount."
 }
 
 & (Join-Path $PSScriptRoot "verify-scs-transport-contracts.ps1")

@@ -147,7 +147,9 @@ namespace NosGm.GameObject
                 // dedicated bounded worker queue after local teardown has completed.
                 RunDisconnectCleanupStep(client, "DESTROY_SESSION", () =>
                 {
-                    if (!IsWorldServer)
+                    // No Master mutation exists before account or character
+                    // admission. Do not initialize the RPC client on this path.
+                    if (!IsWorldServer || (session.Account == null && !session.HasSelectedCharacter))
                     {
                         session.Destroy();
                         return;

@@ -1,0 +1,282 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using NosGM.LoadTest;
+using NosGm.Authentication.Client;
+using NosGm.Communication.Client;
+using Auth = NosGm.Cluster.Contracts.Authentication.Runtime.AuthenticationTransportResultCode;
+using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
+
+internal static class LoginRoute
+{
+    private static void Check(bool ok, string stage)
+    {
+        if (ok) return;
+        Console.Error.WriteLine("Login route failed: " + stage);
+        throw new InvalidOperationException();
+    }
+
+    internal static async Task RunAsync(Guid run, List<(string Name, long Id)> rows,
+        GrpcGameforgeAuthenticationTransport issuer, GrpcClusterCommunicationTransport registry,
+        int expectedPort, Func<int, int, Task> released,
+        Process world, CancellationToken ct)
+    {
+        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "NosGM.LocalWorld.Probe.exe"))
+        {
+            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true
+        };
+        foreach (var k in start.Environment.Keys.Where(k => k.StartsWith("NOSGM_AUTH_GRPC_LIVE_",
+            StringComparison.OrdinalIgnoreCase) && !k.StartsWith("NOSGM_AUTH_GRPC_LIVE_LOGIN_",
+            StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(k);
+        start.ArgumentList.Add("--isolated-login");
+        start.ArgumentList.Add(run.ToString("N"));
+        string key = AuthenticationGrpcClientOptions.AddressVariable;
+        var address = new Uri(start.Environment[key]);
+        Check(address.Scheme == "https" && address.Host == "127.0.0.1", "private authority");
+        await using var link = new LoopbackLink(address.Port);
+        start.Environment[key] = $"https://127.0.0.1:{link.Port}";
+        using var login = Process.Start(start);
+        try
+        {
+            string ready = await login.StandardOutput.ReadLineAsync(ct);
+            if (ready?.Split(' ') is not ["LOGIN", var value] || !int.TryParse(value, out int port) ||
+                port is < 1 or > 65535 || port == expectedPort) throw new InvalidOperationException("Login readiness");
+
+            async Task<string> Request(int index, string version = "0.9.3.3256", bool issue = true,
+                string header = "NoS0577", byte country = 5, byte? issuedCountry = null, bool wrongInstall = false)
+            {
+                string code = Guid.NewGuid().ToString("D");
+                var installation = Guid.NewGuid();
+                if (issue)
+                    Check(await issuer.IssueAuthTicketAsync(rows[index].Name, code, installation.ToString("D"), issuedCountry ?? country, ct)
+                        == Auth.Success, "issue fixture ticket");
+                return NosTaleLoginCodec.BuildModernRequest(header, code, wrongInstall ? Guid.NewGuid() : installation,
+                    country.ToString(System.Globalization.CultureInfo.InvariantCulture), version, new string('a', 32));
+            }
+
+            async Task<string> Exchange(string request)
+            {
+                using var client = new TcpClient(AddressFamily.InterNetwork);
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                wait.CancelAfter(TimeSpan.FromSeconds(30));
+                var token = wait.Token;
+                await client.ConnectAsync(IPAddress.Loopback, port, token);
+                byte[] bytes = NosTaleLoginCodec.EncodeClientPacket(request);
+                var stream = client.GetStream();
+                await stream.WriteAsync(bytes.AsMemory(0, 11), token);
+                await stream.WriteAsync(bytes.AsMemory(11), token);
+                var reply = new byte[8192];
+                int length = 0;
+                while (length < reply.Length)
+                {
+                    int received = await stream.ReadAsync(reply.AsMemory(length), token);
+                    if (received == 0) break;
+                    length += received;
+                }
+                if (length == 0) return null;
+                Check(length < reply.Length && reply[length - 1] == 25 &&
+                    Array.IndexOf(reply, (byte)25, 0, length) == length - 1, "single complete Login reply");
+                return NosTaleLoginCodec.DecodeServerPacket(reply.AsSpan(0, length));
+            }
+
+            async Task<(int Session, int Port)> SignIn(int index, string request, byte country = 5)
+            {
+                string response = await Exchange(request);
+                string padding = string.Concat(Enumerable.Repeat("-99 0 ", 56));
+                string pairs = index == 0 ? "1 1 -99 1 -99 0 -99 0 " : "1 1 -99 0 -99 0 -99 0 ";
+                Check(response != null && response.StartsWith($"NsTeST  {country} {rows[index].Name} 2 {pairs}{padding}",
+                    StringComparison.Ordinal), "modern channel layout");
+                Check(NosTaleLoginCodec.TryParseWorldTicket(response, out int session, out string host,
+                    out int channel) && host == "127.0.0.1" && channel == expectedPort, "channel from Login");
+                Check(response.Contains($" {session} 127.0.0.1:{expectedPort}:", StringComparison.Ordinal) &&
+                    response.EndsWith(".local401 -1:-1:-1:10000.10000.1", StringComparison.Ordinal),
+                    "channel endpoint and terminator");
+                var registered = await registry.IsAccountSessionRegisteredAsync(rows[index].Id, session, ct);
+                Check(registered.Result == Result.Success && registered.Value, "registered by TCP Login");
+                return (session, channel);
+            }
+
+            async Task ExpectClosed(TcpClient client, string stage)
+            {
+                try
+                {
+                    Check(await client.GetStream().ReadAsync(new byte[1], ct) == 0, stage);
+                }
+                catch (IOException ex) when (ex.InnerException is SocketException
+                    { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted })
+                {
+                    // A rejected connection may close with RST on Windows.
+                }
+            }
+
+            async Task Enter(TcpClient client, int index, int session, int channel, string marker)
+            {
+                await client.ConnectAsync(IPAddress.Loopback, channel, ct);
+                byte[] entry = NosTaleWorldCodec.EncodeInitialHandshake(session)
+                    .Concat(NosTaleWorldCodec.EncodeClientPacket(session, $"1 {rows[index].Name}"))
+                    .Concat(NosTaleWorldCodec.EncodeClientPacket(session, $"2 0 0 {marker}")).ToArray();
+                await client.GetStream().WriteAsync(entry.AsMemory(0, 2), ct);
+                await client.GetStream().WriteAsync(entry.AsMemory(2), ct);
+            }
+
+            // Read exactly one frame even when several updates share a TCP segment.
+            async Task<string> ReadFrame(TcpClient peer)
+            {
+                var reader = new NosTaleWorldPacketReader();
+                var nextByte = new byte[1];
+                var input = peer.GetStream();
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                for (int i = 0; i < 1024; i++)
+                {
+                    await input.ReadExactlyAsync(nextByte, timeout.Token);
+                    reader.Append(nextByte);
+                    if (nextByte[0] == 0xff) return reader.DrainPackets().Single();
+                }
+                throw new InvalidDataException("Oversized World packet");
+            }
+
+            long selectedId = 0, observerId = 0;
+            async Task ConnectCharacter(TcpClient client, int index, int session, int channel, byte slot,
+                bool expectSelection = true, bool earlyWalk = false, int expectedX = 0)
+            {
+                await Enter(client, index, session, channel, "thisisgfmode");
+                var stream = client.GetStream();
+                string expectedSlots = $"Slots|0,LabHero{index:D3}" + (index == 0 ? ";1,LabSecond" : "");
+                Check(await ReadFrame(client) == expectedSlots, "only active owned slots in order");
+                await stream.WriteAsync(NosTaleWorldCodec.EncodeClientPacket(session, $"3 select {slot}"), ct);
+                if (!expectSelection)
+                {
+                    await ExpectClosed(client, "inactive selection produced a reply");
+                    return;
+                }
+                Check(await ReadFrame(client) == "OK", "selection confirmation");
+                if (earlyWalk)
+                {
+                    await stream.WriteAsync(NosTaleWorldCodec.EncodeClientPacket(session, "4 walk 1 0 0 10"), ct);
+                    await ExpectClosed(client, "map or movement before game_start");
+                    return;
+                }
+                await stream.WriteAsync(NosTaleWorldCodec.EncodeClientPacket(session, "4 game_start"), ct);
+                string position = await ReadFrame(client);
+                Check(long.TryParse(position.Split('|', ',').ElementAtOrDefault(1), out long id), "position ID");
+                Check(id > 0 && position == $"Position|{id},20001,{expectedX},0", "selected identity and position");
+                if (index == 0 && selectedId == 0) selectedId = id;
+                Check(index == 0 ? selectedId == id : selectedId != id, "stable and distinct character IDs");
+                if (index == 1)
+                {
+                    observerId = id;
+                    Check(await ReadFrame(client) == $"Initial|{selectedId},0,0", "initial peer position");
+                }
+                else if (observerId > 0)
+                    Check(await ReadFrame(client) == $"Initial|{observerId},0,1", "existing peer at live position");
+                else
+                    Check(await ReadFrame(client) == "Initial|", "no peers before second player joins");
+            }
+
+            Check(await Exchange(await Request(0, issue: false)) == null, "unknown ticket");
+            Check(await Exchange(await Request(0, "0.0.0.1")) == null, "client version");
+            Check(await Exchange(await Request(2)) == null, "blocked account");
+            Check(await Exchange(await Request(0, header: "NoS0576", issuedCountry: 1)) == null,
+                "ticket country mismatch");
+            Check(await Exchange(await Request(0, wrongInstall: true)) == null, "ticket installation mismatch");
+            // Only account zero has an active character in slot one.
+            var wrong = await SignIn(1, await Request(1));
+            using (var malformed = new TcpClient(AddressFamily.InterNetwork))
+            {
+                await Enter(malformed, 1, wrong.Session, wrong.Port, "invalid");
+                await ExpectClosed(malformed, "invalid entry exposed a character list");
+            }
+            using (var rejected = new TcpClient(AddressFamily.InterNetwork))
+                await ConnectCharacter(rejected, 1, wrong.Session, wrong.Port, 1, expectSelection: false);
+            await released(1, wrong.Session);
+            var early = await SignIn(1, await Request(1));
+            using (var premature = new TcpClient(AddressFamily.InterNetwork))
+                await ConnectCharacter(premature, 1, early.Session, early.Port, 0, earlyWalk: true);
+            await released(1, early.Session);
+            string firstRequest = await Request(0);
+            var a = await SignIn(0, firstRequest);
+            Check(await Exchange(firstRequest) == null, "duplicate ticket did not issue a second permit");
+
+            Check(await Exchange(firstRequest.Replace("NoS0577", "NoS0576")) == null,
+                "changing header cannot reuse a ticket");
+
+            using var first = new TcpClient(AddressFamily.InterNetwork);
+            await ConnectCharacter(first, 0, a.Session, a.Port, 1);
+            Check(await Exchange(await Request(0)) == null, "active account cannot be replaced");
+            var b = await SignIn(1, await Request(1, header: "NoS0576", country: 1), country: 1);
+            using var observer = new TcpClient(AddressFamily.InterNetwork);
+            await ConnectCharacter(observer, 1, b.Session, b.Port, 0);
+            Check(await ReadFrame(first) == $"Enter|{observerId},0,0", "new peer visible without self echo");
+
+            // Check the shared positions and keep rejected movement private.
+            await first.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(a.Session, "5 walk 1 0 0 99"), ct);
+            string move = $"Move|{selectedId},1,0";
+            Check(await ReadFrame(first) == move && await ReadFrame(observer) == move, "ordered movement");
+
+            await first.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(a.Session, "6 walk 99 99 0 10"), ct);
+            Check(await ReadFrame(first) == $"Correction|{selectedId},1,0", "invalid target corrected locally");
+            await observer.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(b.Session, "5 walk 0 1 0 10"), ct);
+            string reverseMove = $"Move|{observerId},0,1";
+            Check(await ReadFrame(observer) == reverseMove && await ReadFrame(first) == reverseMove, "reverse movement without leaked correction");
+            // Compare both position streams over a round trip.
+            for (int step = 1; step <= 8; step++)
+            {
+                int x = 5 - Math.Abs(step - 4);
+                await first.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(a.Session,
+                    $"{6 + step} walk {x} 0 0 10"), ct);
+                string expectedMove = $"Move|{selectedId},{x},0";
+                Check(await ReadFrame(first) == expectedMove && await ReadFrame(observer) == expectedMove, "two-client movement");
+            }
+            async Task Command(TcpClient client, int session, string command, params string[] expected)
+            {
+                await client.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(session, command), ct);
+                foreach (var packet in expected) Check(await ReadFrame(client) == packet, command);
+            }
+            first.Close();
+            Check(await ReadFrame(observer) == $"Leave|{selectedId},1,0", "disconnect removes peer");
+            await released(0, a.Session);
+            var next = await SignIn(0, await Request(0));
+            Check(next.Session != a.Session, "fresh session");
+            using var returning = new TcpClient(AddressFamily.InterNetwork);
+            await ConnectCharacter(returning, 0, next.Session, next.Port, 1, expectedX: 1);
+            Check(await ReadFrame(observer) == $"Enter|{selectedId},1,0", "reentry at saved position");
+            await returning.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(next.Session,
+                "5 game_start"), ct);
+            await ExpectClosed(returning, "duplicate game_start");
+            Check(await ReadFrame(observer) == $"Leave|{selectedId},1,0", "duplicate start removes peer");
+            returning.Close();
+            await released(0, next.Session);
+            for (int x = 1; x <= 6; x++)
+                await Command(observer, b.Session, $"{5 + x} walk {x} 1 0 10",
+                    $"Move|{observerId},{x},1");
+            await Command(observer, b.Session, "12 walk 6 2 0 10", $"Move|{observerId},6,2");
+            Check(link.Connections > 0, "private Login used authenticated RPC");
+            await link.DisconnectAsync();
+            Check(await Exchange(await Request(0)) == null, "Login authority outage fails closed");
+            Check(!login.HasExited, "Login isolated rejection");
+            await login.StandardInput.WriteLineAsync("stop");
+            await login.StandardInput.FlushAsync(ct);
+            await login.WaitForExitAsync(ct);
+            Check(login.ExitCode == 0, "Login clean shutdown");
+            await world.StandardInput.WriteLineAsync("stop");
+            await world.StandardInput.FlushAsync(ct);
+            string saved = await world.StandardOutput.ReadToEndAsync(ct);
+            await world.WaitForExitAsync(ct);
+            var positions = saved.Split('\n').Select(line => line.Trim()).ToHashSet();
+            Check(world.ExitCode == 0 && positions.Contains($"SLOT {rows[0].Id} 1 1 0") &&
+                positions.Contains($"SLOT {rows[0].Id} 0 0 0") && positions.Contains($"SLOT {rows[1].Id} 0 6 2"),
+                "both positions saved independently and unused slot unchanged");
+            Console.WriteLine("[PASS] 41.4 active slots, selected identity and saved positions.");
+            await released(1, b.Session);
+        }
+        finally
+        {
+            if (!login.HasExited)
+            {
+                login.StandardInput.Close();
+                if (!login.WaitForExit(15000)) { login.Kill(true); await login.WaitForExitAsync(); }
+            }
+        }
+    }
+}

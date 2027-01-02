@@ -1,4 +1,73 @@
-﻿using NosGm.Core;
+#if NET11_0_OR_GREATER
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using NosGm.Core;
+using NosGm.DAL.EF;
+using NosGm.DAL.Interface;
+using NosGm.Data;
+using NosGm.Data.Enums;
+using NosGm.Domain;
+using NosGm.Mapper.Mappers;
+
+namespace NosGm.DAL.DAO
+{
+    public class CharacterFishDao : ICharacterFishDao
+    {
+        private readonly Func<NosGmContext> _createContext;
+
+        public CharacterFishDao(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private SaveResult Save(IEnumerable<CharacterFishDto> values, SaveResult result)
+        {
+            try
+            {
+                ActivityDaoBatch.Write<CharacterFishDto, CharacterFish>(_createContext, c => c.CharacterFish, values, dto => dto.Id, entity => entity.Id,
+                CharacterFIshMapper.ToCharacterFish, (dto, id) => dto.Id = id, (dto, entity) => entity.CharacterId == dto.CharacterId && entity.FishId == dto.FishId);
+                return result;
+            }
+            catch (Exception e) { Logger.Error(e); return SaveResult.Error; }
+        }
+
+        public IEnumerable<CharacterFishDto> LoadByCharacterId(long characterId)
+        {
+            using var context = _createContext();
+            var result = new List<CharacterFishDto>();
+            foreach (var entity in context.CharacterFish.Where(x => x.CharacterId == characterId))
+            {
+                var dto = new CharacterFishDto();
+                if (CharacterFIshMapper.ToCharacterFishDto(entity, dto)) result.Add(dto);
+            }
+            return result;
+        }
+
+        public SaveResult InsertOrUpdateFromList(IEnumerable<CharacterFishDto> values) => InsertOrUpdate(values);
+        public SaveResult InsertOrUpdate(IEnumerable<CharacterFishDto> values) => Save(values, SaveResult.Inserted);
+        public SaveResult InsertOrUpdates(CharacterFishDto value) => value == null ? SaveResult.Error :
+            Save(new[] { value }, value.Id == 0 ? SaveResult.Inserted : SaveResult.Updated);
+
+        private async Task<SaveResult> SaveAsync(IEnumerable<CharacterFishDto> values, SaveResult result)
+        {
+            try
+            {
+                await ActivityDaoBatch.WriteAsync<CharacterFishDto, CharacterFish>(_createContext, c => c.CharacterFish, values, dto => dto.Id, entity => entity.Id,
+                CharacterFIshMapper.ToCharacterFish, (dto, id) => dto.Id = id, (dto, entity) => entity.CharacterId == dto.CharacterId && entity.FishId == dto.FishId).ConfigureAwait(false);
+                return result;
+            }
+            catch (Exception e) { Logger.Error(e); return SaveResult.Error; }
+        }
+
+        public Task<SaveResult> InsertOrUpdateAsync(IEnumerable<CharacterFishDto> values) => SaveAsync(values, SaveResult.Inserted);
+        public Task<SaveResult> InsertOrUpdatesAsync(CharacterFishDto value) => value == null ? Task.FromResult(SaveResult.Error) :
+            SaveAsync(new[] { value }, value.Id == 0 ? SaveResult.Inserted : SaveResult.Updated);
+    }
+}
+#else
+using NosGm.Core;
 using NosGm.DAL.EF;
 using NosGm.DAL.EF.Helpers;
 using NosGm.DAL.Interface;
@@ -201,3 +270,4 @@ namespace NosGm.DAL.DAO
         }
     }
 }
+#endif

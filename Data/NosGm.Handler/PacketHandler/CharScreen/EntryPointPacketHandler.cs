@@ -9,7 +9,6 @@ using NosGm.GameObject;
 using NosGm.GameObject.Helpers;
 using NosGm.GameObject.Networking;
 using NosGm.GameObject.Service;
-using NosGm.Handler.Packets.CharScreenPackets;
 using NosGm.Master.Library.Client;
 using System;
 using System.Collections.Concurrent;
@@ -218,11 +217,29 @@ namespace NosGm.Handler.BasicPacket.CharScreen
                 "CREDENTIALS_ACCEPTED",
                 $"Mode={(isCrossServerLogin ? "CrossServer" : isGameforgePasswordlessLogin ? "Gameforge" : "Password")}");
 
-            Session.InitializeAccount(
-                new Account(account),
-                isCrossServerLogin,
-                isGameforgePasswordlessLogin);
+            try
+            {
+                if (!Session.InitializeAccount(
+                    new Account(account),
+                    isCrossServerLogin,
+                    isGameforgePasswordlessLogin))
+                {
+                    RejectEntry("ACCOUNT_ATTACH_REJECTED");
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                RejectEntry("ACCOUNT_ATTACH_FAILED", ex);
+                return false;
+            }
             ServerManager.Instance.CharacterScreenSessions[Session.Account.AccountId] = Session;
+            // Teardown may have raced publication while Master was answering.
+            if (!Session.IsConnected || Session.IsDisposing)
+            {
+                ServerManager.Instance.CharacterScreenSessions.Remove(Session);
+                return false;
+            }
             LogEntryStage("ACCOUNT_INITIALIZED", $"CrossServer={isCrossServerLogin}");
             return true;
         }
@@ -244,7 +261,8 @@ namespace NosGm.Handler.BasicPacket.CharScreen
                     return;
                 }
                 new SelectCharacterPacketHandler(Session).SelectCharacter(new SelectPacket { Slot = slot });
-                LogEntryStage("CROSS_SERVER_CHARACTER_SELECTED");
+                if (Session.IsConnected && !Session.IsDisposing && Session.HasSelectedCharacter)
+                    LogEntryStage("CROSS_SERVER_CHARACTER_SELECTED");
             }
             else
             {
@@ -255,24 +273,20 @@ namespace NosGm.Handler.BasicPacket.CharScreen
                 foreach (CharacterDTO character in characters)
                 {
                     var inventory = DAOFactory.ItemInstanceDAO.LoadByType(character.CharacterId, InventoryType.Wear);
-                    ItemInstance[] equipment = new ItemInstance[17];
-                    foreach (ItemInstanceDTO equipmentEntry in inventory)
+                    var equipment = new System.Collections.Generic.Dictionary<EquipmentType, ItemInstance>();
+                    foreach (ItemInstanceDTO entry in inventory)
                     {
-                        ItemInstance currentInstance = new ItemInstance(equipmentEntry);
-                        if (currentInstance != null)
-                        {
-                            equipment[(short)currentInstance.Item.EquipmentSlot] = currentInstance;
-                        }
+                        var worn = new ItemInstance(entry);
+                        equipment[worn.Item.EquipmentSlot] = worn;
                     }
-
-                    string petlist = "";
-                    var mates = DAOFactory.MateDAO.LoadByCharacterId(character.CharacterId).ToList();
-                    for (int i = 0; i < 26; i++)
-                    {
-                        petlist += (i != 0 ? "." : "") + (mates.Count > i ? $"{mates[i].Skin}.{mates[i].NpcMonsterVNum}" : "-1");
-                    }
-
-                    Session.SendPacket($"clist {character.Slot} {character.Name} 0 {(byte)character.Gender} {(byte)character.HairStyle} {(byte)character.HairColor} 0 {(byte)character.Class} {character.Level} {character.HeroLevel} {equipment[(byte)EquipmentType.Hat]?.ItemVNum ?? -1}.{equipment[(byte)EquipmentType.Armor]?.ItemVNum ?? -1}.{equipment[(byte)EquipmentType.WeaponSkin]?.ItemVNum ?? (equipment[(byte)EquipmentType.MainWeapon]?.ItemVNum ?? -1)}.{equipment[(byte)EquipmentType.SecondaryWeapon]?.ItemVNum ?? -1}.{equipment[(byte)EquipmentType.Mask]?.ItemVNum ?? -1}.{equipment[(byte)EquipmentType.Fairy]?.ItemVNum ?? -1}.{equipment[(byte)EquipmentType.CostumeSuit]?.ItemVNum ?? -1}.{equipment[(byte)EquipmentType.CostumeHat]?.ItemVNum ?? -1} {character.JobLevel}  1 1 {petlist} {(equipment[(byte)EquipmentType.Hat]?.Item.IsColored == true ? equipment[(byte)EquipmentType.Hat].Design : 0)} 0");
+                    int ItemAt(EquipmentType slot) => equipment.TryGetValue(slot, out var item) ? item.ItemVNum : -1;
+                    int dye = equipment.TryGetValue(EquipmentType.Hat, out var hat) && hat.Item.IsColored ? hat.Design : 0;
+                    var mates = DAOFactory.MateDAO.LoadByCharacterId(character.CharacterId);
+                    string row = CharacterListRow.Fields(character.Slot, character.Name,
+                        $"{(byte)character.Gender} {(byte)character.HairStyle} {(byte)character.HairColor}",
+                        (byte)character.Class, character.Level, character.HeroLevel, character.JobLevel,
+                        ItemAt, dye, mates.Select(m => $"{m.Skin}.{m.NpcMonsterVNum}"));
+                    Session.SendPacket($"clist {row}");
                 }
                 Session.SendPacket("clist_end");
                 LogEntryStage("CHARACTER_LIST_SENT", $"Characters={characters.Count}");

@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -14,11 +16,25 @@ namespace NosGm.DAL.DAO
 {
     public class QuicklistEntryDAO : IQuicklistEntryDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        // The caller owns configuration; each operation takes ownership of a fresh context.
+        public QuicklistEntryDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public DeleteResult Delete(Guid id)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var entity = context.Set<QuicklistEntry>().FirstOrDefault(i => i.Id == id);
                 if (entity != null)
@@ -36,7 +52,7 @@ namespace NosGm.DAL.DAO
             try
             {
                 IList<QuicklistEntryDTO> results = new List<QuicklistEntryDTO>();
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     foreach (var dto in dtos) results.Add(InsertOrUpdate(context, dto));
                 }
@@ -54,7 +70,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return InsertOrUpdate(context, dto);
                 }
@@ -68,7 +84,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<QuicklistEntryDTO> LoadByCharacterId(long characterId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<QuicklistEntryDTO>();
                 foreach (var QuicklistEntryobject in context.QuicklistEntry.Where(i => i.CharacterId == characterId))
@@ -84,7 +100,7 @@ namespace NosGm.DAL.DAO
 
         public QuicklistEntryDTO LoadById(Guid id)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var quicklistEntryDTO = new QuicklistEntryDTO();
                 if (QuicklistEntryMapper.ToQuicklistEntryDTO(
@@ -99,7 +115,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return context.QuicklistEntry.Where(i => i.CharacterId == characterId).Select(qle => qle.Id)
                         .ToList();
@@ -150,7 +166,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return await InsertOrUpdateAsync(context, dto).ConfigureAwait(false);
                 }

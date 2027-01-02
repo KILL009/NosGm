@@ -9,8 +9,10 @@ namespace NosGm.DAL
 {
     public sealed class GmCaseService
     {
+#if !NET11_0_OR_GREATER
         private static readonly Lazy<GmCaseService> LazyInstance =
             new Lazy<GmCaseService>(() => new GmCaseService(new GmCaseDAO()));
+#endif
 
         private readonly IGmCaseDAO _caseDao;
 
@@ -19,7 +21,9 @@ namespace NosGm.DAL
             _caseDao = caseDao ?? throw new ArgumentNullException(nameof(caseDao));
         }
 
+#if !NET11_0_OR_GREATER
         public static GmCaseService Instance => LazyInstance.Value;
+#endif
 
         public bool IsAvailable() => _caseDao.IsAvailable();
 

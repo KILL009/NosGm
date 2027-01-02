@@ -1,0 +1,68 @@
+name: Dependency submission
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/dependency-submission.yml"
+      - "eng/dotnet11/global.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.ref != 'refs/heads/main' || github.event_name == 'pull_request'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - &checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - &sdk
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: eng/dotnet11/global.json
+      - &restore
+        name: Restore SDK-style projects with the .NET 11 SDK
+        shell: pwsh
+        run: |
+          Copy-Item -LiteralPath eng/dotnet11/global.json -Destination global.json -Force
+          $failed = @()
+          $count = 0
+          # Fixed-framework roots require the classic references, even under SDK 11.
+          $classicRoots = @(
+            'Data/NosGm.DAL/NosGm.DAL/NosGm.DAL.csproj'
+            'Data/NosGm.GameObject/NosGm.GameObject.csproj'
+            'Data/NosGm.Program/NosTale.Module.Bazaar/NosTale.Module.Bazaar.csproj'
+            'Data/NosGm.Program/NosTale.Modules/NosTale.Modules.csproj'
+          )
+          $projects = git ls-files '*.csproj'
+          if ($LASTEXITCODE -ne 0) { throw "Cannot enumerate projects" }
+          foreach ($project in $projects) {
+            if (-not (Select-String -LiteralPath $project -Pattern '<Project\s+Sdk=' -Quiet)) { continue }
+            $count++
+            $pilot = $project -notin $classicRoots
+            $legacy = -not $pilot
+            dotnet restore $project "-p:NosGmNet11Pilot=$pilot" "-p:NosGmLegacyBuild=$legacy"
+            if ($LASTEXITCODE -ne 0) { $failed += $project }
+          }
+          if (!$count) { throw "No SDK projects found" }
+          if ($failed) { throw "Restore failed: $($failed -join ', ')" }
+          Write-Host "Restored $count SDK projects"
+
+  submit:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    permissions:
+      contents: write
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *sdk
+      - *restore
+      - uses: advanced-security/component-detection-dependency-submission-action@9887d3a4295305f4e7b03a1cfdb2099d44cadf52

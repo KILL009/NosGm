@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -17,6 +19,20 @@ namespace NosGm.DAL.DAO
 {
     public class GeneralLogDAO : IGeneralLogDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        // The caller owns configuration; each operation takes ownership of a fresh context.
+        public GeneralLogDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public bool Enqueue(GeneralLogDTO generalLog)
@@ -27,10 +43,13 @@ namespace NosGm.DAL.DAO
             }
 
             EnsureTimestamp(generalLog);
+#if !NET11_0_OR_GREATER
             if (GeneralLogBatchWriter.TryEnqueue(generalLog))
             {
                 return true;
             }
+#endif
+            // No background queue in this profile; successful return means the insert has completed.
 
             return Insert(generalLog) != null;
         }
@@ -44,7 +63,7 @@ namespace NosGm.DAL.DAO
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return context.GeneralLog.AsNoTracking().Any(log =>
                         log.AccountId == accountId &&
@@ -60,13 +79,19 @@ namespace NosGm.DAL.DAO
             }
         }
 
+#if NET11_0_OR_GREATER
+        // Every write is synchronous with respect to its caller (or explicitly awaited).
+        // There is no deferred queue to flush.
+        public bool FlushPending(TimeSpan timeout) => true;
+#else
         public bool FlushPending(TimeSpan timeout) => GeneralLogBatchWriter.Flush(timeout);
+#endif
 
         public bool IdAlreadySet(long id)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return context.GeneralLog.AsNoTracking().Any(gl => gl.LogId == id);
                 }
@@ -89,7 +114,7 @@ namespace NosGm.DAL.DAO
             bool success = false;
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     EnsureTimestamp(generalLog);
                     var entity = new GeneralLog();
@@ -135,7 +160,7 @@ namespace NosGm.DAL.DAO
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     long logId = generalLog.LogId;
                     GeneralLog entity = context.GeneralLog.FirstOrDefault(log => log.LogId == logId);
@@ -163,7 +188,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<GeneralLogDTO> LoadAll()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 return Project(context.GeneralLog.AsNoTracking())
                     .OrderBy(log => log.LogId)
@@ -173,7 +198,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<GeneralLogDTO> LoadByAccount(long? accountId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 return Project(context.GeneralLog.AsNoTracking().Where(log => log.AccountId == accountId))
                     .OrderBy(log => log.LogId)
@@ -195,7 +220,7 @@ namespace NosGm.DAL.DAO
                 cleanIp = cleanIp.Substring(0, separatorIndex);
             }
 
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 return Project(context.GeneralLog.AsNoTracking()
                         .Where(log => log.IpAddress != null && log.IpAddress.Contains(cleanIp)))
@@ -206,7 +231,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<GeneralLogDTO> LoadByLogType(string logType, long? characterId, bool onlyToday = false)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 IQueryable<GeneralLog> query = context.GeneralLog.AsNoTracking()
                     .Where(log => log.LogType == logType && log.CharacterId == characterId);
@@ -227,7 +252,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<GeneralLogDTO> LoadByLogTypeAndAccountId(string logType, long? accountId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 return Project(context.GeneralLog.AsNoTracking()
                         .Where(log => log.LogType == logType && log.AccountId == accountId))
@@ -239,7 +264,7 @@ namespace NosGm.DAL.DAO
 
         public GeneralLogDTO LoadLatestByAccountAndType(long accountId, string logType)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 return Project(context.GeneralLog.AsNoTracking()
                         .Where(log => log.AccountId == accountId && log.LogType == logType))
@@ -251,7 +276,7 @@ namespace NosGm.DAL.DAO
 
         public GeneralLogDTO LoadLatestByType(string logType, long? characterId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 return Project(context.GeneralLog.AsNoTracking()
                         .Where(log => log.LogType == logType && log.CharacterId == characterId))
@@ -264,7 +289,7 @@ namespace NosGm.DAL.DAO
         public IEnumerable<GeneralLogDTO> LoadRecentByAccount(long accountId, int take)
         {
             int safeTake = Math.Max(1, Math.Min(500, take));
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 return Project(context.GeneralLog.AsNoTracking().Where(log => log.AccountId == accountId))
                     .OrderByDescending(log => log.Timestamp)
@@ -283,7 +308,7 @@ namespace NosGm.DAL.DAO
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     context.Database.ExecuteSqlCommand(
                         "UPDATE dbo.GeneralLog SET CharacterId = NULL WHERE CharacterId = @p0",
@@ -321,7 +346,7 @@ namespace NosGm.DAL.DAO
             bool success = false;
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     EnsureTimestamp(generalLog);
                     var entity = new GeneralLog();

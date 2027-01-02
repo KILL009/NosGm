@@ -59,8 +59,9 @@ namespace NosGm.Handler.PacketHandler.Basic
             }
             catch (Exception ex)
             {
-                Console.WriteLine(ex.Message);
-                Console.ReadLine();
+                Session?.Disconnect();
+                Console.Error.WriteLine($"[WORLD_GAME_START] {ex.GetType().Name} {ex.StackTrace}");
+                Logger.Error("[WORLD_GAME_START] Character initialization failed", ex);
             }
             void Start()
             {

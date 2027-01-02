@@ -33,6 +33,7 @@ public sealed class GameforgeAuthenticationState
         public required DateTimeOffset ExpiresAt { get; init; }
 
         public required string IpAddress { get; init; }
+        public Guid? TransferId { get; init; }
     }
 
     private readonly ConcurrentDictionary<string, Ticket> _tickets =
@@ -247,14 +248,15 @@ public sealed class GameforgeAuthenticationState
         long accountId,
         int sessionId,
         string ipAddress,
-        TimeSpan lifetime)
+        TimeSpan lifetime,
+        Guid? transferId = null)
     {
         return TryIssuePermitCore(
             accountId,
             sessionId,
             ipAddress,
             lifetime,
-            allowIdenticalRetry: true);
+            allowIdenticalRetry: true, transferId: transferId);
     }
 
     private AuthenticationTransportResultCode TryIssuePermitCore(
@@ -262,7 +264,7 @@ public sealed class GameforgeAuthenticationState
         int sessionId,
         string ipAddress,
         TimeSpan lifetime,
-        bool allowIdenticalRetry)
+        bool allowIdenticalRetry, Guid? transferId = null)
     {
         if (accountId <= 0 ||
             sessionId <= 0 ||
@@ -282,6 +284,7 @@ public sealed class GameforgeAuthenticationState
             if (_permits.TryGetValue(key, out Permit existingPermit))
             {
                 if (allowIdenticalRetry &&
+                    existingPermit.TransferId == transferId &&
                     existingPermit.ExpiresAt > now &&
                     string.Equals(
                         existingPermit.IpAddress,
@@ -304,6 +307,7 @@ public sealed class GameforgeAuthenticationState
                 new Permit
                 {
                     ExpiresAt = now.Add(lifetime),
+                    TransferId = transferId,
                     IpAddress = normalizedIpAddress
                 });
             return added
@@ -315,16 +319,19 @@ public sealed class GameforgeAuthenticationState
     public AuthenticationTransportResultCode TryConsumePermit(
         long accountId,
         int sessionId,
-        string ipAddress)
+        string ipAddress,
+        Guid? transferId = null)
     {
         if (accountId <= 0 || sessionId <= 0)
         {
             return AuthenticationTransportResultCode.InvalidRequest;
         }
 
-        if (!_permits.TryRemove(
-                BuildPermitKey(accountId, sessionId),
-                out Permit permit))
+        // Never spend a scoped permit through the legacy verification RPC.
+        // Remove only the exact instance we checked, even across revoke/reissue.
+        string key = BuildPermitKey(accountId, sessionId);
+        if (!_permits.TryGetValue(key, out Permit permit) || permit.TransferId != transferId ||
+            !_permits.TryRemove(new KeyValuePair<string, Permit>(key, permit)))
         {
             return AuthenticationTransportResultCode.NotFoundOrExpired;
         }

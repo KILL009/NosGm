@@ -100,6 +100,23 @@ namespace NosGm.Core
             return Encoding.UTF8.GetString(Encoding.Convert(Encoding.Default, Encoding.UTF8, receiveData.ToArray()));
         }
 
+        /// <summary>
+        /// Inverse of Decrypt's per-byte transform at the existing 0xFF
+        /// separator. This identifies an inbound wire frame boundary only;
+        /// the outbound transform and decryption algorithm are unchanged.
+        /// </summary>
+        internal static byte GetInboundFrameTerminator(int sessionId)
+        {
+            byte offset = unchecked((byte)((sessionId & 0xFF) + 0x40));
+            switch ((sessionId >> 6) & 3)
+            {
+                case 0: return unchecked((byte)(0xFF + offset));
+                case 1: return unchecked((byte)(0xFF - offset));
+                case 2: return unchecked((byte)((0xFF ^ 0xC3) + offset));
+                default: return unchecked((byte)((0xFF ^ 0xC3) - offset));
+            }
+        }
+
         public override string Decrypt(byte[] data, int sessionId = 0)
         {
             var sessionKey = sessionId & 0xFF;

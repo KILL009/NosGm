@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework Condition="'$(NosGmNet11Pilot)' == 'true'">net11.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+  <Target Name="RequirePilot" BeforeTargets="PrepareForBuild"
+          Condition="'$(NosGmNet11Pilot)' != 'true' Or '$(NosGmLegacyBuild)' == 'true'">
+    <Error Text="The isolated World pilot requires the modern .NET 11 profile." />
+  </Target>
+  <ItemGroup>
+    <Compile Include="../../Tools/NosGM.LoadTest/NosTaleWorldCodec.cs" Link="NosTaleWorldCodec.cs" />
+    <Compile Include="../../Tools/NosGM.LoadTest/NosTaleLoginCodec.Wire.cs" Link="NosTaleLoginCodec.Wire.cs" />
+    <ProjectReference Include="../../Data/NosGm.DAL/Modern/NosGm.DAL/NosGm.DAL.csproj" />
+    <ProjectReference Include="../../Data/NosGm.Master.Library/Modern/NosGm.Master.Library.csproj" />
+    <ProjectReference Include="../../Data/NosGm.Authentication.Client/NosGm.Authentication.Client.csproj" />
+    <ProjectReference Include="../../Data/NosGm.Core/NosGm.Core.csproj" />
+    <Compile Include="../NosGM.CoreRuntime.SelfTest/SyntheticWorldFrames.cs" Link="SyntheticWorldFrames.cs" />
+    <Compile Include="../../Data/NosGm.Program/NosGm.World.LocalHost/LocalIdentity.cs" Link="LocalIdentity.cs" />
+  </ItemGroup>
+</Project>

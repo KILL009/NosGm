@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -13,13 +15,26 @@ namespace NosGm.DAL.DAO
 {
     public class FamilyDAO : IFamilyDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public FamilyDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public DeleteResult Delete(long familyId)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var Fam = context.Family.FirstOrDefault(c => c.FamilyId == familyId);
 
@@ -28,6 +43,9 @@ namespace NosGm.DAL.DAO
                         context.Family.Remove(Fam);
                         context.SaveChanges();
                     }
+#if NET11_0_OR_GREATER
+                    else return DeleteResult.NotFound;
+#endif
 
                     return DeleteResult.Deleted;
                 }
@@ -44,33 +62,49 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
+#if NET11_0_OR_GREATER
+                    if (family == null) return SaveResult.Error;
+#endif
                     var AccountId = family.FamilyId;
                     var entity = context.Family.FirstOrDefault(c => c.FamilyId.Equals(AccountId));
 
+#if NET11_0_OR_GREATER
+                    if (entity == null && AccountId != 0) return SaveResult.Error;
+#endif
                     if (entity == null)
                     {
                         family = insert(family, context);
+#if NET11_0_OR_GREATER
+                        if (family == null) return SaveResult.Error;
+#endif
                         return SaveResult.Inserted;
                     }
 
                     family = update(entity, family, context);
+#if NET11_0_OR_GREATER
+                    if (family == null) return SaveResult.Error;
+#endif
                     return SaveResult.Updated;
                 }
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error(e);
+#else
                 Logger.Error(
                     string.Format(Language.Instance.GetMessageFromKey("UPDATE_FAMILY_ERROR"), family.FamilyId,
                         e.Message), e);
+#endif
                 return SaveResult.Error;
             }
         }
 
         public IEnumerable<FamilyDTO> LoadAll()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<FamilyDTO>();
                 foreach (var entity in context.Family)
@@ -88,10 +122,14 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var familyCharacter =
+#if NET11_0_OR_GREATER
+                        context.FamilyCharacter.SingleOrDefault(fc => fc.CharacterId == characterId);
+#else
                         context.FamilyCharacter.FirstOrDefault(fc => fc.Character.CharacterId.Equals(characterId));
+#endif
                     if (familyCharacter != null)
                     {
                         var family = context.Family.FirstOrDefault(a => a.FamilyId.Equals(familyCharacter.FamilyId));
@@ -117,7 +155,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var family = context.Family.FirstOrDefault(a => a.FamilyId.Equals(familyId));
                     if (family != null)
@@ -141,7 +179,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var family = context.Family.FirstOrDefault(a => a.Name.Equals(name));
                     if (family != null)

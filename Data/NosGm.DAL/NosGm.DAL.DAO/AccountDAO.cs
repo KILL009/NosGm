@@ -1,11 +1,18 @@
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
 using NosGm.Domain;
 using NosGm.Mapper.Mappers;
+#if NET11_0_OR_GREATER
+using NosGm.Core;
+using Microsoft.Data.SqlClient;
+#else
 using NosGm.LoggerService;
+#endif
 using System;
 using System.Collections.Generic;
 using System.Data.Entity;
@@ -17,20 +24,38 @@ namespace NosGm.DAL.DAO
 {
     public class AccountDAO : IAccountDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        // The caller owns configuration; each operation takes ownership of a fresh context.
+        public AccountDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public bool ContainsAccounts()
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return context.Account.AsNoTracking().Any();
                 }
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error($"Account DAO operation failed ({e.GetType().Name}).");
+#else
                 LoggerService.LogServer.Logger.LogAsync($"Message: {e.Message} | Source: {e.Source} | Data: {e.Data}", LogType.ERROR);
+#endif
                 throw;
             }
         }
@@ -39,7 +64,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     context.Configuration.AutoDetectChangesEnabled = false;
                     foreach (var Account in account)
@@ -55,7 +80,11 @@ namespace NosGm.DAL.DAO
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error($"Account DAO operation failed ({e.GetType().Name}).");
+#else
                 LoggerService.LogServer.Logger.LogAsync($"Message: {e.Message} | Source: {e.Source} | Data: {e.Data}", LogType.ERROR);
+#endif
             }
         }
 
@@ -63,7 +92,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var account = context.Account.FirstOrDefault(c => c.AccountId.Equals(accountId));
 
@@ -78,7 +107,11 @@ namespace NosGm.DAL.DAO
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error($"Account DAO operation failed ({e.GetType().Name}).");
+#else
                 LoggerService.LogServer.Logger.LogAsync($"Message: {e.Message} | Source: {e.Source} | Data: {e.Data}", LogType.ERROR);
+#endif
                 return DeleteResult.Error;
             }
         }
@@ -87,7 +120,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var accountId = account.AccountId;
                     var entity = context.Account.FirstOrDefault(c => c.AccountId.Equals(accountId));
@@ -104,7 +137,11 @@ namespace NosGm.DAL.DAO
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error($"Account DAO operation failed ({e.GetType().Name}).");
+#else
                 LoggerService.LogServer.Logger.LogAsync($"Message: {e.Message} | Source: {e.Source} | Data: {e.Data}", LogType.ERROR);
+#endif
                 return SaveResult.Error;
             }
         }
@@ -113,7 +150,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var account = context.Account.AsNoTracking().FirstOrDefault(a => a.AccountId.Equals(accountId));
                     if (account != null)
@@ -128,7 +165,11 @@ namespace NosGm.DAL.DAO
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error($"Account DAO operation failed ({e.GetType().Name}).");
+#else
                 LoggerService.LogServer.Logger.LogAsync($"Message: {e.Message} | Source: {e.Source} | Data: {e.Data}", LogType.ERROR);
+#endif
             }
 
             return null;
@@ -138,7 +179,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var account = context.Account.AsNoTracking().FirstOrDefault(a => a.Name.Equals(name));
                     if (account != null)
@@ -153,7 +194,11 @@ namespace NosGm.DAL.DAO
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error($"Account DAO operation failed ({e.GetType().Name}).");
+#else
                 LoggerService.LogServer.Logger.LogAsync($"Message: {e.Message} | Source: {e.Source} | Data: {e.Data}", LogType.ERROR);
+#endif
             }
 
             return null;
@@ -169,9 +214,18 @@ namespace NosGm.DAL.DAO
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
+#if NET11_0_OR_GREATER
+                    // Lock the row before rechecking the exact hash; prevent two concurrent upgrades
+                    // of the same credential from both succeeding. Never compare hashes using SQL collation.
+                    using var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable);
+                    Account entity = context.Account.SqlQuery(
+                        "SELECT * FROM dbo.[Account] WITH (UPDLOCK, HOLDLOCK) WHERE AccountId = @id",
+                        new SqlParameter("@id", accountId)).SingleOrDefault();
+#else
                     Account entity = context.Account.FirstOrDefault(a => a.AccountId.Equals(accountId));
+#endif
                     if (entity == null ||
                         !string.Equals(entity.Password, expectedPassword, StringComparison.Ordinal))
                     {
@@ -179,14 +233,24 @@ namespace NosGm.DAL.DAO
                     }
 
                     entity.Password = upgradedPassword;
+#if NET11_0_OR_GREATER
+                    if (context.SaveChanges() != 1) return false;
+                    transaction.Commit();
+                    return true;
+#else
                     return context.SaveChanges() == 1;
+#endif
                 }
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error($"Account DAO operation failed ({e.GetType().Name}).");
+#else
                 LoggerService.LogServer.Logger.LogAsync(
                     $"Unable to upgrade password hash for AccountId={accountId}. Message: {e.Message} | Source: {e.Source}",
                     LogType.ERROR);
+#endif
                 return false;
             }
         }
@@ -200,7 +264,7 @@ namespace NosGm.DAL.DAO
 
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     Account entity = context.Account.FirstOrDefault(a => a.AccountId.Equals(accountId));
                     if (entity == null)
@@ -219,9 +283,13 @@ namespace NosGm.DAL.DAO
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error($"Account DAO operation failed ({e.GetType().Name}).");
+#else
                 LoggerService.LogServer.Logger.LogAsync(
                     $"Unable to update account language for AccountId={accountId}. Message: {e.Message} | Source: {e.Source}",
                     LogType.ERROR);
+#endif
                 return false;
             }
         }
@@ -239,16 +307,19 @@ namespace NosGm.DAL.DAO
                 CharacterId = characterId
             };
 
+#if !NET11_0_OR_GREATER
             if (GeneralLogBatchWriter.TryEnqueue(dto))
             {
                 return;
             }
+#endif
+            // Modern pilot writes immediately through its injected context; no shared legacy queue.
 
             var stopwatch = Stopwatch.StartNew();
             bool success = false;
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var log = new GeneralLog
                     {
@@ -267,8 +338,12 @@ namespace NosGm.DAL.DAO
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error($"Account DAO operation failed ({e.GetType().Name}).");
+#else
                 await LoggerService.LogServer.Logger.LogAsync($"Message: {e.Message} | Source: {e.Source} | Data: {e.Data}", LogType.ERROR)
                     .ConfigureAwait(false);
+#endif
             }
             finally
             {

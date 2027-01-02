@@ -149,6 +149,9 @@ namespace NosGm.Core
 
         private static byte[] Derive(string clearPassword, byte[] salt, int iterations)
         {
+#if NET11_0_OR_GREATER
+            return Rfc2898DeriveBytes.Pbkdf2(clearPassword, salt, iterations, HashAlgorithmName.SHA256, HashSize);
+#else
             using (var deriveBytes = new Rfc2898DeriveBytes(
                 clearPassword,
                 salt,
@@ -157,6 +160,7 @@ namespace NosGm.Core
             {
                 return deriveBytes.GetBytes(HashSize);
             }
+#endif
         }
 
         private static bool FixedTimeEquals(byte[] left, byte[] right)

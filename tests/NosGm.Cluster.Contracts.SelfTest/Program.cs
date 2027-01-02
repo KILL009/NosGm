@@ -355,6 +355,47 @@ AssertEqual(
     ClusterCommunicationContractValidator.Validate(connectAccount),
     "Empty World IDs fail closed");
 
+var heartbeat = new NosGm.Cluster.Wire.V1.WorldAdmissionRequest
+{
+    Context = CreateWireContext(WireClusterNodeRole.World, WireClusterService.Communication),
+    WorldId = "11111111-2222-3333-4444-555555555555",
+    AccountId = 42,
+    SessionId = 50219,
+    AdmissionId = "22222222-3333-4444-5555-666666666666"
+};
+AssertEqual(CommunicationContractValidationError.None,
+    ClusterCommunicationContractValidator.Validate(heartbeat), "Exact lease heartbeat contract");
+heartbeat.AdmissionId = Guid.Empty.ToString("D");
+AssertEqual(CommunicationContractValidationError.InvalidAdmissionId,
+    ClusterCommunicationContractValidator.Validate(heartbeat), "Empty heartbeat lease rejected");
+heartbeat.AdmissionId = "22222222-3333-4444-5555-666666666666";
+heartbeat.Context.CallerRole = WireClusterNodeRole.Login;
+AssertEqual(CommunicationContractValidationError.InvalidCallerRole,
+    ClusterCommunicationContractValidator.Validate(heartbeat), "Login cannot pulse modern lease");
+
+var reservation = new NosGm.Cluster.Wire.V1.WorldAdmissionCharacterRequest
+{
+    Context = CreateWireContext(WireClusterNodeRole.World, WireClusterService.Communication),
+    WorldId = "11111111-2222-3333-4444-555555555555",
+    AccountId = 42,
+    SessionId = 50219,
+    AdmissionId = "22222222-3333-4444-5555-666666666666",
+    CharacterId = 10004
+};
+AssertEqual(CommunicationContractValidationError.None,
+    ClusterCommunicationContractValidator.Validate(reservation), "Exact lease character reservation contract");
+reservation.CharacterId = 0;
+AssertEqual(CommunicationContractValidationError.InvalidCharacterId,
+    ClusterCommunicationContractValidator.Validate(reservation), "Invalid character reservation rejected");
+reservation.CharacterId = 10004;
+reservation.SessionId = 0;
+AssertEqual(CommunicationContractValidationError.InvalidSessionId,
+    ClusterCommunicationContractValidator.Validate(reservation), "Character reservation requires exact session");
+reservation.SessionId = 50219;
+reservation.AdmissionId = "not-a-guid";
+AssertEqual(CommunicationContractValidationError.InvalidAdmissionId,
+    ClusterCommunicationContractValidator.Validate(reservation), "Malformed reservation lease rejected");
+
 var disconnectAccount = new WireDisconnectAccountRequest
 {
     Context = CreateWireContext(

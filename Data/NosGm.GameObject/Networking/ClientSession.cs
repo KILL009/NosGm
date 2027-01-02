@@ -2,7 +2,6 @@
 
 using NosGm.Core;
 using NosGm.Core.Handling;
-using NosGm.Core.Networking.Communication.Scs.Communication.Messages;
 using NosGm.Domain;
 using NosGm.GameObject.Characters.Events;
 using NosGm.GameObject.Helpers;
@@ -45,7 +44,7 @@ namespace NosGm.GameObject
             // 10 ms Observable.Interval woke every session 100 times per second,
             // even while its queue was empty.
             _receiveQueue = new ConcurrentQueue<ReceiveQueueItem>();
-            _client.MessageReceived += OnNetworkClientMessageReceived;
+            _client.FrameReceived += OnNetworkClientMessageReceived;
         }
 
         #endregion
@@ -203,80 +202,98 @@ namespace NosGm.GameObject
         {
             StopPacketIngress();
 
+            // SetCharacter owns the subscriptions. A pre-entry disconnect
+            // has no remote identity or events to release.
+            if (Account == null && !HasSelectedCharacter) return;
+
+            // A delayed teardown must never evict a newer session for the same account.
+            if (!HasSelectedCharacter)
+                ServerManager.Instance.CharacterScreenSessions?.Remove(this);
+
             // unregister from WCF events
             CommunicationServiceClient.Instance.CharacterConnectedEvent -= OnOtherCharacterConnected;
             CommunicationServiceClient.Instance.CharacterDisconnectedEvent -= OnOtherCharacterDisconnected;
 
-            // do everything necessary before removing client, DB save, Whatever
-            if (HasSelectedCharacter)
+            try
             {
-                MapInstance mapInstance = ServerManager.GetMapInstanceByMapId(1);
-
-                MapNpc npc = mapInstance.Npcs.Find(n => n.OwnerZ == Character);
-
-                if (npc != null)
+                if (HasSelectedCharacter) DisposeSelectedCharacter();
+            }
+            finally
+            {
+                // Character.Dispose may fail before game_start has attached a map.
+                // Release the exact World registration even on that path.
+                try
                 {
-                    mapInstance?.Broadcast(StaticPacketHelper.Out(UserType.Npc, npc.MapNpcId));
-                    mapInstance?.RemoveNpc(npc);
-                }
-                Character.Dispose();
-                
-                //LOGGER($"[DISCONNECT] {Character.Name} logged out");
-                PlayerCountThread.UpdatePlayerCount(PlayerCountType.Decreased);
-
-                if (Character.MapInstance?.MapInstanceType == MapInstanceType.TimeSpaceInstance || Character.MapInstance?.MapInstanceType == MapInstanceType.RaidInstance)
-                {
-                    Character.MapInstance.InstanceBag.DeadList.Add(Character.CharacterId);
-                    if (Character.MapInstance.MapInstanceType == MapInstanceType.RaidInstance)
+                    if (HasSelectedCharacter)
                     {
-                        Character?.Group?.Sessions?.ForEach(s =>
+                        ServerManager.Instance.UnregisterSession(this);
+                        CurrentMapInstance?.UnregisterSession(this);
+                        CurrentMapInstance = null;
+                        CommunicationServiceClient.Instance.DisconnectCharacter(ServerManager.Instance.WorldId, Character.CharacterId);
+                    }
+                }
+                finally
+                {
+                    if (Account != null)
+                    {
+                        CommunicationServiceClient.Instance.DisconnectAccount(
+                            Account.AccountId,
+                            SessionId,
+                            PreserveAccountRegistrationOnDisconnect);
+                    }
+                }
+            }
+        }
+
+        private void DisposeSelectedCharacter()
+        {
+            MapInstance mapInstance = ServerManager.GetMapInstanceByMapId(1);
+
+            MapNpc npc = mapInstance?.Npcs?.Find(n => n.OwnerZ == Character);
+
+            if (npc != null)
+            {
+                mapInstance?.Broadcast(StaticPacketHelper.Out(UserType.Npc, npc.MapNpcId));
+                mapInstance?.RemoveNpc(npc);
+            }
+            Character.Dispose();
+
+            //LOGGER($"[DISCONNECT] {Character.Name} logged out");
+            PlayerCountThread.UpdatePlayerCount(PlayerCountType.Decreased);
+
+            if (Character.MapInstance?.MapInstanceType == MapInstanceType.TimeSpaceInstance || Character.MapInstance?.MapInstanceType == MapInstanceType.RaidInstance)
+            {
+                Character.MapInstance.InstanceBag.DeadList.Add(Character.CharacterId);
+                if (Character.MapInstance.MapInstanceType == MapInstanceType.RaidInstance)
+                {
+                    Character?.Group?.Sessions?.ForEach(s =>
+                    {
+                        if (s?.Character != null)
                         {
-                            if (s?.Character != null)
-                            {
-                                s.SendPacket(s.Character.Group.GeneraterRaidmbf(s));
-                                s.SendPacket(s.Character.Group.GenerateRdlst());
-                            }
-                        });
-                    }
-                }
-                if (Character?.Miniland != null)
-                {
-                    ServerManager.RemoveMapInstance(Character.Miniland.MapInstanceId);
-                }
-
-                Character.CloseExchangeOrTrade();
-
-                foreach (Mate mate in Character.Mates)
-                {
-                    if (!mate.IsTeamMember)
-                    {
-                        continue;
-                    }
-
-                    CurrentMapInstance?.Broadcast(mate.GenerateOut());
-                }
-
-                CurrentMapInstance?.Broadcast(this, StaticPacketHelper.Out(UserType.Player, this.Character.CharacterId), ReceiverType.AllExceptMe);
-
-                // disconnect client
-                CommunicationServiceClient.Instance.DisconnectCharacter(ServerManager.Instance.WorldId, Character.CharacterId);
-
-                // unregister from map if registered
-                if (CurrentMapInstance != null)
-                {
-                    CurrentMapInstance.UnregisterSession(Character.CharacterId);
-                    CurrentMapInstance = null;
-                    ServerManager.Instance.UnregisterSession(Character.CharacterId);
+                            s.SendPacket(s.Character.Group.GeneraterRaidmbf(s));
+                            s.SendPacket(s.Character.Group.GenerateRdlst());
+                        }
+                    });
                 }
             }
-
-            if (Account != null)
+            if (Character?.Miniland != null)
             {
-                CommunicationServiceClient.Instance.DisconnectAccount(
-                    Account.AccountId,
-                    SessionId,
-                    PreserveAccountRegistrationOnDisconnect);
+                ServerManager.RemoveMapInstance(Character.Miniland.MapInstanceId);
             }
+
+            Character.CloseExchangeOrTrade();
+
+            foreach (Mate mate in Character.Mates)
+            {
+                if (!mate.IsTeamMember)
+                {
+                    continue;
+                }
+
+                CurrentMapInstance?.Broadcast(mate.GenerateOut());
+            }
+
+            CurrentMapInstance?.Broadcast(this, StaticPacketHelper.Out(UserType.Player, this.Character.CharacterId), ReceiverType.AllExceptMe);
         }
 
         public void PrepareDisconnection()
@@ -321,7 +338,7 @@ namespace NosGm.GameObject
         public void Disconnect()
         {
             StopPacketIngress();
-            Character?.SaveObs?.Dispose();
+            if (HasSelectedCharacter) Character?.SaveObs?.Dispose();
             _client.Disconnect();
         }
 
@@ -348,22 +365,36 @@ namespace NosGm.GameObject
             GenerateHandlerReferences(packetHandler, isWorldServer);
         }
 
-        public void InitializeAccount(
+        public bool InitializeAccount(
             Account account,
             bool crossServer = false,
             bool preserveAccountRegistrationOnDisconnect = false)
         {
-            Account = account;
-            PreserveAccountRegistrationOnDisconnect = preserveAccountRegistrationOnDisconnect;
-            if (crossServer)
+            if (Account != null || !IsConnected || IsDisposing) return false;
+            bool accepted = crossServer
+                ? CommunicationServiceClient.Instance.ConnectAccountCrossServer(ServerManager.Instance.WorldId, account.AccountId, SessionId)
+                : CommunicationServiceClient.Instance.ConnectAccount(ServerManager.Instance.WorldId, account.AccountId, SessionId);
+            return CompleteAccountRegistration(accepted, account, preserveAccountRegistrationOnDisconnect);
+        }
+
+        private bool CompleteAccountRegistration(bool accepted, Account account, bool preserveAccountRegistrationOnDisconnect)
+        {
+            if (!accepted) return false;
+
+            lock (_receiveIngressSync)
             {
-                CommunicationServiceClient.Instance.ConnectAccountCrossServer(ServerManager.Instance.WorldId, account.AccountId, SessionId);
+                if (_receiveIngressStopped == 0 && IsConnected && !IsDisposing)
+                {
+                    Account = account;
+                    PreserveAccountRegistrationOnDisconnect = preserveAccountRegistrationOnDisconnect;
+                    IsAuthenticated = true;
+                    return true;
+                }
             }
-            else
-            {
-                CommunicationServiceClient.Instance.ConnectAccount(ServerManager.Instance.WorldId, account.AccountId, SessionId);
-            }
-            IsAuthenticated = true;
+
+            // The socket closed during the RPC. Teardown never saw this account.
+            CommunicationServiceClient.Instance.DisconnectAccount(account.AccountId, SessionId, preserveAccountRegistrationOnDisconnect);
+            return false;
         }
 
         public void ReceivePacket(string packet, bool ignoreAuthority = false)
@@ -435,7 +466,7 @@ namespace NosGm.GameObject
 
             // register for servermanager
             ServerManager.Instance.RegisterSession(this);
-            ServerManager.Instance.CharacterScreenSessions.Remove(character.AccountId);
+            ServerManager.Instance.CharacterScreenSessions.Remove(this);
             Character.SetSession(this);
         }
 
@@ -572,22 +603,7 @@ namespace NosGm.GameObject
 
         private bool TryAdvancePacketSequence(string rawPacketId, out int packetId, out int expectedPacketId)
         {
-            packetId = 0;
-            expectedPacketId = _lastPacketId >= ushort.MaxValue ? 0 : _lastPacketId + 1;
-
-            if (!ushort.TryParse(rawPacketId, out ushort parsedPacketId))
-            {
-                return false;
-            }
-
-            packetId = parsedPacketId;
-            if (packetId != expectedPacketId)
-            {
-                return false;
-            }
-
-            _lastPacketId = packetId;
-            return true;
+            return WorldPacketSequence.TryAdvance(ref _lastPacketId, rawPacketId, out packetId, out expectedPacketId);
         }
 
         /// <summary>
@@ -740,16 +756,16 @@ namespace NosGm.GameObject
         /// <summary>
         /// This will be triggered when the underlying NetworkClient receives a packet.
         /// </summary>
-        private void OnNetworkClientMessageReceived(object sender, MessageEventArgs e)
+        private void OnNetworkClientMessageReceived(object sender, NetworkFrameEventArgs e)
         {
-            var message = e.Message as ScsRawDataMessage;
-            if (message?.MessageData == null || message.MessageData.Length <= 2)
+            byte[] data = e.Data;
+            if (data.Length <= 2)
             {
-                if (_isWorldServer && message?.MessageData != null)
+                if (_isWorldServer)
                 {
                     Logger.Warn(
                         $"[WORLD_HANDSHAKE] Stage=FRAME_IGNORED Code=FRAME_TOO_SHORT ClientId={ClientId} " +
-                        $"Bytes={message.MessageData.Length} SessionEstablished={SessionId > 0}");
+                        $"Bytes={data.Length} SessionEstablished={SessionId > 0}");
                 }
                 return;
             }
@@ -775,7 +791,7 @@ namespace NosGm.GameObject
                     long generation = PacketIngressMonitor.RecordEnqueued(depth);
                     _receiveQueue.Enqueue(new ReceiveQueueItem
                     {
-                        Data = message.MessageData,
+                        Data = data,
                         EnqueuedTimestamp = Stopwatch.GetTimestamp(),
                         MetricGeneration = generation
                     });
@@ -797,7 +813,7 @@ namespace NosGm.GameObject
             {
                 if (Interlocked.Exchange(ref _receiveIngressStopped, 1) == 0)
                 {
-                    _client.MessageReceived -= OnNetworkClientMessageReceived;
+                    _client.FrameReceived -= OnNetworkClientMessageReceived;
                 }
 
                 ClearReceiveQueue();

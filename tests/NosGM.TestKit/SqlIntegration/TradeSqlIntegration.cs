@@ -1,22 +1,29 @@
 using System;
 using System.Collections.Generic;
+#if NET11_0_OR_GREATER
+using Microsoft.Data.SqlClient;
+using NosGm.DAL;
+using System.Reflection;
+using System.Runtime.Versioning;
+#else
 using System.Configuration;
+using System.Data.SqlClient;
+using NosGm.DAL.EF.Helpers;
+#endif
 using System.Data;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
-using System.Data.SqlClient;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NosGm.DAL.DAO;
 using NosGm.DAL.EF;
-using NosGm.DAL.EF.Helpers;
 using NosGm.Data;
 using NosGm.Domain;
 using NosGm.Mapper.Mappers;
 
-internal static class TradeSqlIntegration
+internal static partial class TradeSqlIntegration
 {
     private static string connection;
     private static string database;
@@ -34,10 +41,22 @@ internal static class TradeSqlIntegration
                 token == Guid.Empty) throw new InvalidOperationException("Expected isolated run token.");
             string suffix = token.ToString("N");
             database = "NosGMTrade_" + suffix;
+#if NET11_0_OR_GREATER
+            // No external connection string, secret, machine trust change, or production config.
+            // TrustServerCertificate applies ONLY to this newly created private LocalDB instance.
+            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+                Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted")
+                throw new InvalidOperationException("SQL integration requires a hosted ephemeral runner.");
+            AssertModernAssemblies();
+            var builder = new SqlConnectionStringBuilder(
+                @"Data Source=(localdb)\NosGMTestKit_" + suffix + ";Initial Catalog=" + database +
+                ";Integrated Security=True;Pooling=False;Connect Timeout=30;Encrypt=True;TrustServerCertificate=True");
+#else
             var entry = ConfigurationManager.ConnectionStrings["NosGmContext"];
             if (entry == null || entry.ProviderName != "System.Data.SqlClient")
                 throw new InvalidOperationException("Missing isolated SQL configuration.");
             var builder = new SqlConnectionStringBuilder(entry.ConnectionString);
+#endif
             if (builder.DataSource != @"(localdb)\NosGMTestKit_" + suffix ||
                 builder.InitialCatalog != database || !builder.IntegratedSecurity ||
                 builder.UserID.Length != 0 || builder.Password.Length != 0 ||
@@ -47,9 +66,20 @@ internal static class TradeSqlIntegration
             connection = builder.ConnectionString;
 
             if (args[0] == "cleanup") { Cleanup(); return 0; }
+#if !NET11_0_OR_GREATER
             Database.SetInitializer<NosGmContext>(null);
+#endif
             if (args[0] == "run") Run();
             else if (args[0] == "verify") VerifyRecovery();
+#if NET11_0_OR_GREATER
+            else if (args[0] == "live-world")
+            {
+                RunFoundation25LiveWorldScenarios();
+                CheckHost40Async(suffix).GetAwaiter().GetResult();
+                FinalState();
+            }
+            else if (args[0] == "host40") Host40Async().GetAwaiter().GetResult();
+#endif
             else throw new InvalidOperationException("Unknown test mode.");
             return 0;
         }
@@ -99,23 +129,38 @@ internal static class TradeSqlIntegration
 
     private static void Cleanup()
     {
+#if NET11_0_OR_GREATER
+        try { DropTestDatabase(DefinitionDatabase); }
+        finally { DropTestDatabase(database); }
+#else
+        DropTestDatabase(database);
+#endif
+    }
+
+    private static void DropTestDatabase(string name)
+    {
         // Database and instance names are constructed from the validated run token.
+        if (name != database
+#if NET11_0_OR_GREATER
+            && name != DefinitionDatabase
+#endif
+            ) throw new InvalidOperationException("Refusing to drop an unrelated database.");
         var master = new SqlConnectionStringBuilder(connection) { InitialCatalog = "master" };
         using (var c = new SqlConnection(master.ConnectionString))
         using (var cmd = c.CreateCommand())
         {
             c.Open();
             cmd.CommandTimeout = 30;
-            cmd.CommandText = "IF DB_ID(@name) IS NOT NULL BEGIN ALTER DATABASE [" + database +
-                "] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [" + database + "]; END";
-            cmd.Parameters.AddWithValue("@name", database);
+            cmd.CommandText = "IF DB_ID(@name) IS NOT NULL BEGIN ALTER DATABASE [" + name +
+                "] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [" + name + "]; END";
+            cmd.Parameters.AddWithValue("@name", name);
             cmd.ExecuteNonQuery();
         }
     }
 
     private static void Seed()
     {
-        using (var ctx = DataAccessHelper.CreateContext())
+        using (var ctx = CreateContext())
         {
             // Uses the real EF model, not a hand-built approximation of the item table.
             Check(!ctx.Database.Exists(), "fresh database must not exist");
@@ -216,7 +261,43 @@ internal static class TradeSqlIntegration
             new[] {Row(5,2,0,40),Row(6,3,0,60)});
     }
 
-    private static TradeCommitResult Commit(TradeCommitDTO r) { return new TradeCommitDAO().Commit(r); }
+    private static NosGmContext CreateContext()
+    {
+#if NET11_0_OR_GREATER
+        return new NosGmContext(new SqlConnection(connection));
+#else
+        return DataAccessHelper.CreateContext();
+#endif
+    }
+
+#if NET11_0_OR_GREATER
+    private static void AssertModernAssemblies()
+    {
+        foreach (var type in new[] { typeof(NosGmContext), typeof(TradeCommitDAO),
+            typeof(ItemInstanceMapper), typeof(NosGm.DAL.Interface.IAccountDAO), typeof(ItemInstanceDTO),
+            typeof(RuntimePersistenceScope) })
+        {
+            var assembly = type.Assembly;
+            Check(assembly.GetCustomAttribute<TargetFrameworkAttribute>()?.FrameworkName == ".NETCoreApp,Version=v11.0",
+                "actual modern assembly " + assembly.GetName().Name);
+            Check(!assembly.GetReferencedAssemblies().Any(a => a.Name == "NosGm.LogServer" ||
+                a.Name == "System.Data.SqlClient" || a.Name == "Microsoft.EntityFrameworkCore"),
+                "no legacy persistence references " + assembly.GetName().Name);
+        }
+        Check(typeof(SqlConnection).Assembly.GetName().Name == "Microsoft.Data.SqlClient", "modern SQL provider");
+        Console.WriteLine("[PASS] Actual .NET 11 DAL/EF/mapper/DAO/DTO assemblies and Microsoft.Data.SqlClient.");
+    }
+#endif
+
+    private static TradeCommitResult Commit(TradeCommitDTO r)
+    {
+#if NET11_0_OR_GREATER
+        using var runtime = new RuntimePersistenceScope(CreateContext);
+        return runtime.Trade.Commit(r);
+#else
+        return new TradeCommitDAO().Commit(r);
+#endif
+    }
 
     private static int CountLedger(int operation)
     {
@@ -297,7 +378,7 @@ internal static class TradeSqlIntegration
             new SqlParameter("@id",Op(1)))), "insert/update/delete ledger cardinality");
     }
 
-    private static TradeCommitResult[] Race(params Func<TradeCommitResult>[] actions)
+    private static T[] Race<T>(params Func<T>[] actions)
     {
         using (var ready = new CountdownEvent(actions.Length))
         using (var go = new ManualResetEventSlim(false))
@@ -379,6 +460,40 @@ internal static class TradeSqlIntegration
         FinalState();
         File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"serial.txt"), Serial(8).ToString("D"));
         Pass("concurrent disjoint exchanges and final conserved state");
+#if NET11_0_OR_GREATER
+        RunFoundation5DaoScenarios();
+        FinalState();
+        RunFoundation6DefinitionScenarios();
+        FinalState();
+        RunFoundation7WorldScenarios();
+        FinalState();
+        RunFoundation8PlayerScenarios();
+        FinalState();
+        RunFoundation9CommerceScenarios();
+        FinalState();
+        RunFoundation10SocialEquipmentScenarios();
+        FinalState();
+        RunFoundation11ActivityScenarios();
+        FinalState();
+        RunFoundation12ProgressScenarios();
+        FinalState();
+        RunFoundation13BazaarScenarios();
+        FinalState();
+        RunFoundation14StaffScenarios();
+        FinalState();
+        RunFoundation15ServiceScenarios();
+        FinalState();
+        RunFoundation22IdentityScenarios();
+        FinalState();
+        RunFoundation26BootstrapScenarios();
+        FinalState();
+        RunFoundation23SessionScenarios();
+        FinalState();
+        RunFoundation24IngressScenarios();
+        RunFoundation35EntityScenarios();
+        RunFoundation27CreationScenarios();
+        FinalState();
+#endif
     }
 
     private static void VerifyRecovery()
@@ -390,5 +505,188 @@ internal static class TradeSqlIntegration
         Equal(TradeCommitResult.AlreadyCommitted, Commit(Second()), "old retry after restart");
         FinalState();
         Pass("durability after LocalDB stop/start and fresh process; old operation remains idempotent");
+#if NET11_0_OR_GREATER
+        VerifyFoundation5DaoScenarios();
+        FinalState();
+        Pass("Foundation 5 recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation6DefinitionScenarios();
+        FinalState();
+        Pass("Foundation 6 definition recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation7WorldScenarios();
+        FinalState();
+        Pass("Foundation 7 world recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation8PlayerScenarios();
+        FinalState();
+        Pass("Foundation 8 player recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation9CommerceScenarios();
+        FinalState();
+        Pass("Foundation 9 commerce definition recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation10SocialEquipmentScenarios();
+        FinalState();
+        Pass("Foundation 10 social/equipment recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation11ActivityScenarios();
+        FinalState();
+        Pass("Foundation 11 activity recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation12ProgressScenarios();
+        FinalState();
+        Pass("Foundation 12 progress recovery after LocalDB stop/start with trade conservation intact");
+        VerifyFoundation13BazaarScenarios();
+        FinalState();
+        Pass("Foundation 13 bazaar recovery after LocalDB stop/start with primary trade conservation intact");
+        VerifyFoundation14StaffScenarios();
+        VerifyFoundation13BazaarScenarios();
+        FinalState();
+        Pass("Foundation 14 staff persistence recovery after LocalDB stop/start with trade and bazaar conservation intact");
+        VerifyFoundation15ServiceScenarios();
+        FinalState();
+        Pass("Foundation 15 service composition recovery after LocalDB stop/start with trade and bazaar conservation intact");
+        VerifyFoundation22IdentityScenarios();
+        FinalState();
+        Pass("Foundation 22 identity eligibility and ownership after LocalDB stop/start");
+        VerifyFoundation26BootstrapScenarios();
+        VerifyFoundation27CreationScenarios();
+        FinalState();
+        Pass("Foundation 26 prepared character manifest recovery after LocalDB stop/start with trade conservation intact");
+#endif
+        // The live-world phase reuses this catalog after recovery.
+        RaceStackOwnership();
+        RaceStackAmounts();
+        VerifyFirstTradeBeforeSave();
+    }
+
+    private static void VerifyFirstTradeBeforeSave()
+    {
+        // World can offer a newly acquired instance before the next character save.
+        // The before image exists only in memory. Use fresh DTOs for every retry.
+        Func<int, TradeCommitDTO> offer = operation => Request(operation, 2, 3, 900, 1100, 1950, 2050, 0, 0,
+            new[] { Row(9,2,1,2) }, new[] { Row(9,3,1,2) });
+        Equal(0, Convert.ToInt32(Scalar("SELECT COUNT(*) FROM dbo.ItemInstance WHERE Id=@id",
+            new SqlParameter("@id", Id(9)))), "new pickup not yet saved");
+        Equal(TradeCommitResult.Success, Commit(offer(86)), "trade before first save");
+        Equal(TradeCommitResult.AlreadyCommitted, Commit(offer(86)), "first save replay");
+        Equal(TradeCommitResult.Conflict, Commit(offer(87)), "previous owner cannot trade again");
+        Equal(1, CountLedger(86), "one new pickup ledger");
+        Equal(0, CountLedger(87), "no stale pickup ledger");
+        Wallet(2,900,1950); Wallet(3,1100,2050);
+        Equal(1, Convert.ToInt32(Scalar(@"SELECT COUNT(*) FROM dbo.ItemInstance
+WHERE Id=@id AND CharacterId=@owner AND ItemVNum=30000 AND Slot=1 AND Amount=2 AND EquipmentSerialId=@serial",
+            new SqlParameter("@id", Id(9)), new SqlParameter("@owner", ids[3]),
+            new SqlParameter("@serial", Id(109)))), "recipient owns original pickup");
+
+        Scalar(@"SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+DELETE FROM dbo.ItemInstance WHERE Id=@id AND CharacterId=@owner AND EquipmentSerialId=@serial;
+IF @@ROWCOUNT <> 1 THROW 51007, 'Unexpected pickup', 1;
+DELETE FROM dbo.TradeOperation WHERE OperationId=@operation AND SecondCharacterId=@owner;
+IF @@ROWCOUNT <> 1 THROW 51008, 'Unexpected pickup operation', 1;
+COMMIT TRANSACTION;",
+            new SqlParameter("@id", Id(9)), new SqlParameter("@owner", ids[3]),
+            new SqlParameter("@serial", Id(109)), new SqlParameter("@operation", Op(86)));
+        FinalState();
+        Pass("trade before first save, recipient identity and stale owner rejection");
+    }
+
+    private static TradeCommitDTO MoveQuantity(int operation, short amount)
+    {
+        return Request(operation, 2, 3, 900, 1100, 1950, 2050, 0, 0,
+            new[] { Row(5,2,0,40), Row(6,3,0,60) },
+            new[] { Row(5,2,0,(short)(40 - amount)), Row(6,3,0,(short)(60 + amount)) });
+    }
+
+    private static void RaceStackAmounts()
+    {
+        // Both plans have unchanged owners, slots, item identities and wallets.
+        // Only the before amounts distinguish a stale plan from a fresh one.
+        var staleTarget = MoveQuantity(84,4);
+        staleTarget.BeforeItems.Single(i => i.Id == Id(6)).Amount = 59;
+        Equal(TradeCommitResult.Conflict, Commit(staleTarget), "only destination amount stale");
+        var staleOwner = MoveQuantity(85,4);
+        staleOwner.BeforeItems.Single(i => i.Id == Id(5)).CharacterId = ids[3];
+        Equal(TradeCommitResult.Conflict, Commit(staleOwner), "wrong owner within participant pair");
+        FinalState();
+
+        var originalSource = Serial(5);
+        var originalTarget = Serial(6);
+        var results = Race(() => Retry(() => MoveQuantity(82,4)),
+                           () => Retry(() => MoveQuantity(83,9)));
+        Equal(1, results.Count(r => r == TradeCommitResult.Success), "one quantity update");
+        Equal(1, results.Count(r => r == TradeCommitResult.Conflict), "stale amount rejected");
+        bool first = results[0] == TradeCommitResult.Success;
+        int winner = first ? 82 : 83;
+        int loser = first ? 83 : 82;
+        short moved = (short)(first ? 4 : 9);
+        Equal(TradeCommitResult.AlreadyCommitted, Commit(MoveQuantity(winner,moved)), "quantity replay");
+        Equal(TradeCommitResult.Conflict, Commit(MoveQuantity(loser,(short)(first ? 9 : 4))), "stale retry");
+        Equal(1, CountLedger(winner), "one quantity ledger");
+        Equal(0, CountLedger(loser), "no stale quantity ledger");
+        Equal(originalSource, Serial(5), "source serial preserved");
+        Equal(originalTarget, Serial(6), "destination serial preserved");
+        Wallet(2,900,1950); Wallet(3,1100,2050);
+        Items(Row(1,0,0,55),Row(2,1,0,65),Row(3,1,1,5),Row(8,0,2,10),
+              Row(5,2,0,(short)(40-moved)),Row(6,3,0,(short)(60+moved)));
+
+        // Restore the verified fixture before the next process opens this catalog.
+        Scalar(@"SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+UPDATE dbo.ItemInstance SET Amount=40
+WHERE Id=@source AND CharacterId=@a AND Amount=40-@moved AND EquipmentSerialId=@s1;
+IF @@ROWCOUNT <> 1 THROW 51004, 'Unexpected source amount', 1;
+UPDATE dbo.ItemInstance SET Amount=60
+WHERE Id=@target AND CharacterId=@b AND Amount=60+@moved AND EquipmentSerialId=@s2;
+IF @@ROWCOUNT <> 1 THROW 51005, 'Unexpected destination amount', 1;
+DELETE FROM dbo.TradeOperation
+WHERE OperationId=@operation AND FirstCharacterId=@a AND SecondCharacterId=@b;
+IF @@ROWCOUNT <> 1 THROW 51006, 'Unexpected quantity ledger', 1;
+COMMIT TRANSACTION;",
+            new SqlParameter("@source", Id(5)), new SqlParameter("@target", Id(6)),
+            new SqlParameter("@a", ids[2]), new SqlParameter("@b", ids[3]),
+            new SqlParameter("@s1", originalSource), new SqlParameter("@s2", originalTarget),
+            new SqlParameter("@moved", moved), new SqlParameter("@operation", Op(winner)));
+        FinalState();
+        Pass("same owners and stacks, one quantity commit, stale amount rejected");
+    }
+
+    private static TradeCommitDTO TransferStack(int recipient)
+    {
+        return Request(80 + recipient, 2, recipient, 900, recipient == 0 ? 790 : 1210,
+            1950, recipient == 0 ? 1890 : 2110, 0, 0,
+            new[] { Row(5,2,0,40) }, new[] { Row(5,recipient,3,40) });
+    }
+
+    private static void RaceStackOwnership()
+    {
+        var serial = Serial(5);
+        // Distinct operation IDs, distinct recipients, same source stack.
+        // Each Commit opens a new context. Use the existing bounded retry for DAO errors.
+        var results = Race(() => Retry(() => TransferStack(0)),
+                           () => Retry(() => TransferStack(1)));
+        Equal(1, results.Count(r => r == TradeCommitResult.Success), "one ownership transfer");
+        Equal(1, results.Count(r => r == TradeCommitResult.Conflict), "lost ownership rejected");
+        int winner = results[0] == TradeCommitResult.Success ? 0 : 1;
+        int loser = 1 - winner;
+        Equal(TradeCommitResult.AlreadyCommitted, Commit(TransferStack(winner)), "winner replay");
+        Equal(TradeCommitResult.Conflict, Commit(TransferStack(loser)), "stale owner replay");
+        Equal(1, CountLedger(80 + winner), "winner recorded once");
+        Equal(0, CountLedger(80 + loser), "loser rolled back");
+        Equal(serial, Serial(5), "stack serial unchanged");
+        Wallet(0,790,1890); Wallet(1,1210,2110); Wallet(2,900,1950); Wallet(3,1100,2050);
+        Items(Row(1,0,0,55),Row(2,1,0,65),Row(3,1,1,5),Row(8,0,2,10),
+              Row(5,winner,3,40),Row(6,3,0,60));
+        // Restore only this verified fixture transfer, including its operation row.
+        // A mismatch must abort the batch rather than alter any other state.
+        Scalar(@"SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+UPDATE dbo.ItemInstance SET CharacterId=@source, Slot=0
+WHERE Id=@item AND CharacterId=@winner AND Slot=3 AND Amount=40 AND EquipmentSerialId=@serial;
+IF @@ROWCOUNT <> 1 THROW 51002, 'Unexpected fixture stack', 1;
+DELETE FROM dbo.TradeOperation
+WHERE OperationId=@operation AND FirstCharacterId=@source AND SecondCharacterId=@winner;
+IF @@ROWCOUNT <> 1 THROW 51003, 'Unexpected fixture ledger', 1;
+COMMIT TRANSACTION;",
+            new SqlParameter("@source", ids[2]), new SqlParameter("@winner", ids[winner]),
+            new SqlParameter("@item", Id(5)), new SqlParameter("@serial", serial),
+            new SqlParameter("@operation", Op(80 + winner)));
+        FinalState();
+        Pass("independent trade contexts, one stack, two recipients, one durable owner");
     }
 }

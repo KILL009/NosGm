@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -14,13 +16,27 @@ namespace NosGm.DAL.DAO
 {
     public class CharacterSkillDAO : ICharacterSkillDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        // The caller owns configuration; each operation takes ownership of a fresh context.
+        public CharacterSkillDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public DeleteResult Delete(long characterId, short skillVNum)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var invItem = context.CharacterSkill.FirstOrDefault(i =>
                         i.CharacterId == characterId && i.SkillVNum == skillVNum);
@@ -42,7 +58,7 @@ namespace NosGm.DAL.DAO
 
         public DeleteResult Delete(Guid id)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var entity = context.Set<CharacterSkill>().FirstOrDefault(i => i.Id == id);
                 if (entity != null)
@@ -60,7 +76,7 @@ namespace NosGm.DAL.DAO
             try
             {
                 IList<CharacterSkillDTO> results = new List<CharacterSkillDTO>();
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     foreach (var dto in dtos) results.Add(InsertOrUpdate(context, dto));
                 }
@@ -78,7 +94,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return InsertOrUpdate(context, dto);
                 }
@@ -92,7 +108,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<CharacterSkillDTO> LoadByCharacterId(long characterId)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var result = new List<CharacterSkillDTO>();
                 foreach (var entity in context.CharacterSkill.Where(i => i.CharacterId == characterId))
@@ -108,7 +124,7 @@ namespace NosGm.DAL.DAO
 
         public CharacterSkillDTO LoadById(Guid id)
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 var characterSkillDTO = new CharacterSkillDTO();
                 if (CharacterSkillMapper.ToCharacterSkillDTO(
@@ -123,7 +139,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return context.CharacterSkill.Where(i => i.CharacterId == characterId).Select(c => c.Id).ToList();
                 }
@@ -173,7 +189,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return await InsertOrUpdateAsync(context, dto).ConfigureAwait(false);
                 }

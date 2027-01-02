@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework Condition="'$(NosGmNet11Pilot)' == 'true'">net11.0-windows</TargetFramework>
     <!-- Allow NuGet dependency graph restore on non-Windows CI runners. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <UseWPF>true</UseWPF>
@@ -21,7 +22,13 @@
 
   <PropertyGroup>
     <SteamAuthStubProjectPath>$(MSBuildThisFileDirectory)..\NosGM.SteamAuthStub\NosGM.SteamAuthStub.csproj</SteamAuthStubProjectPath>
-    <SteamAuthStubPublishDirectory>$(MSBuildThisFileDirectory)..\NosGM.SteamAuthStub\bin\$(Configuration)\net10.0\win-x86\publish\</SteamAuthStubPublishDirectory>
+    <SteamAuthStubPilot>false</SteamAuthStubPilot>
+    <SteamAuthStubPilot Condition="'$(NosGmNet11Pilot)' == 'true'">true</SteamAuthStubPilot>
+    <SteamAuthStubTargetFramework>net10.0</SteamAuthStubTargetFramework>
+    <SteamAuthStubTargetFramework Condition="'$(SteamAuthStubPilot)' == 'true'">net11.0</SteamAuthStubTargetFramework>
+    <SteamAuthStubWorkingDirectory>$(MSBuildProjectDirectory)</SteamAuthStubWorkingDirectory>
+    <SteamAuthStubWorkingDirectory Condition="'$(SteamAuthStubPilot)' == 'true'">$(MSBuildThisFileDirectory)..\..\..\eng\dotnet11</SteamAuthStubWorkingDirectory>
+    <SteamAuthStubPublishDirectory>$(MSBuildThisFileDirectory)..\NosGM.SteamAuthStub\bin\$(Configuration)\$(SteamAuthStubTargetFramework)\win-x86\publish\</SteamAuthStubPublishDirectory>
     <SteamAuthStubDllPath>$(SteamAuthStubPublishDirectory)noscore_gf.dll</SteamAuthStubDllPath>
     <SteamAuthStubDotNetHost Condition="'$(DotNetHostPath)' != ''">$(DotNetHostPath)</SteamAuthStubDotNetHost>
     <SteamAuthStubDotNetHost Condition="'$(SteamAuthStubDotNetHost)' == ''">dotnet</SteamAuthStubDotNetHost>
@@ -38,7 +45,7 @@
           BeforeTargets="BeforeBuild"
           Condition="'$(DesignTimeBuild)' != 'true' and '$(OS)' == 'Windows_NT'">
     <Message Importance="high" Text="Publishing NosGM Steam authentication stub (NativeAOT x86)..." />
-    <Exec Command="&quot;$(SteamAuthStubDotNetHost)&quot; publish &quot;$(SteamAuthStubProjectPath)&quot; -c $(Configuration) -r win-x86 --nologo -v minimal" />
+    <Exec Command="&quot;$(SteamAuthStubDotNetHost)&quot; publish &quot;$(SteamAuthStubProjectPath)&quot; -c $(Configuration) -f $(SteamAuthStubTargetFramework) -r win-x86 -p:NosGmNet11Pilot=$(SteamAuthStubPilot) -p:NuGetAudit=true --nologo -v minimal" WorkingDirectory="$(SteamAuthStubWorkingDirectory)" />
     <Error Condition="!Exists('$(SteamAuthStubDllPath)')" Text="Steam authentication stub publish did not produce $(SteamAuthStubDllPath)." />
     <ItemGroup>
       <EmbeddedResource Include="$(SteamAuthStubDllPath)" LogicalName="NosGM.NosCoreGfStub" />

@@ -1,6 +1,8 @@
 ﻿using NosGm.Core;
 using NosGm.DAL.EF;
+#if !NET11_0_OR_GREATER
 using NosGm.DAL.EF.Helpers;
+#endif
 using NosGm.DAL.Interface;
 using NosGm.Data;
 using NosGm.Data.Enums;
@@ -14,13 +16,26 @@ namespace NosGm.DAL.DAO
 {
     public class BazaarItemDAO : IBazaarItemDAO
     {
+#if NET11_0_OR_GREATER
+        private readonly Func<NosGmContext> _createContext;
+
+        public BazaarItemDAO(Func<NosGmContext> createContext)
+        {
+            _createContext = createContext ?? throw new ArgumentNullException(nameof(createContext));
+        }
+
+        private NosGmContext CreateContext() => _createContext();
+#else
+        private static NosGmContext CreateContext() => DataAccessHelper.CreateContext();
+#endif
+
         #region Methods
 
         public DeleteResult Delete(long bazaarItemId)
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     BazaarItem bazaarItem = context.BazaarItem.FirstOrDefault(c => c.BazaarItemId == bazaarItemId);
 
@@ -29,6 +44,9 @@ namespace NosGm.DAL.DAO
                         context.BazaarItem.Remove(bazaarItem);
                         context.SaveChanges();
                     }
+#if NET11_0_OR_GREATER
+                    else return DeleteResult.NotFound;
+#endif
 
                     return DeleteResult.Deleted;
                 }
@@ -45,31 +63,48 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
+#if NET11_0_OR_GREATER
+                    if (bazaarItem == null) return SaveResult.Error;
+#endif
                     long bazaarItemId = bazaarItem.BazaarItemId;
                     BazaarItem entity = context.BazaarItem.FirstOrDefault(c => c.BazaarItemId == bazaarItemId);
 
+#if NET11_0_OR_GREATER
+                    if (entity != null && (entity.SellerId != bazaarItem.SellerId || entity.AccountId != bazaarItem.AccountId || entity.ItemInstanceId != bazaarItem.ItemInstanceId)) return SaveResult.Error;
+                    if (entity == null && bazaarItemId != 0) return SaveResult.Error;
+#endif
                     if (entity == null)
                     {
                         bazaarItem = Insert(bazaarItem, context);
+#if NET11_0_OR_GREATER
+                        if (bazaarItem == null) return SaveResult.Error;
+#endif
                         return SaveResult.Inserted;
                     }
 
                     bazaarItem = Update(entity, bazaarItem, context);
+#if NET11_0_OR_GREATER
+                    if (bazaarItem == null) return SaveResult.Error;
+#endif
                     return SaveResult.Updated;
                 }
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error(e);
+#else
                 Logger.Error($"BazaarItemId: {bazaarItem.BazaarItemId} Message: {e.Message}", e);
+#endif
                 return SaveResult.Error;
             }
         }
 
         public IEnumerable<BazaarItemDTO> LoadAll()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 return context.BazaarItem.AsNoTracking()
                     .Select(entity => new BazaarItemDTO
@@ -93,7 +128,7 @@ namespace NosGm.DAL.DAO
 
         public IEnumerable<BazaarItemLoadDTO> LoadAllHydrated()
         {
-            using (var context = DataAccessHelper.CreateContext())
+            using (var context = CreateContext())
             {
                 List<BazaarItem> entities = context.BazaarItem.AsNoTracking()
                     .Include(entity => entity.Character)
@@ -129,7 +164,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     var dto = new BazaarItemDTO();
                     return BazaarItemMapper.ToBazaarItemDTO(
@@ -150,7 +185,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     List<BazaarItem> expiredItems = context.BazaarItem.Where(entity =>
                             DbFunctions.AddDays(DbFunctions.AddHours(entity.DateStart, entity.Duration),
@@ -169,6 +204,9 @@ namespace NosGm.DAL.DAO
             catch (Exception e)
             {
                 Logger.Error(e);
+#if NET11_0_OR_GREATER
+                throw;
+#endif
             }
         }
 
@@ -176,7 +214,7 @@ namespace NosGm.DAL.DAO
         {
             try
             {
-                using (var context = DataAccessHelper.CreateContext())
+                using (var context = CreateContext())
                 {
                     return context.BazaarItem.AsNoTracking()
                         .Where(item => item.SellerId == characterId)
@@ -200,8 +238,13 @@ namespace NosGm.DAL.DAO
             }
             catch (Exception e)
             {
+#if NET11_0_OR_GREATER
+                Logger.Error("LoadByCharacterId", e);
+                throw;
+#else
                 Logger.Log.Error("LoadByCharacterId", e);
                 return Enumerable.Empty<BazaarItemDTO>();
+#endif
             }
         }
 

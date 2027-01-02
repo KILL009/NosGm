@@ -114,6 +114,28 @@ Require-Ordered $entry @(
     'ConsumeGameforgeWorldPermit(',
     'Session.InitializeAccount('
 ) 'World entry does not consume the one-use permit after normal session authorization.'
+Require-Ordered $entry @(
+    'if (!Session.InitializeAccount(',
+    'RejectEntry("ACCOUNT_ATTACH_REJECTED");',
+    'return false;',
+    'RejectEntry("ACCOUNT_ATTACH_FAILED", ex);',
+    'return false;',
+    'ServerManager.Instance.CharacterScreenSessions[Session.Account.AccountId] = Session;'
+) 'World must stop rejected or failed Master attachments before character listing.'
+$selection = Read-Source (Join-Path (Split-Path $EntryPath) 'SelectCharacterPacketHandler.cs')
+Require-Ordered $selection @(
+    '!Session.IsAuthenticated',
+    'LoadBySlot(Session.Account.AccountId, selectPacket.Slot)',
+    '!CommunicationServiceClient.Instance.ConnectCharacter(',
+    'Session.Account.AccountId,',
+    'Session.SessionId,',
+    'character.CharacterId))',
+    'Session.Disconnect();',
+    'return;',
+    'RetrieveOnlineCharacters(character.CharacterId)',
+    'Session.SetCharacter(character);',
+    'Session.SendPacket("OK");'
+) 'World must check Master admission before publishing or acknowledging a character.'
 Require-Regex $entry 'Session\.InitializeAccount\(\s*new Account\(account\),\s*isCrossServerLogin,\s*isGameforgePasswordlessLogin\s*\)' 'World does not mark validated Gameforge sessions for registration preservation.'
 Require $entry 'isGameforgePasswordlessLogin ||' 'World password bypass is not restricted to validated Gameforge entry.'
 Require $entry 'PasswordHashService.VerifyPassword(account.Password, loginPacketParts[7], true, out _)' 'Normal World password verification disappeared.'
