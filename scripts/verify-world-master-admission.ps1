@@ -165,6 +165,20 @@ try {
     $material.Type = [byte][NosGm.Domain.InventoryType]::Etc
     $material.ItemType = [byte][NosGm.Domain.ItemType]::Production
     $null = $context.Item.Add($material)
+    $stockItem = [NosGm.DAL.EF.Item]::new()
+    $stockItem.VNum = 29011
+    $stockItem.Name = 'AdmissionStock'
+    $stockItem.Type = $material.Type
+    $stockItem.ItemType = $material.ItemType
+    $null = $context.Item.Add($stockItem)
+    $stockRow = [NosGm.DAL.EF.ItemInstance]::new()
+    $stockRow.Id = [Guid]::NewGuid()
+    $stockRow.CharacterId = $hero.CharacterId
+    $stockRow.Type = [NosGm.Domain.InventoryType]::Etc
+    $stockRow.Slot = 38
+    $stockRow.ItemVNum = $stockItem.VNum
+    $stockRow.Amount = 25
+    $null = $context.ItemInstance.Add($stockRow)
     $shared = [NosGm.DAL.EF.Item]::new()
     $shared.VNum = 29004
     $shared.Name = 'PartyMaterial'
@@ -304,6 +318,8 @@ try {
     $serverType::Items.Add([NosGm.GameObject.WearableItem]::new($alternateDto))
     $ringDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($ring.VNum)
     $serverType::Items.Add([NosGm.GameObject.WearableItem]::new($ringDto))
+    $stockDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($stockItem.VNum)
+    $serverType::Items.Add([NosGm.GameObject.NoFunctionItem]::new($stockDto))
     $sharedDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($shared.VNum)
     $serverType::Items.Add([NosGm.GameObject.NoFunctionItem]::new($sharedDto))
     $materialDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($material.VNum)
@@ -387,6 +403,15 @@ try {
             @($itemDao.LoadByCharacterId($peerId) | Where-Object { $_.ItemVNum -eq $supply.VNum }).Count) {
             throw 'NPC trade changed the wrong wallet or inventory'
         }
+    }
+    function Assert-Stock($rows,[bool]$withSplit) {
+        $items = @($rows | Where-Object { $_.ItemVNum -eq $stockItem.VNum } | Sort-Object Slot)
+        if ($items.Count -ne (1 + [int]$withSplit) -or $items[0].Id -ne $stockRow.Id -or
+            $items[0].CharacterId -ne $hero.CharacterId -or $items[0].Slot -ne 38 -or
+            $items[0].Type -ne $stockRow.Type -or $items[0].Amount -ne 23) { throw 'Stock identity or quantity changed' }
+        if ($withSplit -and ($items[1].Id -ne $splitId -or $items[1].Slot -ne 39 -or
+            $items[1].CharacterId -ne $hero.CharacterId -or $items[1].Type -ne $stockRow.Type -or
+            $items[1].Amount -ne 2)) { throw 'Unexpected stock split' }
     }
     function Assert-SavedPickup {
         $items = [NosGm.DAL.DAOFactory]::ItemInstanceDAO
@@ -859,6 +884,25 @@ try {
                     if ($attempt -eq 1) { Wait-Reply $stream ($player.GenerateGold()) }
                 }
             } finally { $baseMap.RemoveNpc($vendor) }
+
+            $stockTab = [byte]$stockRow.Type
+            $peerSequence++
+            Send-Command $peerSequence "mvi $stockTab 38 2 39" $peerSession ($observer.GetStream())
+            if ($peerInventory.CountItem($stockItem.VNum)) { throw 'Peer moved another character stock' }
+            foreach ($move in '38 0 39','38 26 39','38 1 38','38 1 48','39 1 38') {
+                $seq++
+                Send-Command $seq "mvi $stockTab $move"
+                $originalStock = $player.Inventory.LoadBySlotAndType(38,$stockRow.Type)
+                if (!$originalStock -or $originalStock.Id -ne $stockRow.Id -or $originalStock.Amount -ne 25 -or
+                    $player.Inventory.CountItem($stockItem.VNum) -ne 25) { throw "Invalid stock move accepted: $move" }
+            }
+            Send-Command ($seq + 1) "mvi $stockTab 38 2 39"
+            $splitStock = $player.Inventory.LoadBySlotAndType(39,$stockRow.Type)
+            if (!$splitStock -or $splitStock.Id -eq [Guid]::Empty -or $splitStock.Id -eq $stockRow.Id) {
+                throw 'Expected a new stock identity'
+            }
+            $splitId = $splitStock.Id
+            Assert-Stock ($player.Inventory.GetAllItems()) $true
         }
         if ($scenario -eq 'Reconnect') {
             if ($active.Level -ne $earnedLevel -or $session.Character.Level -ne $earnedLevel -or
@@ -868,6 +912,8 @@ try {
             Assert-SavedPickup
             $itemDao = [NosGm.DAL.DAOFactory]::ItemInstanceDAO
             Assert-ShopSave
+            Assert-Stock ($itemDao.LoadByCharacterId($hero.CharacterId)) $true
+            Assert-Stock ($session.Character.Inventory.GetAllItems()) $true
             Assert-ShopStack ($session.Character.Inventory.GetAllItems())
             if ($session.Character.Gold -ne 48) { throw 'NPC balance changed on reconnect' }
             if ($session.Character.Inventory.CountItem($potion.VNum) -or $itemDao.LoadById($dose.Id)) {
@@ -1038,6 +1084,12 @@ try {
             Wait-Reply ($observer.GetStream()) $answer -Exact
             Wait-Reply $stream $answer -Exact
 
+            # Exercise the original slot deletion directly, then replay a move from the empty slot.
+            $caster.DeleteItem($stockRow.Type,39)
+            Assert-Stock ($inventory.GetAllItems()) $false
+            Send-Command 18 "mvi $stockTab 39 2 38"
+            Assert-Stock ($inventory.GetAllItems()) $false
+
             # Respect the original twenty-second combat restriction.
             foreach ($participant in $caster,$target,$seller.Character) {
                 foreach ($stamp in $participant.LastSkillUse,$participant.LastDefence) {
@@ -1064,7 +1116,7 @@ try {
                 }
                 return $deal.OperationId
             }
-            $abandoned = Open-Offer $session $stream 5 18
+            $abandoned = Open-Offer $session $stream 5 19
         }
         $socket.Dispose()
         if ($count -ge 2) {
@@ -1142,6 +1194,11 @@ try {
     }
     if ($dao.LoadBySlot($peer.AccountId,0).MapX -ne 10) { throw 'Observer SQL position changed' }
     Assert-TradeSave
+    Assert-Stock ($itemDao.LoadByCharacterId($hero.CharacterId)) $false
+    if ($itemDao.LoadById($splitId) -or
+        @($itemDao.LoadByCharacterId($peerId) | Where-Object { $_.ItemVNum -eq $stockItem.VNum }).Count) {
+        throw 'Deleted fragment persisted or stock changed ownership'
+    }
     Assert-SavedPickup
     Assert-ShopSave
     Assert-Pair ($itemDao.LoadByCharacterId($hero.CharacterId)) $bag $bagSlot
