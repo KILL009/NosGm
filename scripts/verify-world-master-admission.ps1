@@ -586,13 +586,27 @@ try {
             $mob.MapId = $zone.MapId
             $mob.MapX = 9
             $mob.MapY = 10
-            $mob.ShouldRespawn = $false
+            $mob.ShouldRespawn = $true
             $mob.Initialize($baseMap)
             $baseMap.AddMonster($mob)
             $baseMap.Broadcast($mob.GenerateIn())
             $spawn = "in 3 $($mob.MonsterVNum) $($mob.MapMonsterId) 9 10 "
             Wait-Reply $stream $spawn
             Wait-Reply ($observer.GetStream()) $spawn
+            # Supply a deterministic hit to the original monster damage path.
+            $victim = $peerSession.Character
+            $victimHp = $victim.Hp
+            $victimMp = $victim.Mp
+            $otherHp = $player.Hp
+            $mob.TargetHit2($victim.BattleEntity,$null,1,0)
+            if ($victim.Hp -ne ($victimHp - 1) -or $victim.Mp -ne $victimMp -or $player.Hp -ne $otherHp) {
+                throw 'Monster hit changed unexpected player stats'
+            }
+            $privateStat = $victim.GenerateStat()
+            $monsterStrike = "su 3 $($mob.MapMonsterId) 1 $peerId "
+            Wait-Reply ($observer.GetStream()) $privateStat -Exact
+            Wait-Reply ($observer.GetStream()) $monsterStrike
+            Wait-Reply $stream $monsterStrike -Forbidden $privateStat
             # Manual runs cross the original threshold. Auto-loot keeps the
             # ordinary XP gain case without overriding the production rates.
             $startLevel = $player.Level
@@ -617,7 +631,7 @@ try {
                 throw "XP attribution mismatch before=$xpBefore after=$earned"
             }
             $mob.StartLife()
-            if ($baseMap.InstanceBag.MonstersKilled -ne ($kills+1) -or
+            if ($mob.IsAlive -or $baseMap.InstanceBag.MonstersKilled -ne ($kills+1) -or
                 $player.Level -ne $earnedLevel -or $player.LevelXp -ne $earned) {
                 throw 'Second monster tick repeated death or XP'
             }
@@ -903,6 +917,19 @@ try {
             }
             $splitId = $splitStock.Id
             Assert-Stock ($player.Inventory.GetAllItems()) $true
+
+            # No background monster worker in this process. Tick after the normal respawn delay.
+            $untilRespawn = ($mob.Death.AddSeconds(8.2) - [DateTime]::Now).TotalMilliseconds
+            if ($untilRespawn -gt 0) { Start-Sleep -Milliseconds ([int]$untilRespawn) }
+            $mob.StartLife()
+            if (!$mob.IsAlive -or $mob.CurrentHp -ne $definition.MaxHP -or $mob.CurrentMp -ne $definition.MaxMP -or
+                $mob.MapX -ne 9 -or $mob.MapY -ne 10 -or $mob.Target -or $mob.DamageList.Count -or
+                $mob.AggroList.Count -or $mob.HitQueue.Count -or $baseMap.InstanceBag.MonstersKilled -ne ($kills+1) -or
+                $player.Level -ne $earnedLevel -or $player.LevelXp -ne $earned) {
+                throw "World respawn mismatch alive=$($mob.IsAlive) hp=$($mob.CurrentHp) mp=$($mob.CurrentMp)"
+            }
+            Wait-Reply $stream $spawn
+            Wait-Reply ($observer.GetStream()) $spawn
         }
         if ($scenario -eq 'Reconnect') {
             if ($active.Level -ne $earnedLevel -or $session.Character.Level -ne $earnedLevel -or
@@ -936,12 +963,14 @@ try {
             if (!$skill -or !$skill.CanBeUsed() -or $target.GetSkill($spell.SkillVNum)) {
                 throw 'Unexpected SQL skill ownership or cooldown'
             }
+            $mana = $caster.Mp
+            $targetMana = $target.Mp
             $hp = $target.Hp
             $used = $skill.LastUse
             $attack = "u_s 0 1 $peerId 2 3"
             $baseMap.IsPVP = $false
             Send-Command 5 $attack
-            if ($target.Hp -ne $hp -or $skill.LastUse -ne $used) { throw 'Non-PvP attack accepted' }
+            if ($caster.Mp -ne $mana -or $target.Hp -ne $hp -or $skill.LastUse -ne $used) { throw 'Non-PvP attack accepted' }
             $baseMap.IsPVP = $true
             try {
                 if (!$caster.BattleEntity.CanAttackEntity($target.BattleEntity,$false,$null)) { throw 'PvP target unavailable' }
@@ -950,9 +979,12 @@ try {
                 if ($after -le 0 -or $after -ge $hp -or $skill.LastUse -le $used -or $skill.CanBeUsed()) {
                     throw "Expected nonlethal skill damage and cooldown. HP $hp to $after, MP $($caster.Mp), cast=$($skill.LastUse -gt $used)"
                 }
+                if ($caster.Mp -ne ($mana - $spell.MpCost) -or $target.Mp -ne $targetMana) {
+                    throw "Unexpected skill MP cost before=$mana after=$($caster.Mp) cost=$($spell.MpCost)"
+                }
                 $cast = $skill.LastUse
                 Send-Command 7 $attack
-                if ($target.Hp -ne $after -or $skill.LastUse -ne $cast) { throw 'Cooldown allowed a repeated hit' }
+                if ($caster.Mp -ne ($mana - $spell.MpCost) -or $target.Hp -ne $after -or $skill.LastUse -ne $cast) { throw 'Cooldown allowed a repeated hit' }
                 if ($caster.PositionX -ne 9 -or $caster.PositionY -ne 9 -or $caster.MapX -ne 9 -or $caster.MapY -ne 9) {
                     throw 'Targeting coordinates moved the caster'
                 }
