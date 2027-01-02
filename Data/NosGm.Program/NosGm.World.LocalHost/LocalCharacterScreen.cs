@@ -40,7 +40,7 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
             .Where(c => c.AccountId == accountId && c.State == (byte)CharacterState.Active)
             .OrderBy(c => c.Slot)
             .Select(c => new { c.CharacterId, c.Slot, c.Name, c.Compliment, c.Gender, c.HairStyle, c.HairColor, c.Class,
-                c.Level, c.JobLevel }).Take(5).ToArrayAsync(token);
+                c.Level, c.HeroLevel, c.JobLevel }).Take(5).ToArrayAsync(token);
 
         var packets = new List<string> { "clist_start 0" };
         foreach (var c in rows)
@@ -69,7 +69,7 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
             var mates = await db.Mate.AsNoTracking().Where(m => m.CharacterId == c.CharacterId)
                 .OrderBy(m => m.MateId).Select(m => new { m.Skin, m.NpcMonsterVNum }).Take(26).ToArrayAsync(token);
             string row = CharacterListRow.Fields(c.Slot, c.Name, appearance, (byte)c.Class,
-                c.Level, c.JobLevel, ItemAt, dye, mates.Select(m => $"{m.Skin}.{m.NpcMonsterVNum}"));
+                c.Level, c.HeroLevel, c.JobLevel, ItemAt, dye, mates.Select(m => $"{m.Skin}.{m.NpcMonsterVNum}"));
             packets.Add($"clist {row}");
         }
         transaction.Commit();
