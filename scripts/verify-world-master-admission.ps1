@@ -840,7 +840,15 @@ try {
 
             # Only the listing and starting funds are fixtures. World handles
             # pricing, distance, ownership and stock changes through TCP.
+            $vendorDefinition = [NosGm.GameObject.NpcMonster]::new()
+            $vendorDefinition.NpcMonsterVNum = 29012
+            $vendorDefinition.Name = 'AdmissionVendor'
+            $serverType::Npcs.Add($vendorDefinition)
             $vendor = [NosGm.GameObject.MapNpc]::new()
+            $vendor.Npc = $vendorDefinition
+            $vendor.NpcVNum = $vendorDefinition.NpcMonsterVNum
+            $vendor.IsAlive = $true
+            $vendor.Dialog = 1
             $vendor.MapNpcId = 602
             $vendor.MapId = $zone.MapId
             $vendor.MapX = 15
@@ -861,12 +869,25 @@ try {
             $seq = $wearSequence + 5
             $baseMap.AddNPC($vendor)
             try {
+                $vendorIn = $vendor.GenerateIn()
+                if (!$vendorIn.StartsWith('in 2 29012 602 15 9 ')) { throw "Invalid NPC spawn: $vendorIn" }
+                $baseMap.Broadcast($vendorIn)
+                Wait-Reply $stream $vendorIn -Exact
+                Wait-Reply ($observer.GetStream()) $vendorIn -Exact
                 # The hero is at (9,9). Reject six cells, then allow five.
                 Send-Command $seq 'buy 2 602 0 3'
                 if ($player.Gold -ne 70 -or $player.Inventory.CountItem($supply.VNum)) {
                     throw 'Out-of-range NPC purchase accepted'
                 }
+                $baseMap.Broadcast($vendor.GenerateOut())
+                Wait-Reply $stream 'out 2 602' -Exact
+                Wait-Reply ($observer.GetStream()) 'out 2 602' -Exact
                 $vendor.MapX = 14
+                $vendorIn = $vendor.GenerateIn()
+                if (!$vendorIn.StartsWith('in 2 29012 602 14 9 ')) { throw 'Stale vendor position' }
+                $baseMap.Broadcast($vendorIn)
+                Wait-Reply $stream $vendorIn -Exact
+                Wait-Reply ($observer.GetStream()) $vendorIn -Exact
                 foreach ($invalid in 'buy 2 603 0 3','buy 2 602 1 3','buy 2 602 0 0','buy 2 602 0 8') {
                     $seq++
                     Send-Command $seq $invalid
@@ -898,6 +919,9 @@ try {
                     if ($attempt -eq 1) { Wait-Reply $stream ($player.GenerateGold()) }
                 }
             } finally { $baseMap.RemoveNpc($vendor) }
+            $baseMap.Broadcast($vendor.GenerateOut())
+            Wait-Reply $stream 'out 2 602' -Exact
+            Wait-Reply ($observer.GetStream()) 'out 2 602' -Exact
 
             $stockTab = [byte]$stockRow.Type
             $peerSequence++
@@ -1093,6 +1117,21 @@ try {
             }
             if ($caster.SayRequests -or $target.SayRequests) { throw 'World say counters did not reset' }
 
+            # After reconnect all three clients must observe each authoritative step.
+            $serverSpeed = $caster.Speed
+            if ($serverSpeed -eq 99) { throw 'Expected a distinct client speed' }
+            for ($step = 0; $step -lt 32; $step++) {
+                $y = 13 - [Math]::Abs(($step % 8) + 1 - 4)
+                Send-Command (16 + $step) "walk 9 $y 0 99"
+                if ($caster.PositionX -ne 9 -or $caster.PositionY -ne $y -or
+                    $caster.MapX -ne 9 -or $caster.MapY -ne $y -or $caster.Speed -ne $serverSpeed) {
+                    throw "Unexpected World position or speed at step $step"
+                }
+                $move = "mv 1 $heroId 9 $y $serverSpeed"
+                Wait-Reply $stream $move -Exact
+                Wait-Reply ($observer.GetStream()) $move -Forbidden $peerLine -Exact
+                Wait-Reply ($witness.GetStream()) $move -Exact
+            }
             # Bracket private traffic with original World-wide notices.
             $noticeStart = 'info before whispers'
             $state.Broadcast($noticeStart)
@@ -1103,11 +1142,11 @@ try {
             # A sender copy precedes recipient lookup. It cannot prove delivery.
             $offlineInfo = [NosGm.GameObject.Helpers.UserInterfaceHelper]::GenerateInfo(
                 [NosGm.Core.Language]::Instance.GetMessageFromKey('USER_NOT_CONNECTED'))
-            Send-Command 16 '/AbsentHero not for peer'
+            Send-Command 48 '/AbsentHero not for peer'
             $missingCopy = "spk 1 $heroId 5 SqlHero0 not for peer"
             Wait-Reply $stream $missingCopy -Exact
             Wait-Reply $stream $offlineInfo -Exact
-            Send-Command 17 '/SqlPeer private hello'
+            Send-Command 49 '/SqlPeer private hello'
             $whisper = "spk 1 $heroId 5 SqlHero0 private hello"
             Wait-Reply $stream $whisper -Exact
             Wait-Reply ($observer.GetStream()) $whisper -Forbidden $missingCopy -Exact
@@ -1119,7 +1158,7 @@ try {
             # Exercise the original slot deletion directly, then replay a move from the empty slot.
             $caster.DeleteItem($stockRow.Type,39)
             Assert-Stock ($inventory.GetAllItems()) $false
-            Send-Command 18 "mvi $stockTab 39 2 38"
+            Send-Command 50 "mvi $stockTab 39 2 38"
             Assert-Stock ($inventory.GetAllItems()) $false
 
             # Respect the original twenty-second combat restriction.
@@ -1148,7 +1187,7 @@ try {
                 }
                 return $deal.OperationId
             }
-            $abandoned = Open-Offer $session $stream 5 19
+            $abandoned = Open-Offer $session $stream 5 51
         }
         $socket.Dispose()
         if ($count -ge 2) {
@@ -1224,7 +1263,12 @@ try {
         if ($timer.Elapsed.TotalSeconds -gt 15) { throw 'Observer or witness teardown failed' }
         Start-Sleep -Milliseconds 100
     }
-    if ($dao.LoadBySlot($peer.AccountId,0).MapX -ne 10) { throw 'Observer SQL position changed' }
+    foreach ($position in @(@($account.AccountId,9),@($peer.AccountId,10),@($third.AccountId,12))) {
+        $savedPosition = $dao.LoadBySlot($position[0],0)
+        if ($savedPosition.MapX -ne $position[1] -or $savedPosition.MapY -ne 9) {
+            throw "Unexpected final SQL position for account $($position[0])"
+        }
+    }
     Assert-TradeSave
     Assert-Stock ($itemDao.LoadByCharacterId($hero.CharacterId)) $false
     if ($itemDao.LoadById($splitId) -or
