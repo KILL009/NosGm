@@ -178,10 +178,13 @@ namespace NosGm.World
 
             // initialize api
             string authKey = ServerConfiguration.MasterAuthKey;
-            if (CommunicationServiceClient.Instance.Authenticate(authKey))
+            if (!CommunicationServiceClient.Instance.Authenticate(authKey))
             {
-                Logger.Info("Master Server API Communication has been initialized");
+                Logger.Log.Error("Master refused World authentication. Startup aborted.");
+                Environment.Exit(1);
+                return;
             }
+            Logger.Info("Master Server API Communication has been initialized");
 
             // initialize DB
             if (!DataAccessHelper.Initialize())
@@ -251,43 +254,40 @@ namespace NosGm.World
 
                 Logger.Error("General Error", ex);
                 Environment.Exit(ex.ErrorCode);
+                return;
             }
 
             ServerManager.Instance.ServerGroup = WorldPolicyConfiguration.ServerGroup;
             Logger.Info($"[WORLD_POLICY] Group={WorldPolicyConfiguration.ServerGroup} Mode={WorldPolicyConfiguration.WorldMode} " +
                         $"NormalEXP={!WorldPolicyConfiguration.DisableNormalExperience} " +
                         $"HeroEXP={!WorldPolicyConfiguration.DisableHeroExperience} Port={_port}");
-            var newChannelId = CommunicationServiceClient.Instance.RegisterWorldServer(new SerializableWorldServer(ServerManager.Instance.WorldId, ipAddress, _port, sessionLimit,ServerManager.Instance.ServerGroup));
-            if (newChannelId.HasValue)
+            try
             {
-                ServerManager.Instance.ChannelId = newChannelId.Value;
-                MailServiceClient.Instance.Authenticate(authKey, ServerManager.Instance.WorldId);
-                ConfigurationServiceClient.Instance.Authenticate(authKey, ServerManager.Instance.WorldId);
-                ServerManager.Instance.Configuration = ConfigurationServiceClient.Instance.GetConfigurationObject();
-                ServerManager.Instance.MallApi = new MallAPIHelper(ServerConfiguration.MallBaseURL);
-                ServerManager.Instance.SynchronizeSheduling();
-                _discordGmBridge = DiscordGmBridge.StartFromEnvironment();
-                AntiSpamModule.Instance.RunBlacklistTask();
-                if (ServerConfiguration.StartGlacernonAutomaticly)
-                {
-                    if (!ServerManager.Instance.IsAct4Online())
-                    {
-                        Process.Start("NosGm.World.exe", $"--nomsg --port 5100");
-                    }
-                }
-                if (ServerConfiguration.StartAllChannelsAutomaticly)
-                {
-                   
-                }
+                ServerManager.Instance.ChannelId = networkManager.RegisterWorldOrStop(port =>
+                    CommunicationServiceClient.Instance.RegisterWorldServer(new SerializableWorldServer(
+                        ServerManager.Instance.WorldId, ipAddress, port, sessionLimit, ServerManager.Instance.ServerGroup)));
             }
-            else
+            catch (Exception ex)
             {
-                Logger.Log.Error("Could not retrieve ChannelId from Web API.", new Exception());
-                Console.ReadKey();
+                Logger.Error("World channel registration failed. Startup aborted.", ex);
+                Environment.Exit(1);
+                return;
             }
 
-
-          
+            MailServiceClient.Instance.Authenticate(authKey, ServerManager.Instance.WorldId);
+            ConfigurationServiceClient.Instance.Authenticate(authKey, ServerManager.Instance.WorldId);
+            ServerManager.Instance.Configuration = ConfigurationServiceClient.Instance.GetConfigurationObject();
+            ServerManager.Instance.MallApi = new MallAPIHelper(ServerConfiguration.MallBaseURL);
+            ServerManager.Instance.SynchronizeSheduling();
+            _discordGmBridge = DiscordGmBridge.StartFromEnvironment();
+            AntiSpamModule.Instance.RunBlacklistTask();
+            if (ServerConfiguration.StartGlacernonAutomaticly)
+            {
+                if (!ServerManager.Instance.IsAct4Online())
+                {
+                    Process.Start("NosGm.World.exe", $"--nomsg --port 5100");
+                }
+            }
 
             Console.Title = $"NosGm - World Server [Channel {ServerManager.Instance.ChannelId} | {PlayerCountThread.PlayerCount} Players online]";
         }

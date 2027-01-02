@@ -24,6 +24,12 @@ without an explicit limit. Unset the variable to return to SCS. Use a disposable
 for all services. The switch changes the listener only and does not isolate
 the configured database, Master or plugins.
 
+World aborts on rejected Master authentication before opening the listener.
+Channel registration uses the bound port. A missing or nonpositive channel
+ID or an exception stops the listener and aborts startup without a keypress.
+The SQL probe simulates refusal and an exception on each transport, then
+binds the same port again and registers with the isolated Master service.
+
 The shared ModernTcpServer and ModernTcpConnection own the socket, initial
 parameter buffering, rate checks, bounded priority queues and shutdown.
 Framework socket operations use Begin/End and close on cancellation. The

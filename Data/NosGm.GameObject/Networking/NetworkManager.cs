@@ -123,6 +123,24 @@ namespace NosGm.GameObject
 
         #region Methods
 
+        // Master registration must use the port that actually bound after any retries.
+        public int RegisterWorldOrStop(Func<int, int?> register)
+        {
+            if (!IsWorldServer) throw new InvalidOperationException("Expected a World listener.");
+            try
+            {
+                int? channel = register(_listeningPort);
+                if (!channel.HasValue || channel.Value <= 0)
+                    throw new InvalidOperationException("Master refused World registration.");
+                return channel.Value;
+            }
+            catch
+            {
+                StopServer();
+                throw;
+            }
+        }
+
         public override void StopServer()
         {
             if (_modern != null)

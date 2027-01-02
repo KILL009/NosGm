@@ -333,9 +333,6 @@ try {
     $state.CharacterScreenSessions = [Activator]::CreateInstance($state.GetType().GetProperty('CharacterScreenSessions').PropertyType)
     $port = Get-FreePort
     $sessionLimit = 3
-    $registration = [NosGm.Master.Library.Data.SerializableWorldServer]::new($state.WorldId,'127.0.0.1',$port,$sessionLimit,'AdmissionTest')
-    if (-not $rpc.RegisterWorldServer($registration)) { throw 'Master refused World registration' }
-
     $packet = $packets.GetType('NosGm.Packets.Packets.ClientPackets.NosGmEntryPointPacket',$true)
     $core.GetType('NosGm.Core.PacketFactory',$true).GetMethod('Initialize').MakeGenericMethod($packet).Invoke($null,$null)
     $type = $game.GetType('NosGm.GameObject.NetworkManager`1',$true).MakeGenericType($core.GetType('NosGm.Core.WorldCryptography',$true))
@@ -343,7 +340,32 @@ try {
     $listenerMode = if ($legacy) { "" } else { 'modern-loopback' }
     $startListener = $type.GetMethod('ConfigureWorldListener').Invoke($null,
         @($listenerMode,'127.0.0.1',$handler,$sessionLimit))
+    # Exercise the compiled rollback with controlled registration outcomes.
+    # Each next bind uses the same port, including the real Master registration.
+    foreach ($failure in 'refused','exception') {
+        $trial = $startListener.Invoke([int]$port)
+        $reason = if ($failure -eq 'refused') { 'Master refused World registration.' } else { 'Test RPC failure' }
+        try {
+            $null = $trial.RegisterWorldOrStop([Func[int,Nullable[int]]]{
+                param($boundPort)
+                if ($boundPort -ne $port) { throw 'Wrong World port' }
+                if ($failure -eq 'exception') { throw 'Test RPC failure' }
+                return $null
+            })
+            throw 'World accepted a failed registration'
+        } catch {
+            if (!$_.Exception.ToString().Contains($reason)) { throw }
+        }
+    }
     $manager = $startListener.Invoke([int]$port)
+    $channelId = $manager.RegisterWorldOrStop([Func[int,Nullable[int]]]{
+        param($boundPort)
+        if ($boundPort -ne $port) { throw 'Wrong World port' }
+        $registration = [NosGm.Master.Library.Data.SerializableWorldServer]::new(
+            $state.WorldId,'127.0.0.1',$boundPort,$sessionLimit,'AdmissionTest')
+        return $rpc.RegisterWorldServer($registration)
+    })
+    if ($channelId -le 0) { throw 'Expected a positive channel ID' }
     $flags = [Reflection.BindingFlags]'NonPublic,Instance'
     $sessions = $type.BaseType.GetField('_sessions',$flags).GetValue($manager)
     $serverType = $state.GetType()
