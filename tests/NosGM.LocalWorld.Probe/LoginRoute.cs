@@ -222,13 +222,9 @@ internal static class LoginRoute
                 Check(await ReadPacket(client) == "c_map 0 20001 0", "base map");
                 if (index == 0)
                 {
-                    Check(await ReadPacket(client) == (expectedX == 0
-                        ? "ivn 1 2.705.11.0 3.705.14.0" : "ivn 1 3.705.20.0 4.705.3.0"), "material snapshot");
                     Check(await ReadPacket(client) == "ivn 8 0.302.1.0 2.301.1.0 15.303.1.0",
                         "SQL worn inventory");
                 }
-                Check(await ReadPacket(client) == (index == 1 ? "lab_rev 0" : expectedX == 0 ? "lab_rev 1" : "lab_rev 6"),
-                    "private material revision");
                 if (index == 1)
                 {
                     observerId = id;
@@ -335,25 +331,6 @@ internal static class LoginRoute
                 await client.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(session, command), ct);
                 foreach (var packet in expected) Check(await ReadPacket(client) == packet, command);
             }
-            await Command(first, a.Session, "40 lab_move 0 2 3 1", "cancel 2 0");
-            await Command(observer, b.Session, "7 lab_delete 1 2 1", "cancel 2 0");
-            await Command(observer, b.Session, "8 lab_move 1 2 3 1", "cancel 2 0");
-            await Command(observer, b.Session, "9 lab_move 0 2 3 1", "cancel 2 0");
-            await Command(observer, b.Session, "10 lab_move 0 0 1 1", "cancel 2 0");
-            await Command(observer, b.Session, "11 lab_delete 0 1 1", "cancel 2 0");
-            await Command(first, a.Session, "41 lab_move 1 2 2 1", "cancel 2 0");
-            await Command(first, a.Session, "42 lab_move 1 6 4 1", "cancel 2 0");
-            await Command(observer, b.Session, "12 lab_delete 0 0 1", "cancel 2 0");
-            await Command(first, a.Session, "43 lab_move 1 2 3 7", "cancel 2 0");
-            await Command(first, a.Session, "44 lab_move 1 2 3 6", "ivn 1 2.705.5.0 3.705.20.0", "lab_rev 2");
-            await Command(first, a.Session, "45 lab_move 2 2 48 5", "cancel 2 0");
-            await Command(first, a.Session, "46 lab_move 2 2 4 5", "ivn 1 2.-1.0.0 4.705.5.0", "lab_rev 3");
-            await Command(first, a.Session, "47 lab_move 3 4 5 2", "ivn 1 4.705.3.0 5.705.2.0", "lab_rev 4");
-            await Command(first, a.Session, "48 lab_delete 4 5 3", "cancel 2 0");
-            await Command(first, a.Session, "49 lab_delete 4 5 0", "cancel 2 0");
-            await Command(first, a.Session, "50 lab_delete 4 5 1", "ivn 1 5.705.1.0", "lab_rev 5");
-            await Command(first, a.Session, "51 lab_delete 4 5 1", "cancel 2 0");
-            await Command(first, a.Session, "52 lab_delete 5 5 1", "ivn 1 5.-1.0.0", "lab_rev 6");
             first.Close();
             Check(await ReadPacket(observer) == "out 2 2000001" &&
                 await ReadPacket(observer) == $"out 1 {selectedId}", "disconnect removes pet before owner");
@@ -364,19 +341,17 @@ internal static class LoginRoute
             await ConnectCharacter(returning, 0, next.Session, next.Port, 1, expectedX: 1);
             Check(await ReadPacket(observer) == Spawn(selectedId, 1, 0), "reentry at saved position");
             Check(await ReadPacket(observer) == Pet(1), "pet rejoins with owner");
-            await Command(returning, next.Session, "5 lab_move 5 4 2 1", "cancel 2 0");
-            await Command(returning, next.Session, "6 lab_delete 5 4 1", "cancel 2 0");
             await returning.GetStream().WriteAsync(NosTaleWorldCodec.EncodeClientPacket(next.Session,
-                "7 game_start"), ct);
+                "5 game_start"), ct);
             await ExpectClosed(returning, "duplicate game_start");
             Check(await ReadPacket(observer) == "out 2 2000001" &&
                 await ReadPacket(observer) == $"out 1 {selectedId}", "duplicate start removes pet and owner");
             returning.Close();
             await released(0, next.Session);
             for (int x = 1; x <= 6; x++)
-                await Command(observer, b.Session, $"{12 + x} walk {x} 1 0 10",
+                await Command(observer, b.Session, $"{6 + x} walk {x} 1 0 10",
                     $"mv 1 {observerId} {x} 1 10", $"cond 1 {observerId} 0 0 10");
-            await Command(observer, b.Session, "19 walk 6 2 0 10", $"mv 1 {observerId} 6 2 10",
+            await Command(observer, b.Session, "13 walk 6 2 0 10", $"mv 1 {observerId} 6 2 10",
                 $"cond 1 {observerId} 0 0 10");
             Check(link.Connections > 0, "private Login used authenticated RPC");
             await link.DisconnectAsync();
@@ -394,8 +369,7 @@ internal static class LoginRoute
             Check(world.ExitCode == 0 && positions.Contains($"SLOT {rows[0].Id} 1 1 0") &&
                 positions.Contains($"SLOT {rows[0].Id} 0 0 0") && positions.Contains($"SLOT {rows[1].Id} 0 6 2"),
                 "both positions saved independently and unused slot unchanged");
-            Console.WriteLine("[PASS] 41.10 concurrent writers, merge, move, split, delete, replay and SQL balance 25-2=23.");
-            Console.WriteLine("[PASS] 41.9 inventory snapshots and material ownership.");
+            Console.WriteLine("[PASS] 41.9 SQL worn equipment snapshot.");
             await released(1, b.Session);
             Console.WriteLine("[PASS] 41.6 SQL NPC, monster pursuit, pet follow, despawn and reentry.");
         }

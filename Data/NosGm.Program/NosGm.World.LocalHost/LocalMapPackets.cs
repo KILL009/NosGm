@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using NosGm.Core;
-using NosGm.Core.Networking.Modern;
 using NosGm.DAL.EF;
 using NosGm.Domain;
 using NosGm.World.Runtime;
@@ -49,26 +48,10 @@ internal sealed class LocalMapPackets(ConcurrentDictionary<long, LocalPlayerView
     private long sequence;
     private (int Hp, int Mp)? lastStats;
 
-    public async Task<string[]> ActivateAsync(NosGm.DAL.WorldCharacterBootstrap character, CancellationToken token)
-    {
-        var bag = await combat.Stacks.SnapshotAsync(self, token);
+    public void Activate(NosGm.DAL.WorldCharacterBootstrap character) =>
         player = combat.Join(character, self != catalog.OwnerId);
-        return bag;
-    }
 
     public bool TryAttack(string frame) => combat.Attack(player, frame, ref sequence);
-
-    public async ValueTask<bool> InventoryAsync(ModernTcpConnection connection, string frame, CancellationToken token)
-    {
-        var fields = frame.Split(' ');
-        if (fields is [_, "lab_move" or "lab_delete", ..])
-        {
-            var packets = await combat.Stacks.StackAsync(player, fields, token) ?? new[] { "cancel 2 0" };
-            var sender = new WorldCryptography();
-            return await connection.SendCriticalAsync(packets.SelectMany(p => sender.Encrypt(p)).ToArray());
-        }
-        return false;
-    }
 
     private byte[] Combat(WorldCombatBatch batch)
     {

@@ -175,7 +175,6 @@ try
                             Item = definition, ItemVNum = vnum, Type = InventoryType.Wear, Slot = (short)slot,
                             Design = 7, Amount = 1 });
                     }
-                    LocalStacks.SeedStacks(db, hero);
                     Equip(301, EquipmentType.Hat);
                     Equip(302, EquipmentType.MainWeapon);
                     Equip(303, EquipmentType.WeaponSkin);
@@ -291,8 +290,7 @@ try
             using var db = Open();
             catalogView = LocalEntityCatalog.Read(db);
         }
-        await using var combat = sqlLogin ? new LocalCombat(actors, catalogView.MonsterId, new LocalStacks(Open, actors)) : null;
-        if (sqlLogin) await combat.Stacks.CheckContentionAsync(catalogView.OwnerId);
+        await using var combat = sqlLogin ? new LocalCombat(actors, catalogView.MonsterId) : null;
         IModernTcpSession Source(ModernTcpConnection socket)
         {
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
@@ -516,11 +514,6 @@ try
                     using var db = Open();
                     if (sqlLogin)
                     {
-                        var stacks = db.ItemInstance.Where(i => i.ItemVNum == LocalStacks.Material).OrderBy(i => i.Slot).ToArray();
-                        if (stacks.Length != 2 || stacks.Any(i => i.CharacterId != catalogView.OwnerId || i.Type != InventoryType.Main) ||
-                            stacks[0].Slot != 3 || stacks[0].Amount != 20 || stacks[1].Slot != 4 || stacks[1].Amount != 3 ||
-                            db.Database.SqlQuery<int>("SELECT Revision FROM dbo.LocalStackVersion").Single() != 6)
-                            throw new InvalidOperationException("Private stack conservation");
                         if (db.Character.Any(c => c.Level != 1 || c.LevelXp != 0))
                             throw new InvalidOperationException("Lab combat must not grant experience");
                     }

@@ -35,7 +35,7 @@ Transport negotiation by itself grants no access.
 | Login, RPC, SQL, packet guards, pathfinding, telemetry | Original auth checks, shared contracts, DAL, Core and PathFinder | Preserve regression infrastructure. These are not parallel World gameplay handlers. |
 | Admission, character list and map | ClientSession, existing entry and selection handlers | LocalPolicy, LocalCharacterScreen, ModernWorldSessionAdmission and LocalMapPackets implement a separate synthetic route. Never register them on the original manager. |
 | Movement, AI, skills, combat | WalkPacketHandler, UseSkillPacketHandler, original GameObject runtime | WorldMapEntityRuntime, WorldMapPresence and LocalCombat exercise a disposable map. Retire scenarios once original handlers pass movement, death and reconnect checks. |
-| XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | LocalStacks retains private bag snapshots and revision tests. XP and loot use the original handlers. |
+| XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | Only worn equipment is read for the lab spawn. Original World handles stack changes. |
 | Trade | ExchangeRequestPacketHandler and existing trade commit service | Original TCP handlers drive the SQL conservation test. The lab negotiation is retired. |
 | NPC shops | BuyPacketHandler and SellPacketHandler | The private shop and receipt simulation have been removed. Test the original handlers on both transports. |
 | Chat and groups | SayPacketHandler, WhisperPacketHandler, GroupSayPacketHandler, Group, PinvPacketHandler, PJoinPacketHandler, PLeavePacketHandler | The private chat hub is retired. Use original World broadcasts and Master whispers. |
@@ -114,8 +114,7 @@ behavior on loopback, not retail traffic or throughput.
 LegacyScsListener in Framework Core owns SCS subscriptions, protocol setup
 and shutdown. NetworkManager uses INetworkClient callbacks for both paths.
 The .NET 11 Core compile list excludes the legacy adapter. Master RPC and
-the default listener still use SCS. LocalStacks retains revision checks and private SQL state. Removing it now would
-also remove checks that the original World probe does not yet exercise.
+the default listener still use SCS.
 
 ## Equipment identity
 
@@ -130,7 +129,15 @@ enters dispatch. A direct call to the original MviPacketHandler splits one
 unit before the monitor is released. The pending request must leave both
 halves intact. A fresh TCP move merges them under the original ID, checked
 again after logout. This exercises one session and the inventory lock.
-LocalStacks still tests independent SQL contexts racing on a revision.
+
+A second material starts with 25 units. A peer cannot move the owner's
+stock. Zero, oversized, same-slot, out-of-range and empty-source moves
+leave it intact. TCP mvi splits two units. SQL and reconnect must retain
+both IDs, slots and amounts. The probe calls Character.DeleteItem directly
+on the split slot and sends another TCP move from the empty slot. After
+logout SQL must retain only the original 23 units. Deletion here is a
+server call, not a client deletion packet.
+
 The lab ring, wear/remove commands and synthetic attack updates have been
 retired. Only the original World probe drives equipment changes.
 
@@ -162,7 +169,7 @@ This is a snapshot comparison, not a revision counter. A stack changed in
 memory since its last save may require a save and a fresh trade. Missing
 rows retain the legacy path for unsaved items. A change followed by a
 return to the same amount and owner cannot be detected by this comparison.
-Keep LocalStackVersion for revision-specific checks and lab_move/lab_delete.
+The retired lab revision counter was specific to the disposable catalog.
 
 The SQL probe also models a newly acquired stack with an in-memory before
 image and no persisted row. The first trade inserts the original identity

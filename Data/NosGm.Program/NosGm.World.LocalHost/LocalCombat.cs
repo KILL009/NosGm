@@ -11,11 +11,9 @@ internal sealed class LocalCombat : IAsyncDisposable
     private readonly Task worker;
     private WorldCombatHandle monster;
 
-    public LocalStacks Stacks { get; }
-    public LocalCombat(WorldMapEntityRuntime actors, int monsterId, LocalStacks stacks)
+    public LocalCombat(WorldMapEntityRuntime actors, int monsterId)
     {
         this.actors = actors;
-        Stacks = stacks;
         monster = RegisterMonster(monsterId);
         worker = WatchAsync();
     }

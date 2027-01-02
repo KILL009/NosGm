@@ -111,17 +111,24 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
             connection.Disconnect();
             return;
         }
-        var inventory = await MapPackets.ActivateAsync(character, token);
+        using var db = open();
+        var worn = await db.ItemInstance.AsNoTracking()
+            .Where(i => i.CharacterId == character.CharacterId && i.Type == InventoryType.Wear)
+            .OrderBy(i => i.Slot).Select(i => new { i.Slot, i.ItemVNum, i.Amount }).ToArrayAsync(token);
+        MapPackets.Activate(character);
         // Ordinary base-map fixtures, with no family, transformation or friends.
-        string[] packets =
+        var packets = new List<string>
         {
             $"c_info {character.Name} - -1 -1 - {character.CharacterId} 0 {row.Appearance} {character.Class} " +
                 $"1 {row.Compliment} 0 0 0 0 0 0 -1",
             $"at {character.CharacterId} {character.Map.GridMapId} {character.MapX} {character.MapY} 0 0 {character.Map.Music} 2 -1",
             $"c_map 0 {character.MapId} 0"
         };
+        if (worn.Length > 0)
+            packets.Add($"ivn {(byte)InventoryType.Wear} " +
+                string.Join(" ", worn.Select(i => $"{i.Slot}.{i.ItemVNum}.{i.Amount}.0")));
         token.ThrowIfCancellationRequested();
-        if (!await connection.SendCriticalAsync(packets.Concat(inventory).SelectMany(p => codec.Encrypt(p)).ToArray()))
+        if (!await connection.SendCriticalAsync(packets.SelectMany(p => codec.Encrypt(p)).ToArray()))
             connection.Disconnect();
     }
 

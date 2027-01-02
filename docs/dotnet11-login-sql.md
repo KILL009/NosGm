@@ -78,7 +78,7 @@ The two-player test checks mv in both directions, server speed even when
 the request claims 99, private cond, a private tp correction for an
 out-of-bounds destination, and independent SQL positions after reconnect
 and shutdown. PacketInspector expects 14 Login frames (5 replies, 9 denials)
-and 93 World frames including 43 walk requests, one before game_start.
+and 72 World frames including 43 walk requests, one before game_start.
 
 ## Foundation 41.6 — Private entity movement
 
@@ -124,31 +124,16 @@ The lab checks death and respawn without granting XP or creating a drop.
 The original World SQL probe owns level-up, XP persistence, loot and pickup
 checks. The private reward table and fixed XP calculation were removed.
 
-## Foundation 41.9 — Private inventory snapshots
+## Foundation 41.9 — Worn equipment
 
-On game_start the selected character gets an ordered SQL snapshot of bag,
-main and worn items. The lab keeps a fixed base attack for its PvE scenario.
-Equipment changes and stat checks now run in the original World probe
-described in [World transport and gameplay ownership](world-transport-reuse.md).
-The original World probe also exercises mana potions. The lab still checks
-that the material commands cannot modify another player’s inventory.
+At game_start the lab reads only the selected character's worn slots
+from SQL. The original World tests cover inventory changes and potions.
 
-## Foundation 41.10 — Private material stacks
+## Foundation 41.10 — Material stacks
 
-Only the disposable SQL Login scenario gives LabSecond material 705. Main
-slots 0–47 accept up to 20 units per stack. The private commands are
-`lab_move revision from to amount` and `lab_delete revision from amount`.
-The authenticated character supplies the owner. A conditional SQL revision
-update and all slot changes commit together. Invalid requests roll back,
-including the revision. A fresh snapshot includes lab_rev. This revision
-covers the material commands only, not equipment or potion use.
-
-Two independent contexts request the same merge before admission. Exactly
-one must commit. The TCP probe verifies the resulting 11 and 14 units,
-merges to the limit, moves and splits, deletes two units, and rejects
-invalid counts, overflow, slot 48 and stale revisions across reconnect.
-A fresh context checks exactly two stacks (20 and 3) with revision 6.
-This is a fixture for unmodified material, not a generic item copier.
+The private stack commands, material, 20-unit cap and revision table are
+retired. [World and SQL coverage](world-transport-reuse.md#equipment-identity)
+uses the original inventory and independent trade transactions.
 
 ## Foundation 41.11 — Bilateral trade
 
