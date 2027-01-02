@@ -120,6 +120,30 @@ try {
         $null = $context.Character.Add($row)
     }
     $null = $context.SaveChanges()
+    # A colored hat and a skin distinguish clist from the original map appearance.
+    $outfit = @{}
+    foreach ($part in 'Hat','MainWeapon','WeaponSkin') {
+        $piece = [NosGm.DAL.EF.Item]::new()
+        $piece.VNum = 29013 + $outfit.Count
+        $piece.Name = "Witness$part"
+        $piece.Type = [byte][NosGm.Domain.InventoryType]::Equipment
+        $piece.ItemType = if ($part -eq 'MainWeapon') { [byte][NosGm.Domain.ItemType]::Weapon } else { [byte][NosGm.Domain.ItemType]::Fashion }
+        $piece.EquipmentSlot = [NosGm.Domain.EquipmentType]$part
+        $piece.IsColored = $part -eq 'Hat'
+        $piece.Class = 1
+        $piece.LevelMinimum = 1
+        $null = $context.Item.Add($piece)
+        $wearRow = [NosGm.DAL.EF.ItemInstance]::new()
+        $wearRow.Id = [Guid]::NewGuid()
+        $wearRow.CharacterId = $sellerRow.CharacterId
+        $wearRow.Type = [NosGm.Domain.InventoryType]::Wear
+        $wearRow.Slot = [int16]$piece.EquipmentSlot
+        $wearRow.ItemVNum = $piece.VNum
+        $wearRow.Amount = 1
+        if ($piece.IsColored) { $wearRow.Design = 7 }
+        $null = $context.ItemInstance.Add($wearRow)
+        $outfit[$part] = $wearRow
+    }
     $goods = [NosGm.DAL.EF.Item]::new()
     $goods.VNum = 29010
     $goods.Name = 'AdmissionTrade'
@@ -306,6 +330,10 @@ try {
     # World normally allocates this registry during plugin startup.
     $state.ThreadSafeGroupList = [Activator]::CreateInstance($serverType.GetField("ThreadSafeGroupList").FieldType)
     $state.CharacterRelations = [Activator]::CreateInstance($serverType.GetProperty("CharacterRelations").PropertyType)
+    foreach ($wearRow in $outfit.Values) {
+        $definitionDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($wearRow.ItemVNum)
+        $serverType::Items.Add([NosGm.GameObject.WearableItem]::new($definitionDto))
+    }
     $goodsDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($goods.VNum)
     $serverType::Items.Add([NosGm.GameObject.NoFunctionItem]::new($goodsDto))
     $supplyDto = [NosGm.DAL.DAOFactory]::ItemDAO.LoadById($supply.VNum)
@@ -457,9 +485,10 @@ try {
         Send-Frame "1 $($owner.Name)"
         Send-Frame "2 0 0 $secret"
         Assert-Frame 'clist_start 0'
-        $gear = (@('-1') * 8) -join '.'
+        $gear = if ($joining) { '29013.-1.29015.-1.-1.-1.-1.-1' } else { (@('-1') * 8) -join '.' }
+        $dye = if ($joining) { 7 } else { 0 }
         $pets = (@('-1') * 26) -join '.'
-        Assert-Frame "clist 0 $($active.Name) 0 0 0 0 0 0 $($active.Level) 0 $gear 1  1 1 $pets 0 0"
+        Assert-Frame "clist 0 $($active.Name) 0 0 0 0 0 0 $($active.Level) 0 $gear 1  1 1 $pets $dye 0"
         Assert-Frame 'clist_end'
         if (!$session.IsAuthenticated -or
             $session.Account.AccountId -ne $id -or $session.HasSelectedCharacter -or
@@ -526,6 +555,14 @@ try {
                 $seller = $session
                 $witness = $socket
                 $witnessId = $active.CharacterId
+                $appearance = $seller.Character.GenerateIn()
+                $fields = $appearance.Split(' ')
+                if (!$appearance.StartsWith("in 1 SqlWitness - $witnessId 12 9 ") -or
+                    $fields[11] -ne '7' -or $fields[13] -ne '29013.-1.29014.-1.-1.-1.-1.-1.29015.-1.-1') {
+                    throw "Unexpected witness appearance: $appearance"
+                }
+                $visibleGear = ($fields[0..13] -join ' ') + ' '
+                Wait-Reply ($observer.GetStream()) $visibleGear
                 continue
             }
             if ($watching) {
@@ -534,7 +571,11 @@ try {
                 $peerId = $active.CharacterId
                 continue
             }
-            Wait-Reply $stream "in 1 SqlPeer - $peerId 10 9 "
+            if ($scenario -eq 'Reconnect') {
+                Wait-Reply $stream $visibleGear
+            } else {
+                Wait-Reply $stream "in 1 SqlPeer - $peerId 10 9 "
+            }
             Wait-Reply ($observer.GetStream()) "in 1 SqlHero0 - $($active.CharacterId) $spawnX 9 "
         }
         # DamageHelper applies the login protection window to PvE and PvP.
@@ -1270,6 +1311,13 @@ try {
         }
     }
     Assert-TradeSave
+    $savedWear = $itemDao.LoadByCharacterId($witnessId)
+    foreach ($wearRow in $outfit.Values) {
+        $matchesWear = @($savedWear | Where-Object { $_.ItemVNum -eq $wearRow.ItemVNum })
+        if ($matchesWear.Count -ne 1 -or $matchesWear[0].Id -ne $wearRow.Id -or
+            $matchesWear[0].Slot -ne $wearRow.Slot -or $matchesWear[0].Type -ne $wearRow.Type -or
+            $matchesWear[0].Design -ne $wearRow.Design) { throw 'Worn identity or design changed after logout' }
+    }
     Assert-Stock ($itemDao.LoadByCharacterId($hero.CharacterId)) $false
     if ($itemDao.LoadById($splitId) -or
         @($itemDao.LoadByCharacterId($peerId) | Where-Object { $_.ItemVNum -eq $stockItem.VNum }).Count) {
