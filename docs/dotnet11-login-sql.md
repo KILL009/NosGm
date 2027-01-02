@@ -55,51 +55,42 @@ ordered request must be 4 game_start within the configured entry timeout.
 The runtime keeps the lease alive while waiting. It checks the lease, SQL
 eligibility and selected identity again before publishing map presence.
 The host then sends c_info, at and c_map in one ordered critical
-write before the initial visibility snapshot and finit. A premature walk or a repeated
+write before the initial visibility snapshot. A premature walk or a repeated
 start closes the connection and releases the reservation.
 
 The character screen reads worn items and up to 26 mates per active character
 in a consistent SQL snapshot. A synthetic character has a dyed hat, weapon,
 weapon skin and pet. The probe checks the preview, empty slots on other
 characters, stable identity and the saved coordinate after reconnecting.
+
 ## Foundation 41.5 — Private player visibility and movement
 
-The Login probe uses the load test's position format for Initial, Enter and
-Leave events inside the existing World framing. An empty Initial confirms
+The Login probe uses the load test's position format for Initial, Enter, Leave,
+Move and Correction events inside the existing World framing. An empty Initial confirms
 the first player has no peers. Each subsequent row contains only the
 character ID and coordinates from the ordered map feed. The probe checks
 both departures and the new session's position after reconnect. The lab
 does not cache other players' appearance or build player spawn packets.
 
-The two-player test checks mv in both directions, server speed even when
-the request claims 99, private cond, a private tp correction for an
-out-of-bounds destination, and independent SQL positions after reconnect
-and shutdown. PacketInspector expects 14 Login frames (5 replies, 9 denials)
+The two-player test compares both position streams over eight steps, checks
+a private correction for an out-of-bounds destination and verifies SQL
+positions after reconnect and shutdown. Original World checks the server
+speed. PacketInspector expects 14 Login frames (5 replies, 9 denials)
 and 46 World frames including 19 walk requests, one before game_start.
 
-## Foundation 41.6 — Private entity movement
+## Foundation 41.6 — Companion and monster movement
 
-Only the Login route opts into the existing WorldMapEntityRuntime. The disposable
-SQL catalog contains one hostile moving monster and one living team pet.
-The first entrant has no peer frames before the entity snapshot.
-The entity snapshot precedes finit. A newly admitted owner's pet then arrives
-as a live update. State changes without a position change need no movement frame.
-
-The second player is the trusted test target for pursuit. The owner walks
-one round trip (8 additional steps) while two TCP clients check 16 player
-movement deliveries and compare the ordered monster and pet movements.
-The probe checks that the pet leaves before its owner and returns at the
-saved position. The run stays within PacketInspector's 256-event history.
-Repeat on both transports using the commands above.
-
-This is a two-client sustained test with synthetic definitions, fixed monster
-and pet IDs and full-health actors. The 252-client capacity suite still uses
-its dedicated load protocol. Production maps, multiple simultaneous pets,
-dialog and the actual game client are outside this scenario.
+The Login host no longer generates actor packets or starts a navigation
+runtime. Foundation 34 tests following a moving owner. Foundation 35
+compares two ordered map feeds during pursuit and pet follow, verifies
+departure order, and tests monster movement over TCP separately.
+[Original World](world-transport-reuse.md#companions) covers pet commands
+and visibility on real sockets. These tests do not exercise autonomous
+follow through the original World listener.
 
 ## Foundation 41.7 — Combat
 
-The Login lab uses navigation alone for pursuit. The private attack route,
+The private attack route,
 fixed damage profiles and respawn timer are retired. See the
 [original World combat tests](world-transport-reuse.md#monster-combat).
 

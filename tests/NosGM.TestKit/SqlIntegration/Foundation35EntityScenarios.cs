@@ -143,17 +143,53 @@ internal static partial class TradeSqlIntegration
             Check(respawn.Navigation.Position == new NosGm.PathFinder.RouteCell(5, 1), "original SQL spawn restored");
 
             presence.Leave(world, id, lease);
+            var returning = owner with { MapX = 4, MapY = 1 };
             var replacement = Guid.NewGuid();
-            Check(presence.TryEnter(world, replacement, owner), "fresh exact lease");
+            Check(presence.TryEnter(world, replacement, returning), "fresh exact lease");
             presence.Leave(world, id, lease);
-            var reopened = await runtime.SubscribeAsync(presence, world, replacement, owner, token);
+            var reopened = await runtime.SubscribeAsync(presence, world, replacement, returning, token);
             Check(reopened != null, "reconnect prunes stale actors");
             _ = await reopened.ReadAsync(token);
             var fresh = (await reopened.ReadAsync(token)).Entities;
             Check(fresh.Entities.Count == 1 && fresh.Entities.Single().OwnerId == 0, "no old companions in initial view");
             var freshMates = (await reopened.ReadAsync(token)).Entities.Entities;
             Equal(2, freshMates.Count, "one fresh companion of each kind");
+            // Compare the two ordered feeds without a second game packet encoder.
+            presence.Leave(world, otherId, peerLease);
+            peerLease = Guid.NewGuid();
+            Check(presence.TryEnter(world, peerLease, other), "observer returns");
+            var observer = await runtime.SubscribeAsync(presence, world, peerLease, other, token);
+            Check(observer != null, "observer subscribes to navigation");
+            while (observer.TryRead(out _)) { }
+            while (reopened.TryRead(out _)) { }
+            for (short x = 3; x >= 1; x--)
+                Check(presence.Step(world, id, replacement, returning.Map, x, 1, true), "owner step");
+            Check(runtime.TrySetMonsterTarget(EntitySpawn, id), "target returning owner");
+            for (int i = 0; i < 5; i++)
+            {
+                clock.Advance(200);
+                runtime.Tick(token);
+            }
+            bool followed = false, pursued = false;
+            while (reopened.TryRead(out var update))
+            {
+                Check(observer.TryRead(out var peerUpdate) && peerUpdate.Map.Revision == update.Map.Revision &&
+                    peerUpdate.Change == update.Change, "same ordered revisions");
+                if (update.Change != WorldMapChange.Entities) continue;
+                Check(peerUpdate.Entities.Entities.SequenceEqual(update.Entities.Entities), "same actor updates");
+                foreach (var actor in update.Entities.Entities)
+                {
+                    var nav = actor.Navigation;
+                    followed |= nav.Key.Kind == WorldNavigationKind.Pet && nav.Key.Id == petId && nav.Position.X < 4;
+                    pursued |= nav.Key.Kind == WorldNavigationKind.Monster && nav.Key.Id == EntitySpawn && nav.Position.X < 5;
+                }
+            }
+            Check(followed && pursued && !observer.TryRead(out _), "both feeds see follow and pursuit");
             presence.Leave(world, id, replacement);
+            Check(observer.TryRead(out var gone) && gone.Entities?.Change == WorldEntityChange.Despawn &&
+                gone.Entities.Entities.Any(e => e.OwnerId == id && e.Navigation.Key.Id == petId) &&
+                observer.TryRead(out var left) && left.Change == WorldMapChange.Leave &&
+                left.Map.Occupants.Single().CharacterId == id, "pet leaves before owner");
             presence.Leave(world, otherId, peerLease);
             clock.Advance(200);
             runtime.Tick(token);

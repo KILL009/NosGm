@@ -8,10 +8,10 @@ using NosGm.World.Runtime;
 
 // One per private Login connection. The runtime handles ordering, permit
 // consumption, SQL admission, selection and release. Never accept a password.
-internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPackets mapPackets) : IModernWorldGameStart
+internal sealed class LocalCharacterScreen(Func<NosGmContext> open) : IModernWorldGameStart
 {
     private readonly WorldCryptography codec = new();
-    public LocalMapPackets MapPackets { get; } = mapPackets;
+    public ReadOnlyMemory<byte> EncodePositions(string positions) => codec.Encrypt(positions);
     private string pendingName;
     private readonly Dictionary<byte, (long Id, string Name, string Appearance, short Compliment)> listed = new();
 
@@ -102,7 +102,6 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
         var worn = await db.ItemInstance.AsNoTracking()
             .Where(i => i.CharacterId == character.CharacterId && i.Type == InventoryType.Wear)
             .OrderBy(i => i.Slot).Select(i => new { i.Slot, i.ItemVNum, i.Amount }).ToArrayAsync(token);
-        MapPackets.StartPursuit();
         // Ordinary base-map fixtures, with no family, transformation or friends.
         var packets = new List<string>
         {
@@ -128,7 +127,6 @@ internal sealed class LocalCharacterScreen(Func<NosGmContext> open, LocalMapPack
             connection.Disconnect();
             return;
         }
-        MapPackets.Prepare(character.CharacterId);
         token.ThrowIfCancellationRequested();
         if (!await connection.SendCriticalAsync(codec.Encrypt("OK"))) connection.Disconnect();
     }

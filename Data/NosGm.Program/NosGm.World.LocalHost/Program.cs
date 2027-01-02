@@ -183,11 +183,7 @@ try
                     db.Mate.Add(new NosGm.DAL.EF.Entities.Mate { Character = hero, NpcMonster = pet,
                         NpcMonsterVNum = 401, Skin = 9, Name = "LabPet", MateType = MateType.Pet, Level = 1,
                         IsTeamMember = true, Hp = 50, Mp = 50 });
-                    db.NpcMonster.Add(new NosGm.DAL.EF.NpcMonster { NpcMonsterVNum = 402, Name = "LabMob",
-                        IsHostile = true, Speed = 10, MaxHP = 50 });
                     db.SaveChanges();
-                    db.MapMonster.Add(new NosGm.DAL.EF.MapMonster { MapMonsterId = 601, MapId = 20001, MonsterVNum = 402,
-                        MapX = 6, MapY = 0, IsMoving = true });
                     var seeded = db.Account.ToList().OrderBy(a => a.Name, StringComparer.Ordinal).ToArray();
                     foreach (int index in new[] { 0, 2 })
                         db.PenaltyLog.Add(new PenaltyLog { AccountId = seeded[index].AccountId, AdminName = "TestKit",
@@ -276,24 +272,13 @@ try
         var origin = new TaskCompletionSource<(ModernWorldSessionAdmission Admission, int Session, string Name)>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         var handoff = side == "source" ? new ProcessHandoff() : null;
-        await using var actors = sqlLogin
-            ? await WorldMapEntityRuntime.OpenAsync(scope, id, 20001, CancellationToken.None)
-                ?? throw new InvalidOperationException("Private entity runtime unavailable")
-            : null;
-        LocalEntityCatalog catalogView = null;
-        if (sqlLogin)
-        {
-            using var db = Open();
-            catalogView = LocalEntityCatalog.Read(db);
-        }
         IModernTcpSession Source(ModernTcpConnection socket)
         {
             if (handoff != null) return handoff.Create(socket, id, scope, authority, accounts, timing);
             if (sqlLogin)
             {
-                var packets = new LocalMapPackets(actors, catalogView);
                 return ModernWorldAdmissionSessions.Create(socket, id, scope, authority,
-                    new LocalEntityPolicy(accounts, new LocalCharacterScreen(Open, packets), actors), timing);
+                    new LocalPolicy(accounts, screen: new LocalCharacterScreen(Open)), timing);
             }
             if (!transfer)
                 return ModernWorldAdmissionSessions.Create(socket, id, scope, authority, new LocalPolicy(accounts,

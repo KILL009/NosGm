@@ -7,12 +7,11 @@ using Result = NosGm.Communication.Client.CommunicationTransportResultCode;
 
 // Private lab protocol. The account name is a lookup hint only. The runtime
 // resolves SQL ownership and atomically consumes the live World permit.
-internal class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
+internal sealed class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
     Func<int, string, bool> allow = null, Action<WorldCharacterBootstrap> verify = null,
     SemaphoreSlim slots = null, LocalCharacterScreen screen = null)
     : IModernWorldAdmissionPolicy, IModernWorldMovementPolicy
 {
-    protected LocalMapPackets Packets => screen?.MapPackets;
     public IModernWorldGameStart GameStart => screen;
     public byte MovementSpeed => 10;
     private long revision;
@@ -75,23 +74,13 @@ internal class LocalPolicy(IReadOnlyDictionary<string, long> accounts,
         var map = update.Map;
         if (map.Revision <= revision || map.MapId != 20001) throw new InvalidOperationException();
         revision = map.Revision;
-        if (screen != null) return screen.MapPackets.Encode(update, MovementSpeed);
+        if (screen != null) return screen.EncodePositions(FormatPositions(update));
         return Encoding.ASCII.GetBytes(FormatPositions(update) + "\n");
     }
 
-    internal static string FormatPositions(WorldMapUpdate update)
+    private static string FormatPositions(WorldMapUpdate update)
     {
         var rows = update.Map.Occupants.Select(p => $"{p.CharacterId},{p.X},{p.Y}");
         return $"{update.Change}|{string.Join(";", rows)}";
     }
-}
-
-// Opt in only for the private Login route. Other policies receive player updates alone.
-internal sealed class LocalEntityPolicy(IReadOnlyDictionary<string, long> accounts,
-    LocalCharacterScreen screen, WorldMapEntityRuntime actors)
-    : LocalPolicy(accounts, screen: screen), IModernWorldEntityPolicy
-{
-    public bool SuppressUnchangedEntities => true;
-    public WorldMapEntityRuntime ResolveEntityRuntime(WorldMapDefinition map) =>
-        actors.MapId == map.MapId ? actors : null;
 }

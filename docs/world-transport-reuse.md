@@ -33,7 +33,7 @@ Transport negotiation by itself grants no access.
 | Area | Keep as authority | Overlap and disposition |
 | --- | --- | --- |
 | Login, RPC, SQL, packet guards, pathfinding, telemetry | Original auth checks, shared contracts, DAL, Core and PathFinder | Preserve regression infrastructure. These are not parallel World gameplay handlers. |
-| Admission, character list and map | ClientSession, existing entry and selection handlers | LocalPolicy, LocalCharacterScreen, ModernWorldSessionAdmission and LocalMapPackets implement a separate synthetic route. Never register them on the original manager. |
+| Admission, character list and map | ClientSession, existing entry and selection handlers | LocalPolicy, LocalCharacterScreen, and ModernWorldSessionAdmission implement a separate synthetic route. Never register them on the original manager. |
 | Movement, AI, skills, combat | WalkPacketHandler, UseSkillPacketHandler, original GameObject runtime | The Login lab checks entity navigation only. Original World handles attacks, damage and respawn. |
 | XP, drops, equipment, bags | GetPacketHandler, WearPacketHandler, RemovePacketHandler, UseItemPacketHandler and original inventory | Only worn equipment is read for the lab spawn. Original World handles stack changes. |
 | Trade | ExchangeRequestPacketHandler and existing trade commit service | Original TCP handlers drive the SQL conservation test. The lab negotiation is retired. |
@@ -74,13 +74,25 @@ c_map response. It sends walk for a wall, an out-of-bounds tile and a valid
 neighbor. After reconnect the player walks four round trips of eight
 steps. The sender and two other clients must receive each movement with
 the server speed despite the client claiming 99. SQL must retain all
-three final positions. Login retains a short route for pet and monster
-movement. The original CharacterSaveEventHandler runs through
+three final positions. The original CharacterSaveEventHandler runs through
 BasicEventPipelineAsync. After teardown the probe reads the saved position
 through CharacterDAO and checks it on a new session while the observer
 stays connected. This does not cover Login.exe, production migrations,
 crash recovery or a retail client. Keep private gameplay scenarios until
 their remaining assertions have equivalent coverage through original handlers.
+
+### Companions
+
+The third account also has one active SQL pet. Check the selection preview,
+the loaded Mate identity and the observer's spawn notification. After trade,
+send ptctl from the other player and then from the owner against a wall.
+Neither command may move the pet. A valid owner command must update the
+base map coordinates and reach both clients with the server speed. The
+observer must see the pet leave before its owner. Reload the roster through
+MateDAO to verify identity, skin and team membership. Autonomous pursuit
+and follow are tested separately in the .NET 11 navigation tests.
+
+### Skill and loot fixtures
 
 The same disposable World also seeds a single-target skill for one character
 only. After reconnect and the normal revival window, the client sends u_s
